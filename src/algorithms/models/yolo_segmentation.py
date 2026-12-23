@@ -47,7 +47,9 @@ class YoloSegmentationProcessor(Processor):
 
     description = "Finds and outlines objects with a YOLO model. Needs the pixi environment ml."
     settings = (
-        Setting("model.name", "yolov8n-seg.pt", "Name or file of the model. A known name is downloaded"),
+        Setting(
+            "model.name", "yolov8n-seg.pt", "Name or file of the model. A known name is downloaded", only_in_file=True
+        ),
         Setting("model.confidence_threshold", 0.25, "Less certain objects are left out", low=0, high=1),
         Setting("model.iou_threshold", 0.45, "Objects that overlap more count as one", low=0, high=1),
         Setting("model.device", "auto", "auto, cpu, cuda or cuda:0"),

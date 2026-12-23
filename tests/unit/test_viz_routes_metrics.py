@@ -335,24 +335,6 @@ class TestStatisticsFromValues:
         assert self._get(client, [0, 0], {"count": 2, "sum": 0, "avg": 0.0})["avg"] == 0.0
 
 
-class TestClearCache:
-    def test_503_when_discovery_none(self, client) -> None:
-        assert client.post("/api/cache/clear").status_code == 503
-
-    def test_success_clears_cache(self, client) -> None:
-        discovery = MagicMock()
-        init_blueprint(None, discovery, None)
-        resp = client.post("/api/cache/clear")
-        assert resp.status_code == 200
-        discovery.clear_cache.assert_called_once()
-
-    def test_handles_exception(self, client) -> None:
-        discovery = MagicMock()
-        discovery.clear_cache.side_effect = RuntimeError("boom")
-        init_blueprint(None, discovery, None)
-        assert client.post("/api/cache/clear").status_code == 500
-
-
 class TestListArtifacts:
     def test_503_when_storage_none(self, client) -> None:
         assert client.get("/api/artifacts").status_code == 503

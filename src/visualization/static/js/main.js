@@ -4,6 +4,8 @@ import { failure, get } from "./api.js";
 import { h } from "./dom.js";
 import { breakable, refreshTimes } from "./parts.js";
 import { address, parse } from "./router.js";
+import { CHANGED, currentUser } from "./session.js";
+import * as account from "./views/account.js";
 import * as metrics from "./views/metrics.js";
 import * as overview from "./views/overview.js";
 import * as processors from "./views/processors.js";
@@ -17,7 +19,7 @@ import * as tasks from "./views/tasks.js";
  *   render(parts, params) -> nodes; a part that is still loading is undefined
  *   title(params)         -> text
  */
-const VIEWS = { overview, tasks, metrics, processors, setup, system };
+const VIEWS = { overview, tasks, metrics, processors, setup, system, account };
 const REFRESH_MS = 30_000;
 const PATIENCE_MS = 200;
 const CHOOSING_MS = 60_000;
@@ -26,6 +28,7 @@ const SCROLLED = ".scroll, .pane, pre";
 const main = document.getElementById("main");
 const health = document.getElementById("health");
 const sources = document.getElementById("sources");
+const accountLink = document.getElementById("account");
 let visit = { page: null, params: {} };
 let choosingSince = null;
 let names = [];
@@ -140,6 +143,12 @@ async function showHealth() {
   if (health.textContent !== text) health.textContent = text;
 }
 
+async function showUser() {
+  const user = await currentUser();
+  accountLink.textContent = user ? user.name : "Sign in";
+  accountLink.title = user ? "Your account" : "";
+}
+
 function summarize(services) {
   const down = services.filter(({ state }) => state === "down");
   const unknown = services.filter(({ state }) => state === "unknown");
@@ -152,10 +161,12 @@ function summarize(services) {
 function refresh() {
   if (document.visibilityState !== "visible") return;
   showHealth();
+  showUser();
   loadProcessors();
   // Replacing an open list of options would close it under the reader's hand.
   const isChoosing = choosingSince !== null && Date.now() - choosingSince < CHOOSING_MS;
-  if (!isChoosing) load(visit);
+  // What was typed into a form must stay.
+  if (!isChoosing && !main.querySelector("form")) load(visit);
 }
 
 /** The processors in the navigation, in the configured order. */
@@ -183,8 +194,14 @@ document.getElementById("skip").addEventListener("click", (event) => {
 });
 
 addEventListener("hashchange", open);
+addEventListener(CHANGED, () => {
+  showUser();
+  visit.drawn = ""; // Draw again even when the answers are the same.
+  load(visit);
+});
 setInterval(refresh, REFRESH_MS);
 
 open();
 showHealth();
+showUser();
 loadProcessors();

@@ -2,11 +2,28 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from src.algorithms.settings import HIDDEN, Setting, is_secret
+
 if TYPE_CHECKING:
     from collections.abc import Mapping
+
+
+@dataclass(frozen=True)
+class Endings(Setting):
+    """A list of file endings."""
+
+    def problem(self, value: object) -> str | None:
+        """Say what is wrong with a value, or return None."""
+        found = super().problem(value)
+        if found or not isinstance(value, list | tuple):
+            return found
+        if not all(re.fullmatch(r"\.[a-z0-9]{1,10}", str(item)) for item in value):
+            return f"{self.name}: endings start with a dot and have small letters and digits, such as .png"
+        return None
 
 
 @dataclass(frozen=True)
@@ -19,6 +36,7 @@ class GeneralValue:
     value: Any
     variable: str | None
     from_environment: bool
+    rule: Setting | None = None
 
 
 @dataclass(frozen=True)
@@ -30,22 +48,69 @@ class General:
     default: Any
     meaning: str
     variable: str | None = None
+    rule: Setting | None = None
 
     def read(self, document: Mapping[str, Any], environment: Mapping[str, str]) -> GeneralValue:
         """Take the value from the environment, the file or the default, in this order."""
         override = environment.get(self.variable) if self.variable else None
         value = override or document.get(self.name, self.default)
-        return GeneralValue(self.file, self.name, self.meaning, value, self.variable, bool(override))
+        if is_secret(self.name, value):
+            value = HIDDEN
+        return GeneralValue(self.file, self.name, self.meaning, value, self.variable, bool(override), self.rule)
 
 
+# With a rule a setting can be changed in the dashboard. Connections have none: whoever changes them decides where
+# passwords are sent, so this stays with those who can reach the files.
 GENERAL = (
-    General("pipeline.toml", "ingest.allowed_image_exts", None, "Endings of the files that are processed"),
-    General("pipeline.toml", "ingest.poll_interval_sec", None, "Seconds between two looks into the folders"),
-    General("pipeline.toml", "readiness.stable_window_sec", None, "Seconds a file must not change before it is used"),
-    General("pipeline.toml", "readiness.max_wait_sec", None, "Seconds to wait for that. Then the file is tried later"),
-    General("pipeline.toml", "workers.max_workers", "auto", "Files processed at the same time. auto follows the CPU"),
-    General("pipeline.toml", "workers.commit_batch_size", 10, "Files between two confirmations to Kafka"),
-    General("flink.toml", "windows.tumbling_size_sec", 60, "Seconds that are summed up into one value of a metric"),
+    General(
+        "pipeline.toml",
+        "ingest.allowed_image_exts",
+        None,
+        "Endings of the files that are processed",
+        rule=Endings("ingest.allowed_image_exts", (".jpg", ".png"), ""),
+    ),
+    General(
+        "pipeline.toml",
+        "ingest.poll_interval_sec",
+        None,
+        "Seconds between two looks into the folders",
+        rule=Setting("ingest.poll_interval_sec", 0.1, "", low=0.01, high=3600),
+    ),
+    General(
+        "pipeline.toml",
+        "readiness.stable_window_sec",
+        None,
+        "Seconds a file must not change before it is used",
+        rule=Setting("readiness.stable_window_sec", 0.05, "", low=0, high=3600),
+    ),
+    General(
+        "pipeline.toml",
+        "readiness.max_wait_sec",
+        None,
+        "Seconds to wait for that. Then the file is tried later",
+        rule=Setting("readiness.max_wait_sec", 0.3, "", low=0, high=3600),
+    ),
+    General(
+        "pipeline.toml",
+        "workers.max_workers",
+        "auto",
+        "Files processed at the same time. auto follows the CPU",
+        rule=Setting("workers.max_workers", 2, "", low=1, high=256, words=("auto",)),
+    ),
+    General(
+        "pipeline.toml",
+        "workers.commit_batch_size",
+        10,
+        "Files between two confirmations to Kafka",
+        rule=Setting("workers.commit_batch_size", 10, "", low=1, high=10_000),
+    ),
+    General(
+        "flink.toml",
+        "windows.tumbling_size_sec",
+        60,
+        "Seconds that are summed up into one value of a metric",
+        rule=Setting("windows.tumbling_size_sec", 60, "", low=1, high=86_400),
+    ),
     General("kafka.toml", "broker.bootstrap_servers", "localhost:9092", "Address of Kafka", "KAFKA_BOOTSTRAP_SERVERS"),
     General("kafka.toml", "security.protocol", "PLAINTEXT", "Encryption and sign-in of Kafka"),
     General("minio.toml", "connection.endpoint", "localhost:9000", "Address of the storage", "MINIO_ENDPOINT"),

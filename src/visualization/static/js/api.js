@@ -21,6 +21,29 @@ export async function get(path, params = {}) {
   }
 }
 
+/** Asks the server to change something: { ok, status, data }. The header tells it that this page asks, and no other. */
+export async function send(method, path, body = {}) {
+  try {
+    const response = await fetch(`/api/${path}`, {
+      method,
+      headers: { "Content-Type": "application/json", "X-Requested-By": "tapline" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    return { ok: response.ok, status: response.status, data: await response.json().catch(() => null) };
+  } catch (error) {
+    return { ok: false, status: error.name === "TimeoutError" ? 504 : 0, data: null };
+  }
+}
+
+/** Says why something was not done: the server's reason, or that there is none. */
+export function refusal({ status, data }) {
+  if (status === 0) return "Nothing was saved: the dashboard server does not answer.";
+  if (status === 504) return "It is not known whether this was saved: the answer took too long. Load the page again to see.";
+  if (data?.wait_seconds) return `Too many attempts. Try again in ${Math.ceil(data.wait_seconds / 60)} min.`;
+  return `${data?.error ?? "The server reported an error, see its log"}.`;
+}
+
 /** Says why something is unknown: failure(result, "The tasks are") */
 export function failure({ status }, subject) {
   return `${subject} unknown: ${REASONS[status] ?? "the server reported an error, see its log"}.`;

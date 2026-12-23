@@ -5,12 +5,20 @@ from __future__ import annotations
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
-from src.setup.review import Folder, Review, fingerprint, review
+from src.setup.review import Folder, Review, SettingValue, fingerprint, review
 
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from src.setup.general import GeneralValue
     from src.visualization.services.prometheus_service import PrometheusService
+
+
+def _with_limits(value: SettingValue | GeneralValue) -> dict[str, Any]:
+    """Describe a setting. ``limits`` is missing when it cannot be changed in the dashboard."""
+    shown = asdict(value)
+    del shown["rule"]
+    return {**shown, "limits": value.rule.limits() if value.rule else None}
 
 
 class SetupService:
@@ -34,7 +42,13 @@ class SetupService:
         """
         found = review(self._root)
         self._keep_folders(found)
-        return {"root": "src/config", "state": self._state(found), **asdict(found)}
+        answer = {"root": "src/config", "state": self._state(found), **asdict(found)}
+        for folder, shown in zip(found.folders, answer["folders"], strict=True):
+            shown["settings"] = [_with_limits(value) for value in folder.settings]
+        for processor, shown in zip(found.processors, answer["processors"], strict=True):
+            shown["settings"] = [_with_limits(value) for value in processor.settings]
+        answer["general"] = [_with_limits(value) for value in found.general]
+        return answer
 
     def _keep_folders(self, found: Review) -> None:
         routed = [folder for folder in found.folders if folder.processor]

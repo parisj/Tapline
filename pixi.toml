@@ -66,15 +66,13 @@ check = { depends-on = ["lint", "format-check", "typecheck", "test-unit", "bandi
 precommit-install = "pre-commit install"
 precommit-run = "pre-commit run --all-files"
 
-benchmark = "python -m benchmarks.load_generator"
-benchmark-kafka = "python -m benchmarks.kafka_benchmark"
-
 dashboard = "python -m src.visualization.api_server"
 demo = "python -m tools.demo"
 
 check-setup = "python -m src.setup check"
 new-processor = "python -m src.setup new"
 watch-folder = "python -m src.setup watch"
+user = "python -m src.access"
 
 [feature.ui]
 platforms = ["linux-64"]

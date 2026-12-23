@@ -166,6 +166,32 @@ def test_no_secret_is_part_of_the_review(root: Path, monkeypatch: pytest.MonkeyP
     assert "hunter2" not in repr(review(root))
 
 
+def test_a_secret_of_a_processor_is_not_shown(root: Path) -> None:
+    from src.algorithms.base import Processor
+
+    class Silent(Processor):
+        name = "silent"
+        version = "1.0.0"
+
+        def run(self, image_bytes, settings):
+            raise NotImplementedError
+
+    registry = build_default_registry()
+    registry.register("silent", "1.0.0", Silent)
+    change(root / "routes.toml", 'algorithm = "edge_detection"', 'algorithm = "silent"')
+    (root / "algorithms/edge_detection.toml").write_text('api_token = "hunter2"\nname = "x"\nlimit = 5\n')
+
+    found = review(root, registry)
+
+    assert "hunter2" not in repr(found)
+    settings = next(folder for folder in found.folders if folder.processor == "silent").settings
+    assert {setting.name: bool(setting.rule) for setting in settings} == {
+        "api_token": False,
+        "name": False,  # nobody said what this text is for; it could name a file to open
+        "limit": True,
+    }
+
+
 class TestFingerprint:
     def test_changes_with_a_value(self, root: Path) -> None:
         before = fingerprint(root)

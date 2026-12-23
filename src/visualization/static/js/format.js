@@ -55,6 +55,10 @@ export const ago = orUnknown((time, now = Date.now()) => {
 export const clock = (seconds) =>
   new Date(seconds * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 
+/** Date and time, for a log that is read later. */
+export const moment = (seconds) =>
+  new Date(seconds * 1000).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+
 /** The start of a long id. The full id stays in the title of the element. */
 export const shortId = (id) => id.slice(0, 10);
 

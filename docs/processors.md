@@ -59,11 +59,12 @@ settings = (
 
 A setting has a name, a default, a meaning, and limits if there are any. A dot stands for a section of the file:
 `detector.min_area` is `min_area` below `[detector]`. The type of the default is the type of the setting. Write 100.0
-when fractions make sense.
+when fractions make sense. Mark a file or an address your code opens with `only_in_file=True`, so that it cannot be
+changed in the dashboard.
 
-The declaration is used everywhere: the dashboard shows it, and the pipeline does not start when a file contains a name
-that does not exist, a wrong type or a value outside of the limits. A processor that declares nothing gets its file as it
-is, and nothing is checked.
+The declaration is used everywhere: the dashboard shows it and lets editors change the values, and the pipeline does not
+start when a file contains a name that does not exist, a wrong type or a value outside of the limits. A processor that
+declares nothing gets its file as it is, and nothing is checked.
 
 Settings are read when the pipeline starts. The page of the processor and the *Setup* page say when a file was changed
 since.

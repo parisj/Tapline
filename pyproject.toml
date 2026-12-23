@@ -75,6 +75,8 @@ ignore = [
     "D",       # Docstrings not required in tests
     "PLR2004", # Magic values OK in tests
     "ANN",     # Type annotations not required in tests
+    "S105",    # Passwords in tests open nothing
+    "S106",
     "ARG",     # Unused arguments OK in tests (fixtures)
     "RUF043",  # Regex patterns OK in tests
     "F401",    # Unused imports OK in tests
@@ -84,12 +86,6 @@ ignore = [
     "PLC0415", # Local imports OK in tests (for test isolation)
     "PLR1714", # Multiple comparisons OK in tests
     "NPY002",  # Legacy random OK in tests
-]
-"benchmarks/**/*.py" = [
-    "T201",    # Print statements allowed in benchmarks
-    "S324",    # SHA1 usage for fingerprinting (not security)
-    "PLR2004", # Magic values OK in benchmarks
-    "ANN",     # Type annotations not required in benchmarks
 ]
 "src/algorithms/**/*.py" = [
     "S324",    # SHA1 usage for fingerprinting (not security)
@@ -129,13 +125,11 @@ warn_unused_ignores = true
 ignore_missing_imports = true
 exclude = [
     "tests/",
-    "benchmarks/",
 ]
 
 [tool.coverage.run]
 omit = [
     "tests/*",
-    "benchmarks/*",
 ]
 
 [tool.coverage.report]

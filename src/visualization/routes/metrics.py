@@ -284,19 +284,6 @@ def get_buckets() -> FlaskResponse:
         return failure_response(e, "get bucket stats")
 
 
-@metrics_bp.route("/cache/clear", methods=["POST"])
-def clear_cache() -> FlaskResponse:
-    """Clear the discovery service cache to force fresh data on next request."""
-    if _discovery is None:
-        return jsonify({"error": "Discovery service not initialized"}), 503
-
-    try:
-        _discovery.clear_cache()
-        return jsonify({"status": "ok", "message": "Cache cleared"})
-    except Exception as e:
-        return failure_response(e, "clear cache")
-
-
 @metrics_bp.route("/artifacts", methods=["GET"])
 def list_artifacts() -> FlaskResponse:
     """List artifacts from MinIO."""

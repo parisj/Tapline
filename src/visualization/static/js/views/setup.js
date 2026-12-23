@@ -1,27 +1,78 @@
-/** What is configured, does the pipeline use it, and how do I change it? */
+/** What is configured, does the pipeline use it, how do I change it, who changed it, and who may? */
 
 import { failure, get } from "../api.js";
 import { h } from "../dom.js";
-import { block, breakable, heading, loading, notice, processorLink, table } from "../parts.js";
+import { block, breakable, choice, empty, heading, loading, notice, processorLink, table } from "../parts.js";
+import { address } from "../router.js";
+import { currentUser, editLink, mayEdit, mayManage, mayReadLog, needsEditor, signInLink } from "../session.js";
+import { logTable } from "../log.js";
 import { folderTable, problems, state, written } from "../setup.js";
+import { settingsForm } from "../settingsform.js";
+import { users } from "./users.js";
 
-export const title = () => "Setup";
+const KINDS = [["settings", "Settings"], ["users", "Users and sign-ins"]];
 
-export const load = () => ({ setup: get("setup") });
+export const title = ({ view }) => ({ log: "Log", users: "Users" })[view] ?? "Setup";
 
-export function render({ setup: result }) {
-  const head = heading("Setup");
-  if (!result) return [head, loading()];
-  if (!result.ok) return [head, notice(failure(result, "The settings are"))];
+export function load({ view, kind = "settings", before }) {
+  const user = currentUser();
+  // Without a user there would be nothing but a refusal.
+  const ifAllowed = (isAllowed, path, params) => user.then((found) => (isAllowed(found) ? get(path, params) : null));
+  if (view === "log") return { user, log: ifAllowed(mayReadLog, "log", { kind, before }) };
+  if (view === "users") return { user, users: ifAllowed(mayManage, "users") };
+  return { user, setup: get("setup") };
+}
+
+export function render(parts, params) {
+  const { user } = parts;
+  const { view = "", edit } = params;
+  if (edit) return editing(parts);
+  const views = [["", "Settings"], ["log", "Log"], ...(mayManage(user) || view === "users" ? [["users", "Users"]] : [])];
+  const head = heading("Setup", choice("Parts of the setup", views, view, (value) => address("setup", { view: value })));
+  if (view === "log") return [head, log(parts, params)];
+  if (view === "users") return [head, user === undefined ? loading() : mayManage(user) ? users(parts.users, user) : h("p", { class: "empty" }, user ? "Only administrators can manage users." : [signInLink("Sign in"), " as an administrator to manage users."])];
+  return [head, settings(parts)];
+}
+
+function settings({ setup: result, user }) {
+  if (!result) return loading();
+  if (!result.ok) return notice(failure(result, "The settings are"));
   const { data } = result;
   const unused = data.processors.filter(({ folders }) => !folders.length);
   return [
-    head,
     h("section", { class: "block intro", "aria-label": "State" }, state(data), problems(data)),
     data.folders.length > 0 && block("Folders and their processors", folderTable(data.folders, data.root), data.notes.map(({ message }) => h("p", { class: "muted aside" }, message))),
     block("Change it", guides(data.root)),
     unused.length > 0 && block("Processors without a folder", unusedTable(unused)),
-    block("Pipeline and connections", generalTable(data.general, data.root)),
+    block(["Pipeline and connections", editLink(user, address("setup", { edit: "pipeline" }))], generalTable(data.general, data.root)),
+  ];
+}
+
+/** Connections are not in the form: whoever changes them decides where passwords are sent. */
+function editing({ setup, user }) {
+  const head = heading("Edit the pipeline", null, h("a", { href: address("setup") }, "Setup"));
+  if (!setup || user === undefined) return [head, loading()];
+  if (!setup.ok) return [head, notice(failure(setup, "The settings are"))];
+  if (!mayEdit(user)) return [head, needsEditor(user)];
+  const editable = setup.data.general.filter(({ limits, from_environment: isFromEnvironment }) => limits && !isFromEnvironment);
+  const files = [...new Set(editable.map(({ file }) => file))].map((file) => ({ file, settings: editable.filter((one) => one.file === file) }));
+  return [
+    head,
+    block(null, settingsForm({ files, root: setup.data.root, back: address("setup") }), h("p", { class: "muted aside" }, "Addresses and passwords of Kafka, the storage and Prometheus can only be changed in the files.")),
+  ];
+}
+
+function log({ user, log: result }, { kind = "settings", before }) {
+  if (user === undefined) return loading();
+  if (!mayReadLog(user)) return h("p", { class: "empty" }, signInLink("Sign in"), " to read who changed what.");
+  const kinds = mayManage(user) && h("div", { class: "bar" }, choice("Kind of entries", KINDS, kind, (value) => address("setup", { view: "log", kind: value === "settings" ? null : value })));
+  if (!result) return [kinds, loading()];
+  if (!result.ok) return [kinds, notice(failure(result, "The log is"))];
+  const { entries, more } = result.data;
+  const page = (text, id) => h("a", { class: "button", href: address("setup", { view: "log", kind: kind === "settings" ? null : kind, before: id }) }, text);
+  return [
+    kinds,
+    entries.length ? block(null, logTable(entries), (more || before) && h("p", { class: "actions" }, before && page("Newest"), more && page("Older", entries.at(-1).id))) : empty("Nothing was changed yet."),
   ];
 }
 
@@ -34,8 +85,7 @@ const guides = (root) =>
     { class: "guides" },
     guide(
       "Change a setting",
-      ["Open the processor to see its settings, and edit the file named there."],
-      ["Check the files.", command("pixi run check-setup")],
+      ["Open the processor and choose Edit. Or edit its settings file, and check it.", command("pixi run check-setup")],
       ["Restart the pipeline. It reads the files when it starts."],
     ),
     guide(
@@ -61,7 +111,7 @@ const unusedTable = (processors) =>
     processors,
   );
 
-const generalTable = (settings, root) =>
+const generalTable = (rows, root) =>
   table(
     "Pipeline and connections",
     [
@@ -69,7 +119,7 @@ const generalTable = (settings, root) =>
       { name: "Value", cell: ({ value }) => h("span", { class: "value" }, written(value)) },
       { name: "Set in", wide: true, cell: source(root) },
     ],
-    settings,
+    rows,
     "settings",
   );
 

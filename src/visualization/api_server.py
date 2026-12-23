@@ -16,7 +16,9 @@ import urllib3
 from dotenv import load_dotenv
 from flask import Flask, Response, send_from_directory
 from minio import Minio
+from werkzeug.middleware.proxy_fix import ProxyFix
 
+from src.access.store import default_path
 from src.config.base import get_section, load_toml
 from src.config.loader import load_runtime_config
 from src.dispatch.routes import load_routes_toml
@@ -28,11 +30,13 @@ from src.visualization.discovery import DiscoveryService
 from src.visualization.json_provider import DashboardJson
 from src.visualization.middleware import register_middleware
 from src.visualization.routes import (
+    access_bp,
     artifacts_bp,
     audit_bp,
     metrics_bp,
     pipeline_bp,
 )
+from src.visualization.routes.access import ACCESS_KEY, open_access
 from src.visualization.routes.artifacts import init_blueprint as init_artifacts_bp
 from src.visualization.routes.audit import init_blueprint as init_audit_bp
 from src.visualization.routes.metrics import init_blueprint as init_metrics_bp
@@ -55,6 +59,7 @@ if TYPE_CHECKING:
 
     from src.config.loader import RuntimeConfig
     from src.dispatch.routes import LoadedRoute
+    from src.setup.edit import SettingsEditor
     from src.streaming.config import KafkaConfig
 
 logger = get_logger(__name__)
@@ -63,11 +68,13 @@ STATIC_DIR = Path(__file__).parent / "static"
 CONFIG_ROOT = Path("src/config")
 PORT = 5007
 _RETRY_SECONDS = 10.0
+_WATCH_SECONDS = 5.0
 
 app = Flask(__name__, static_folder=str(STATIC_DIR))
 app.json = DashboardJson(app)
 register_middleware(app)
-for blueprint in (metrics_bp, artifacts_bp, audit_bp, pipeline_bp):
+app.config["MAX_CONTENT_LENGTH"] = 64 * 1024  # Requests change a few settings. Nothing is uploaded.
+for blueprint in (access_bp, metrics_bp, artifacts_bp, audit_bp, pipeline_bp):
     app.register_blueprint(blueprint)
 
 
@@ -111,6 +118,14 @@ def impatient_client(read_timeout: float) -> urllib3.PoolManager:
     return urllib3.PoolManager(timeout=urllib3.Timeout(connect=2.0, read=read_timeout), retries=False)
 
 
+def trust_proxy(app: Flask) -> None:
+    """Take the address of the reader and HTTPS from the headers of the one proxy in front of the dashboard.
+
+    Without a proxy anybody could send these headers and pretend to be someone else, so this has to be switched on.
+    """
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)  # type: ignore[method-assign]
+
+
 def connect_prometheus() -> PrometheusService:
     """Use the Prometheus named by PROMETHEUS_URL."""
     url = os.getenv("PROMETHEUS_URL", "http://localhost:9091")
@@ -144,6 +159,16 @@ def keep_trying(connect: Callable[[], None], wait: Callable[[float], None] = tim
             return
 
 
+def watch_files(editor: SettingsEditor, wait: Callable[[float], None] = time.sleep) -> None:
+    """Look every few seconds whether someone changed the settings without the dashboard, so that it is logged."""
+    while True:
+        try:
+            editor.notice_outside_changes()
+        except Exception:  # The log must go on after a full disk or a busy database.
+            logger.exception("Changes of the settings files could not be logged, trying again")
+        wait(_WATCH_SECONDS)
+
+
 def configure() -> None:
     """Load the configuration and wire the services. Raises when the configuration is wrong."""
     runtime = load_runtime_config(CONFIG_ROOT / "pipeline.toml")
@@ -166,6 +191,9 @@ def configure() -> None:
         status=StatusService(build_checks(prometheus, probe, kafka, links)),
         setup=SetupService(CONFIG_ROOT, prometheus),
     )
+    access = open_access(default_path(), CONFIG_ROOT)
+    app.extensions[ACCESS_KEY] = access
+    threading.Thread(target=watch_files, args=(access.editor,), name="watch-settings", daemon=True).start()
     threading.Thread(
         target=keep_trying,
         args=(lambda: connect_storage(minio, runtime, routes, prometheus),),
@@ -178,6 +206,8 @@ def main() -> None:
     """Run the dashboard server."""
     load_dotenv()
     configure()
+    if os.getenv("DASHBOARD_BEHIND_PROXY", "").lower() == "true":
+        trust_proxy(app)
     host = os.getenv("DASHBOARD_HOST", "127.0.0.1")  # There is no sign-in, so others are let in only on purpose.
     logger.info("Tapline dashboard: http://%s:%d", host, PORT)
     app.run(host=host, port=PORT, debug=False)

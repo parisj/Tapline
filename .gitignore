@@ -47,6 +47,9 @@ docker-compose.yml
 paths_test/
 /input/
 
+# Users, sessions and log of the dashboard
+/data/
+
 #Kgen
 kgen.*
 

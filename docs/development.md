@@ -32,7 +32,8 @@ The tests in `tests/integration` and `tests/e2e` need Kafka and MinIO. They are 
 | `src/streaming`, `src/workers` | Kafka, and the pool that runs the processors |
 | `src/algorithms` | The processors |
 | `src/app` | The processes, aggregation and collector |
-| `src/setup` | Checks the settings, and the commands that add folders and processors |
+| `src/setup` | Checks and changes the settings, and the commands that add folders and processors |
+| `src/access` | Users, sessions and the log |
 | `src/storage`, `src/config`, `src/observability` | MinIO, settings, metrics, traces and logs |
 | `src/visualization` | Server of the dashboard, with the page in `static/` |
 | `tools` | The demo |
@@ -43,3 +44,11 @@ The tests in `tests/integration` and `tests/e2e` need Kafka and MinIO. They are 
 A change comes with a test that fails without it. Test behaviour through public functions, with expected values worked
 out by hand. Replace only what crosses the process: Kafka, MinIO, HTTP and the clock. `tests/unit/kafka_doubles.py` has
 stand-ins for Kafka, and `tools/demo.py` for the services behind the dashboard.
+
+## Contributing
+
+Fixes, tests for edge cases and new processors are welcome. For anything larger, open an issue first. Branch from
+`master`, run `pixi run check` and, after a change of the page, the interface tests. In the pull request, say what is
+different for the user and how you checked it. New dependencies need a reason. Never commit passwords or keys.
+
+Found a security problem? Do not open a public issue with details. Open one that only asks for a private contact.

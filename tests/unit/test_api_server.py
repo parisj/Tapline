@@ -445,21 +445,6 @@ class TestGetArtifactEndpoint:
         assert data["content"]["type"] == "binary"
 
 
-class TestCacheClearEndpoint:
-    @patch("src.visualization.routes.metrics._discovery", None)
-    def test_cache_clear_not_initialized(self, client) -> None:
-        response = client.post("/api/cache/clear")
-
-        assert response.status_code == 503
-
-    @patch("src.visualization.routes.metrics._discovery")
-    def test_cache_clear_success(self, mock_discovery, client) -> None:
-        response = client.post("/api/cache/clear")
-
-        assert response.status_code == 200
-        mock_discovery.clear_cache.assert_called_once()
-
-
 class TestAuditEndpoints:
     @patch("src.visualization.routes.audit._storage", None)
     def test_audit_verify_not_initialized(self, client) -> None:

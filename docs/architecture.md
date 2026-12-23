@@ -100,10 +100,21 @@ the page. The page loads nothing from other servers and allows no inline script.
 | `GET /api/metrics?time_range=60` | Metrics with their summary, for the last minutes |
 | `GET /api/metrics/<name>/data` | Values, distribution and statistics of one metric |
 | `GET /api/buckets`, `GET /api/audit/verify` | Size of the storage, check of the event history |
+| `GET`, `POST`, `DELETE /api/session` | Who is signed in; sign in; sign out |
+| `POST /api/session/password` | Change the own password |
+| `POST /api/settings` | Change settings of one file (`editor`) |
+| `GET /api/log` | The log (`viewer`; users and sign-ins for `admin`) |
+| `GET`, `POST /api/users`, `PATCH /api/users/<name>`, `POST /api/users/<name>/password` | Manage users (`admin`) |
 | `GET /api/health` | Whether the server itself runs |
 
 The setup is read from the files for every request (`src/setup/review.py`). At its start the pipeline publishes a
 fingerprint of its settings as the metric `tapline_config_info`; the dashboard compares it with the files.
+
+Users, sessions and the log are in one SQLite file (`src/access`). Passwords are stored as scrypt hashes and session
+tokens as SHA-256. The session is a cookie no script can read and other websites do not send. A request that changes
+something also needs a header only the own page can set. The role is read from the database for every request. A
+settings file is written aside and put in place at once, inside the transaction that adds the entry to the log
+(`src/setup/edit.py`).
 
 ## Why these parts
 

@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from src.algorithms.registry import ProcessorRegistry, build_default_registry
-from src.algorithms.settings import find_problems, flatten, read
+from src.algorithms.settings import HIDDEN, Setting, find_problems, flatten, has_secret_name, is_secret, read
 from src.config.loader import ConfigError, load_runtime_config
 from src.dispatch.routes import RoutesConfigError, load_route, load_routes_toml
 from src.setup.general import GENERAL, GeneralValue
@@ -26,7 +26,6 @@ if TYPE_CHECKING:
 
 PIPELINE = "pipeline.toml"
 ROUTES = "routes.toml"
-_SECRETS = {"access_key", "secret_key", "ssl_key_password", "sasl_username", "sasl_password"}
 _NOT_FOR_THE_PIPELINE = {"dashboard.toml"}
 
 
@@ -50,6 +49,7 @@ class SettingValue:
     value: Any
     default: Any = None
     meaning: str = ""
+    rule: Setting | None = None  # what the value may be; without one it cannot be changed in the dashboard
 
 
 @dataclass(frozen=True)
@@ -235,12 +235,28 @@ def _is_missing(error: Exception) -> bool:
 
 def _values(declared: tuple[Any, ...], settings: Any) -> list[SettingValue]:  # noqa: ANN401
     if not declared:
-        return [SettingValue(name, value) for name, value in flatten(settings).items()]
+        return [
+            SettingValue(name, HIDDEN if is_secret(name, value) else value, rule=_rule(name, value))
+            for name, value in flatten(settings).items()
+        ]
     given = flatten(settings)
     # A value of the wrong type is shown as it is in the file; it is reported as a problem as well.
     right = {name: value for name, value in given.items() if not find_problems(declared, {name: value})}
     values = read(declared, right) | {s.name: given[s.name] for s in declared if s.name in given.keys() - right.keys()}
-    return [SettingValue(s.name, values[s.name], s.default, s.meaning) for s in declared]
+    return [_shown(s, values[s.name]) for s in declared]
+
+
+def _shown(setting: Setting, value: object) -> SettingValue:
+    is_hidden = is_secret(setting.name, value)
+    rule = None if is_hidden or setting.only_in_file or has_secret_name(setting.name) else setting
+    return SettingValue(setting.name, HIDDEN if is_hidden else value, setting.default, setting.meaning, rule)
+
+
+def _rule(name: str, value: object) -> Setting | None:
+    """Let a number nobody declared stay a number. A text could name a file or an address, so it is not for everyone."""
+    if has_secret_name(name) or not isinstance(value, bool | int | float):
+        return None
+    return Setting(name, value, "")
 
 
 def _load(path: Path) -> dict[str, Any]:
@@ -251,5 +267,6 @@ def _without_secrets(document: dict[str, Any]) -> dict[str, Any]:
     return {
         key: _without_secrets(value) if isinstance(value, dict) else value
         for key, value in document.items()
-        if key not in _SECRETS
+        # An empty password counts too: setting one is no change of the settings.
+        if isinstance(value, dict) or not is_secret(key, value or "x")
     }

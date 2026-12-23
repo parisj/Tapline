@@ -34,7 +34,7 @@ class MockMinioConfig:
 
     endpoint: str = "localhost:9000"
     access_key: str = "minioadmin"
-    secret_key: str = "minioadmin"  # noqa: S105 - test fixture not a real secret
+    secret_key: str = "minioadmin"
     secure: bool = False
     region: str = "us-east-1"
     bucket_artifacts: str = "artifacts"

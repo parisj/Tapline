@@ -1,11 +1,13 @@
 """Route blueprints for the Tapline dashboard API."""
 
+from src.visualization.routes.access import access_bp
 from src.visualization.routes.artifacts import artifacts_bp
 from src.visualization.routes.audit import audit_bp
 from src.visualization.routes.metrics import metrics_bp
 from src.visualization.routes.pipeline import pipeline_bp
 
 __all__ = [
+    "access_bp",
     "artifacts_bp",
     "audit_bp",
     "metrics_bp",

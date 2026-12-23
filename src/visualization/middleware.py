@@ -129,6 +129,20 @@ def register_middleware(app: Flask) -> None:
                 return response, 429
         return None
 
+    @app.before_request
+    def refuse_requests_of_other_pages() -> FlaskResponse | None:
+        """Let only the dashboard's own page change something.
+
+        Another website can make a browser send a request here, with the cookie. It cannot add a header of its own
+        without asking first, and this server never allows it.
+        """
+        if request.method in {"GET", "HEAD", "OPTIONS"}:
+            return None
+        origin = request.headers.get("Sec-Fetch-Site", "same-origin")
+        if request.headers.get("X-Requested-By") != "tapline" or origin != "same-origin" or not request.is_json:
+            return jsonify({"error": "This request did not come from the dashboard"}), 403
+        return None
+
     @app.after_request
     def add_security_headers(response: Response) -> Response:
         """Add security and cache headers to all responses."""

@@ -36,7 +36,7 @@ class EdgeDetectionProcessor(Processor):
         Setting("detector.method", "canny", "How edges are found", choices=("canny", "sobel", "laplacian")),
         Setting("detector.canny_threshold1", 100.0, "Canny: a weaker gradient is no edge", low=0),
         Setting("detector.canny_threshold2", 200.0, "Canny: a stronger gradient is always an edge", low=0),
-        Setting("detector.sobel_ksize", 3, "Sobel: size of the filter, an odd number", low=1, high=31),
+        Setting("detector.sobel_ksize", 3, "Sobel: size of the filter", choices=("1", "3", "5", "7")),
         Setting("algorithm.min_edge_density", 0.01, "Share of edge pixels an image needs to pass", low=0, high=1),
     )
 

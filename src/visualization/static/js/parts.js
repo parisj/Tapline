@@ -18,7 +18,7 @@ export const loading = () => h("p", { class: "empty" }, "Loading");
 export const when = (time) => h("time", { datetime: time }, ago(time));
 
 export function refreshTimes(root) {
-  for (const element of root.querySelectorAll("time")) element.textContent = ago(element.getAttribute("datetime"));
+  for (const element of root.querySelectorAll("time[datetime]")) element.textContent = ago(element.getAttribute("datetime"));
 }
 
 /** Long names may break after an underscore, a dot or a dash, and only then in the middle of a word. */
@@ -29,7 +29,12 @@ export const processor = (name, ...rest) => h("span", { class: "key" }, breakabl
 /** The page of a processor: what it did, how it is set, and which folders it watches. */
 export const processorLink = (name, ...content) => h("a", { href: address("processors", { processor: name }) }, content.length ? content : breakable(name));
 
-export const block = (title, ...content) => h("section", { class: "block" }, title && h("h2", null, title), content);
+/** title: a text, or a text and what stands next to it, such as a button */
+export function block(title, ...content) {
+  const [text, action] = [title].flat();
+  const name = text && h("h2", null, text);
+  return h("section", { class: "block" }, action ? h("div", { class: "titled" }, name, action) : name, content);
+}
 
 export const link = (page, params, ...content) => h("a", { href: address(page, params) }, content);
 

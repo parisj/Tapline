@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Editing, users and the log
+
+- Settings of processors and of the pipeline can be changed in the dashboard, with a sign-in. Comments in the files stay, wrong values are refused, and nobody overwrites someone else's change
+- Users with three roles: `viewer`, `editor` and `admin`. Administrators manage them in the dashboard; `pixi run user` creates the first one. There is no default password
+- A log of every change: who, when, old and new value, and why. Changes made directly in the files are noticed and logged, and so are users and sign-ins
+- New: `TAPLINE_DATA_DIR`, `DASHBOARD_BEHIND_PROXY`. **Back up the directory `data`**
+- Removed: `POST /api/cache/clear`, which anybody could call and the page did not use, and the benchmarks, which no longer ran
+
 ### Setup
 
 - The page *Setup* shows folders, processors, settings files and the settings of the pipeline, how to change each, and whether the running pipeline uses the files as they are now

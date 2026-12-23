@@ -9,23 +9,30 @@ pixi run demo --host 192.0.2.7   reachable for other devices at this address of 
 from __future__ import annotations
 
 import argparse
+import atexit
 import hashlib
 import json
 import random
+import shutil
+import tempfile
 import time
 from datetime import UTC, datetime
 from functools import lru_cache, partial
+from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import cv2
 import numpy as np
 
+from src.access.accounts import COMMAND_LINE, Role
 from src.config.loader import load_runtime_config
 from src.dispatch.routes import load_routes_toml
+from src.setup.edit import Change
 from src.setup.review import fingerprint
 from src.visualization import api_server
 from src.visualization.discovery import DiscoveryService
+from src.visualization.routes.access import ACCESS_KEY, open_access
 from src.visualization.routes.artifacts import init_blueprint as init_artifacts_bp
 from src.visualization.routes.audit import init_blueprint as init_audit_bp
 from src.visualization.routes.metrics import init_blueprint as init_metrics_bp
@@ -43,6 +50,7 @@ if TYPE_CHECKING:
     from src.storage.models import ObjectRef
 
 STATES = ("data", "empty", "down")
+PASSWORD = "tapline-demo"  # noqa: S105  it opens nothing but the demo
 PROCESSORS = ("blob_detection", "edge_detection", "image_quality", "histogram_analysis", "contour_analysis")
 _SECONDS_PER_FILE = dict(zip(PROCESSORS, (0.018, 0.043, 0.007, 0.061, 0.24), strict=True))
 _MINUTE = 60
@@ -112,15 +120,15 @@ def _files(name: str, minute: int) -> tuple[int, int]:
 class DemoPrometheus:
     """Answers the queries of PipelineStats from the habits of the demo folders."""
 
-    def __init__(self, state: str) -> None:
+    def __init__(self, state: str, running: str) -> None:
         self._state = state
+        self._running = running
 
     def query(self, promql: str) -> PrometheusQueryResult:
         if promql.startswith("(max("):
             return self._answer([{"metric": {}, "value": [0, "1"]}])
         if promql == "tapline_config_info":
-            running = fingerprint(api_server.CONFIG_ROOT)
-            return self._answer([{"metric": {"fingerprint": running}, "value": [0, "1"]}])
+            return self._answer([{"metric": {"fingerprint": self._running}, "value": [0, "1"]}])
         window = int(promql.rsplit("[", 1)[1].split("s]")[0])
         now = int(time.time())
         amounts = {name: self._amount(promql, name, now - window, now) for name in PROCESSORS}
@@ -217,12 +225,30 @@ def _fill(storage: DemoStorage, now: float) -> None:
             storage.put("aggregates", key, json.dumps(document).encode(), "application/json", start)
 
 
+@lru_cache(maxsize=1)
+def _prepared() -> Path:
+    """Return a copy of the shipped settings, which the demo may change, with one user per role and a short history."""
+    place = Path(tempfile.mkdtemp(prefix="tapline-demo-"))
+    atexit.register(shutil.rmtree, place, ignore_errors=True)
+    shutil.copytree(api_server.CONFIG_ROOT, place / "config", ignore=shutil.ignore_patterns("*.py", "__pycache__"))
+    access = open_access(place / "data/dashboard.db", place / "config")
+    for role in Role:
+        access.accounts.create(role.value, role, COMMAND_LINE, PASSWORD)
+    setting = ("algorithms/image_quality.toml", "thresholds.min_sharpness")
+    access.editor.apply([Change(*setting, 100.0, 140.0)], "editor", "Blurred images passed")
+    access.editor.apply([Change(*setting, 140.0, 100.0)], "editor", "Good images of dark parts were rejected")
+    return place
+
+
 def create_demo(state: str) -> Flask:
     """Wire the real application to made-up services."""
     storage: Any = DemoStorage(reachable=state != "down")
     if state == "data":
         _fill(storage, time.time())
-    config = api_server.CONFIG_ROOT  # The demo shows the settings that are in the repository.
+    place = Path(tempfile.mkdtemp(prefix="tapline-demo-"))
+    atexit.register(shutil.rmtree, place, ignore_errors=True)
+    shutil.copytree(_prepared(), place, dirs_exist_ok=True)
+    config = place / "config"
     runtime = load_runtime_config(config / "pipeline.toml")
     routes = load_routes_toml(config / "routes.toml", config_root=config)
     discovery = DiscoveryService(runtime, routes, storage)
@@ -247,7 +273,8 @@ def create_demo(state: str) -> Flask:
         ServiceCheck(name, partial(answer, name, detail), "http://localhost:9001" if name == "MinIO" else None)
         for name, detail in services.items()
     ]
-    prometheus: Any = DemoPrometheus(state)
+    prometheus: Any = DemoPrometheus(state, fingerprint(config))
+    api_server.app.extensions[ACCESS_KEY] = open_access(place / "data/dashboard.db", config)
     api_server.app.extensions[EXTENSION_KEY] = PipelineServices(
         stats=PipelineStats(prometheus),
         status=StatusService(checks),
@@ -263,7 +290,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--host", default="127.0.0.1", help="address to listen on, for example to open it on a phone")
     parser.add_argument("--port", type=int, default=api_server.PORT)
     args = parser.parse_args(argv)
-    create_demo(args.state).run(host=args.host, port=args.port)
+    app = create_demo(args.state)
+    print(f"Sign in as viewer, editor or admin with the password {PASSWORD}")  # noqa: T201
+    app.run(host=args.host, port=args.port)
 
 
 if __name__ == "__main__":
