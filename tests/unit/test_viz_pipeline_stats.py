@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from src.visualization.services.pipeline_stats import PipelineStats, count_in_window
+from src.visualization.services.pipeline_stats import PipelineStats
 from src.visualization.services.prometheus_service import PrometheusQueryResult
 
 
@@ -36,7 +36,7 @@ def sample(value: float, **labels: str) -> dict:
     return {"metric": labels, "value": [0, str(value)]}
 
 
-UP = {"tapline_pipeline_up": [sample(12)]}
+UP = {"count_over_time(tapline_pipeline_up": [sample(12)]}
 
 
 @pytest.mark.req("AC-UI-1.1")
@@ -91,22 +91,35 @@ def test_overview_combines_completed_failed_and_duration() -> None:
     assert overview["duration_ms"] == pytest.approx(200.0)
 
 
-def test_series_is_tasks_per_minute_on_one_time_axis() -> None:
-    prometheus = FakePrometheus(
-        {
-            "range sum(((increase(tapline_tasks_completed_total": [{"metric": {}, "values": [[60, "4"], [120, "8"]]}],
-            "range sum(((increase(tapline_tasks_failed_total": [{"metric": {}, "values": [[120, "2"]]}],
-            **UP,
-        },
-    )
+def ranges(completed: list | None, failed: list | None) -> dict[str, list]:
+    rows = {"completed": completed, "failed": failed}
+    return UP | {
+        f"range sum(((increase(tapline_tasks_{name}_total": [{"metric": {}, "values": values}] if values else []
+        for name, values in rows.items()
+    }
+
+
+def test_series_is_tasks_per_minute() -> None:
+    prometheus = FakePrometheus(ranges([[0, "4"], [120, "8"]], [[0, "0"], [120, "2"]]))
 
     series = PipelineStats(prometheus).overview(7200, now=7200)["series"]
 
     # 7200 s in 60 steps: 120 s per step, so 4 tasks in a step are 2 per minute.
-    assert series == [
-        {"time": 60, "completed": 2.0, "failed": 0.0},
+    assert len(series) == 61
+    assert series[:2] == [
+        {"time": 0, "completed": 2.0, "failed": 0.0},
         {"time": 120, "completed": 4.0, "failed": 1.0},
     ]
+
+
+@pytest.mark.req("AC-UI-1.1")
+def test_steps_without_a_report_are_unknown_in_the_series() -> None:
+    prometheus = FakePrometheus(ranges([[0, "4"], [240, "4"]], None))
+
+    series = PipelineStats(prometheus).overview(7200, now=7200)["series"]
+
+    assert [point["completed"] for point in series[:3]] == [2.0, None, 2.0]
+    assert {point["failed"] for point in series} == {None}
 
 
 @pytest.mark.req("AC-UI-1.3")
@@ -141,11 +154,3 @@ def test_not_a_number_is_unknown() -> None:
     prometheus = FakePrometheus({**UP, "tapline_tasks_completed_total": [sample(float("nan"))]})
 
     assert PipelineStats(prometheus).overview(3600, now=7200)["completed"] is None
-
-
-def test_count_includes_the_first_value_of_a_new_series() -> None:
-    """increase() ignores the value a counter is born with, which hides the first failure."""
-    grown = "increase(x_total[60s])"
-    born = "(min_over_time(x_total[60s]) unless x_total offset 60s)"
-
-    assert count_in_window("x_total", 60) == f"(({grown} + {born}) or {born} or {grown})"

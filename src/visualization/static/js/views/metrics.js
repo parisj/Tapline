@@ -1,32 +1,36 @@
 /** What did the processors measure? A list of metrics, and one metric in detail. */
 
-import { get } from "../api.js";
+import { failure, get } from "../api.js";
 import { bars, heatmap, lines, scatter } from "../charts.js";
 import { h } from "../dom.js";
-import { count, number, percent } from "../format.js";
-import { choice, empty, figures, heading, link, notice, select, table } from "../parts.js";
+import { UNKNOWN, count, number, percent } from "../format.js";
+import { choice, empty, figures, heading, link, loading, notice, select, table } from "../parts.js";
 import { address } from "../router.js";
 
 const RANGES = [["60", "1 hour"], ["1440", "24 hours"], ["", "All"]];
 const LATEST = 500;
+const POINTS = 2000;
 
 export const title = ({ metric }) => metric ?? "Metrics";
 
-export async function load({ metric, processor, version, range = "" }) {
+export function load({ metric, processor, version, range = "" }) {
   if (metric) {
     const query = { algorithm: processor, version, time_range: range };
-    return { metric: await get(`metrics/${encodeURIComponent(metric)}/data`, query) };
+    return { metric: get(`metrics/${encodeURIComponent(metric)}/data`, query) };
   }
-  return { metrics: await get("metrics", { refresh: "true", time_range: range }) };
+  return { metrics: get("metrics", { refresh: "true", time_range: range }) };
 }
 
-export const render = (data, params) => (params.metric ? detail(data.metric, params) : list(data.metrics, params));
+export const render = ({ metric, metrics }, params) => (params.metric ? detail(metric, params) : list(metrics, params));
 
 const ranges = (params) =>
   choice("Time range", RANGES, params.range ?? "", (range) => address("metrics", { ...params, range }));
 
-function list({ ok, data }, params) {
-  if (!ok) return [heading("Metrics", ranges(params)), notice("The storage does not answer, so the metrics are unknown.")];
+function list(result, params) {
+  const head = heading("Metrics", ranges(params));
+  if (!result) return [head, loading()];
+  if (!result.ok) return [head, notice(failure(result, "The metrics are"))];
+  const { data } = result;
   const names = [...new Set(data.metrics.map((metric) => metric.processor_name))].sort();
   const rows = data.metrics
     .filter((metric) => !params.processor || metric.processor_name === params.processor)
@@ -45,7 +49,7 @@ function list({ ok, data }, params) {
     range: params.range,
   });
   return [
-    heading("Metrics", ranges(params)),
+    head,
     filters,
     rows.length
       ? h(
@@ -68,18 +72,20 @@ function list({ ok, data }, params) {
   ];
 }
 
-function detail({ ok, data }, params) {
+function detail(result, params) {
   const back = h("a", { class: "back", href: address("metrics", { range: params.range }) }, "All metrics");
   const head = [back, heading(params.metric, ranges(params)), h("p", { class: "muted" }, [params.processor, params.version].filter(Boolean).join(" "))];
-  if (!ok) return [head, notice("The storage does not answer, so this metric is unknown.")];
+  if (!result) return [head, loading()];
+  if (!result.ok) return [head, notice(failure(result, "The values are"))];
+  const { data } = result;
   if (data.no_data) return [head, empty("No values in this period.")];
   return [
     head,
     figures(
       [
         ["Values", count(data.count)],
-        // Positions and categories have no mean, so there is nothing unknown to report.
-        ...(data.avg === null && data.median === null ? [] : spread(data)),
+        // Positions and categories have no mean, and yes or no has no median. Nothing is unknown there.
+        ...spread(data).filter(([, value]) => value !== UNKNOWN),
       ],
       "compact",
     ),
@@ -121,7 +127,9 @@ function charts({ rate, categories, histogram, ellipse, contour, values = [] }) 
     found.push(["Distribution", bars({ label: "Distribution", xName: "Value", labels: middles, values: histogram.counts, formatX: number })]);
   }
   if (ellipse) {
-    found.push(["Positions", scatter({ label: "Positions", points: ellipse.points, outline: ellipseOutline(ellipse), note: "The outline marks two standard deviations." })]);
+    const points = ellipse.points.slice(-POINTS);
+    const name = points.length < ellipse.points.length ? `Latest ${count(POINTS)} of ${count(ellipse.points.length)} positions` : "Positions";
+    found.push([name, scatter({ label: name, points, outline: ellipseOutline(ellipse), note: "The outline marks two standard deviations." })]);
   }
   if (contour) {
     found.push(["Density", heatmap({ label: "Density", rows: contour.density, x: contour.x_edges, y: contour.y_edges })]);

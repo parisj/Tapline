@@ -42,7 +42,7 @@ class ArtifactComputer:
 
         """
         try:
-            nums = [v for v in values if isinstance(v, (int, float)) and not isinstance(v, bool)]
+            nums = [v for v in values if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)]
             if len(nums) < 2:
                 return None
 

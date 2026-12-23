@@ -1,42 +1,41 @@
 /** Is everything the pipeline depends on working? */
 
-import { get } from "../api.js";
+import { failure, get } from "../api.js";
 import { h } from "../dom.js";
 import { bytes, count } from "../format.js";
-import { heading, notice, table } from "../parts.js";
+import { heading, loading, notice, table } from "../parts.js";
 
-const STATES = { up: ["Up", null], down: ["Down", "danger"], unknown: ["Unknown", "muted"] };
+const STATES = { up: ["Up", null], down: ["Down", "danger"], unknown: ["Unknown", "warning"] };
 const AUDIT = {
   valid: "The stored event history is complete and unchanged.",
   invalid: "The stored event history was changed or is damaged.",
+  unknown: "The stored event history could not be read completely, so it is not verified.",
   kafka_only: "Events are in Kafka but are not stored yet, so their history cannot be verified.",
   no_events: "No event history is stored, so there is nothing to verify.",
 };
 
 export const title = () => "System";
 
-export async function load() {
-  const [status, buckets, audit] = await Promise.all([get("status"), get("buckets"), get("audit/verify")]);
-  return { status, buckets, audit };
+export const load = () => ({ status: get("status"), buckets: get("buckets"), audit: get("audit/verify") });
+
+export const render = ({ status, buckets, audit }) => [
+  heading("System"),
+  section("Services", status, "The services are", ({ services }) => serviceTable(services)),
+  section("Storage", buckets, "The buckets are", ({ buckets: rows }) => [
+    rows.some(({ object_count }) => object_count === null) && notice("The storage does not answer, so its size is unknown."),
+    storageTable(rows),
+  ]),
+  section("Audit log", audit, "The event history is", (result) =>
+    h("p", { class: result.status === "invalid" ? "danger" : "muted" }, AUDIT[result.status]),
+  ),
+];
+
+function section(name, result, subject, show) {
+  const content = !result ? loading() : result.ok ? show(result.data) : notice(failure(result, subject));
+  return h("section", null, h("h2", null, name), content);
 }
 
-export function render({ status, buckets, audit }) {
-  return [
-    heading("System"),
-    section("Services", status.ok ? services(status.data.services) : notice("The dashboard server does not answer.")),
-    section("Storage", buckets.ok ? storage(buckets.data.buckets) : notice("The storage does not answer.")),
-    section(
-      "Audit log",
-      audit.ok
-        ? h("p", { class: audit.data.status === "invalid" ? "danger" : "muted" }, AUDIT[audit.data.status])
-        : notice("The storage does not answer, so the history cannot be verified."),
-    ),
-  ];
-}
-
-const section = (name, content) => h("section", null, h("h2", null, name), content);
-
-const services = (rows) =>
+const serviceTable = (rows) =>
   table(
     "Services",
     [
@@ -49,7 +48,7 @@ const services = (rows) =>
 
 const atLeast = (text, truncated) => (truncated ? `more than ${text}` : text);
 
-const storage = (rows) =>
+const storageTable = (rows) =>
   table(
     "Storage",
     [

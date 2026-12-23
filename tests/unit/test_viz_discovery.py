@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from minio.error import S3Error
 
 from src.visualization.discovery import (
     AlgorithmInfo,
@@ -280,26 +281,39 @@ class TestDiscoverMetricsFromMinio:
         assert len(metrics) == 1
         assert metrics[0].processor_version == "2.0.0"
 
+    def _discover(self, *summaries: dict) -> dict:
+        base = {"processor_name": "p", "processor_version": "1", "metric_name": "m"}
+        docs = {f"k{i}": {**base, "summary": summary} for i, summary in enumerate(summaries)}
+        storage = _make_storage(objects_by_bucket={"aggregates": [{"key": key} for key in docs]}, docs_by_key=docs)
+        [metric] = DiscoveryService(_make_runtime_config({}), {}, storage).discover_metrics_from_minio()
+        return metric.summary
+
     @pytest.mark.req("AC-UI-1.1")
     def test_metric_without_numbers_has_no_mean(self) -> None:
-        doc = {"processor_name": "p", "processor_version": "1", "metric_name": "shape", "summary": {"count": 12}}
-        storage = _make_storage(objects_by_bucket={"aggregates": [{"key": "k"}]}, docs_by_key={"k": doc})
+        """The aggregation writes sum and mean 0.0 for positions and categories."""
+        summary = self._discover({"count": 12, "numeric_count": 0, "sum": 0.0, "mean": 0.0, "min": None, "max": None})
 
-        [metric] = DiscoveryService(_make_runtime_config({}), {}, storage).discover_metrics_from_minio()
+        assert summary["count"] == 12
+        assert [summary[key] for key in ("sum", "avg", "min", "max")] == [None] * 4
 
-        assert metric.summary == {"count": 12, "sum": None, "avg": None, "min": None, "max": None}
+    @pytest.mark.req("AC-UI-1.1")
+    def test_mean_covers_only_the_numbers(self) -> None:
+        summary = self._discover({"count": 4, "numeric_count": 2, "sum": 30.0, "min": 10.0, "max": 20.0})
+
+        assert (summary["count"], summary["avg"]) == (4, 15.0)
 
     def test_windows_are_combined(self) -> None:
-        base = {"processor_name": "p", "processor_version": "1", "metric_name": "m"}
-        docs = {
-            "a": {**base, "summary": {"count": 1, "sum": 4.0, "min": 4.0, "max": 4.0}},
-            "b": {**base, "summary": {"count": 3, "sum": 0.0, "min": -1.0, "max": 1.0}},
-        }
-        storage = _make_storage(objects_by_bucket={"aggregates": [{"key": "a"}, {"key": "b"}]}, docs_by_key=docs)
+        summary = self._discover(
+            {"count": 1, "numeric_count": 1, "sum": 4.0, "min": 4.0, "max": 4.0},
+            {"count": 3, "numeric_count": 3, "sum": 0.0, "min": -1.0, "max": 1.0},
+        )
 
-        [metric] = DiscoveryService(_make_runtime_config({}), {}, storage).discover_metrics_from_minio()
+        assert [summary[key] for key in ("count", "avg", "min", "max")] == [4, 1.0, -1.0, 4.0]
 
-        assert metric.summary == {"count": 4, "sum": 4.0, "avg": 1.0, "min": -1.0, "max": 4.0}
+    def test_document_that_is_not_an_object_is_skipped(self) -> None:
+        storage = _make_storage(objects_by_bucket={"aggregates": [{"key": "k"}]}, docs_by_key={"k": []})
+
+        assert DiscoveryService(_make_runtime_config({}), {}, storage).discover_metrics_from_minio() == []
 
     def test_skips_objects_without_metric_name(self) -> None:
         runtime = _make_runtime_config({})
@@ -700,6 +714,16 @@ class TestListTaskArtifacts:
         svc = DiscoveryService(runtime, {}, storage)
         with pytest.raises(RuntimeError):
             svc.list_task_artifacts("any")
+
+    @pytest.mark.req("AC-UI-1.1")
+    def test_refused_metadata_is_not_an_empty_list(self) -> None:
+        storage = _make_storage(objects_by_bucket={"artifacts": [{"key": "a"}]})
+        storage._client.stat_object.side_effect = S3Error(
+            None, "AccessDenied", "denied", "artifacts/a", "request", "host"
+        )
+
+        with pytest.raises(S3Error):
+            DiscoveryService(_make_runtime_config({}), {}, storage).list_recent_tasks()
 
     def test_metadata_is_read_once_per_artifact(self) -> None:
         storage = _make_storage(objects_by_bucket={"artifacts": [{"key": "a"}, {"key": "b"}]})

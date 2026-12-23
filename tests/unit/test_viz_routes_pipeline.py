@@ -69,7 +69,7 @@ def test_processors_join_routes_with_recorded_results(client, services: Pipeline
     blob, edge = body["processors"]
     assert blob == {
         "name": "blob",
-        "version": "1.0.0",
+        "versions": ["1.0.0"],
         "directories": [{"key": "in0", "path": "in/0"}, {"key": "in1", "path": "in/1"}],
         "completed": 3,
         "failed": 1,
@@ -77,6 +77,17 @@ def test_processors_join_routes_with_recorded_results(client, services: Pipeline
         "duration_ms": 12.5,
     }
     assert (edge["completed"], edge["failed"], edge["success_rate"]) == (0, 0, None)
+
+
+@pytest.mark.req("AC-UI-1.3")
+def test_versions_of_a_processor_share_a_row_because_the_counters_do(client, services: PipelineServices) -> None:
+    services.routes["in1"].version = "2.0.0"
+    services.stats.by_processor.return_value = {"blob": ProcessorStats(completed=3, failed=1, duration_ms=12.5)}
+
+    blob, _edge = client.get("/api/pipeline/processors").get_json()["processors"]
+
+    assert blob["versions"] == ["1.0.0", "2.0.0"]
+    assert blob["completed"] == 3
 
 
 @pytest.mark.req("AC-UI-1.1")

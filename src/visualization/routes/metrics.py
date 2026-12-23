@@ -20,6 +20,7 @@ from src.visualization.constants import (
     validate_metric_name,
     validate_version,
 )
+from src.visualization.routes.errors import failure_response
 
 if TYPE_CHECKING:
     from src.storage.minio_service import MinioStorageService
@@ -81,8 +82,7 @@ def get_directories() -> FlaskResponse:
         result = [{"key": d.key, "path": str(d.path)} for d in directories]
         return jsonify({"directories": result})
     except Exception as e:
-        logger.exception("Failed to list directories")
-        return jsonify({"error": str(e)}), 500
+        return failure_response(e, "list directories")
 
 
 @metrics_bp.route("/algorithms", methods=["GET"])
@@ -96,8 +96,7 @@ def get_algorithms() -> FlaskResponse:
         result = [{"name": a.name, "version": a.version, "settings_path": a.settings_path} for a in algorithms]
         return jsonify({"algorithms": result})
     except Exception as e:
-        logger.exception("Failed to list algorithms")
-        return jsonify({"error": str(e)}), 500
+        return failure_response(e, "list algorithms")
 
 
 @metrics_bp.route("/routes", methods=["GET"])
@@ -121,8 +120,7 @@ def get_routes() -> FlaskResponse:
                 )
         return jsonify({"routes": routes})
     except Exception as e:
-        logger.exception("Failed to get routes")
-        return jsonify({"error": str(e)}), 500
+        return failure_response(e, "get routes")
 
 
 @metrics_bp.route("/metrics", methods=["GET"])
@@ -190,11 +188,10 @@ def get_metrics() -> FlaskResponse:
             },
         )
     except Exception as e:
-        logger.exception("Failed to discover metrics")
-        return jsonify({"error": str(e)}), 500
+        return failure_response(e, "discover metrics")
 
 
-@metrics_bp.route("/metrics/<metric_name>/data", methods=["GET"])
+@metrics_bp.route("/metrics/<path:metric_name>/data", methods=["GET"])
 def get_metric_data(metric_name: str) -> FlaskResponse:
     """Get detailed metric data including histogram/distribution from MinIO.
 
@@ -240,8 +237,7 @@ def get_metric_data(metric_name: str) -> FlaskResponse:
         metric = matching[0]
         return _build_metric_data_response(metric, time_range_minutes)
     except Exception as e:
-        logger.exception("Failed to get metric data")
-        return jsonify({"error": str(e)}), 500
+        return failure_response(e, "get metric data")
 
 
 @metrics_bp.route("/buckets", methods=["GET"])
@@ -281,8 +277,7 @@ def get_buckets() -> FlaskResponse:
 
         return jsonify({"buckets": result})
     except Exception as e:
-        logger.exception("Failed to get bucket stats")
-        return jsonify({"error": str(e)}), 500
+        return failure_response(e, "get bucket stats")
 
 
 @metrics_bp.route("/cache/clear", methods=["POST"])
@@ -295,8 +290,7 @@ def clear_cache() -> FlaskResponse:
         _discovery.clear_cache()
         return jsonify({"status": "ok", "message": "Cache cleared"})
     except Exception as e:
-        logger.exception("Failed to clear cache")
-        return jsonify({"error": str(e)}), 500
+        return failure_response(e, "clear cache")
 
 
 @metrics_bp.route("/artifacts", methods=["GET"])
@@ -335,8 +329,7 @@ def list_artifacts() -> FlaskResponse:
             },
         )
     except Exception as e:
-        logger.exception("Failed to list artifacts")
-        return jsonify({"error": str(e)}), 500
+        return failure_response(e, "list artifacts")
 
 
 def _parse_time_range(time_range_str: str | None) -> int | None:
@@ -453,7 +446,7 @@ def _spread(values: list[Any]) -> dict[str, float | None]:
     if not numbers:
         return {"std": None, "median": None, "p95": None, "p99": None}
     median, p95, p99 = (float(p) for p in np.percentile(numbers, (50, 95, 99)))
-    std = float(np.std(numbers, ddof=1)) if len(numbers) > 1 else 0.0
+    std = float(np.std(numbers, ddof=1)) if len(numbers) > 1 else None
     return {"std": std, "median": median, "p95": p95, "p99": p99}
 
 

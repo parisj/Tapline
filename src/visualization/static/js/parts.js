@@ -1,6 +1,7 @@
 /** The building blocks shared by the pages. */
 
 import { h } from "./dom.js";
+import { ago } from "./format.js";
 import { address } from "./router.js";
 
 export const heading = (title, ...rest) => h("div", { class: "head" }, h("h1", { tabindex: "-1" }, title), rest);
@@ -8,6 +9,15 @@ export const heading = (title, ...rest) => h("div", { class: "head" }, h("h1", {
 export const notice = (text) => h("p", { class: "notice", role: "status" }, text);
 
 export const empty = (text) => h("p", { class: "empty" }, text);
+
+export const loading = () => h("p", { class: "empty" }, "Loading");
+
+/** A time that stays current without drawing the page again: see refreshTimes. */
+export const when = (time) => h("time", { datetime: time }, ago(time));
+
+export function refreshTimes(root) {
+  for (const element of root.querySelectorAll("time")) element.textContent = ago(element.getAttribute("datetime"));
+}
 
 export const link = (page, params, ...content) => h("a", { href: address(page, params) }, content);
 
@@ -28,7 +38,8 @@ export function select(id, label, options, chosen, onchoose) {
     h(
       "select",
       { id, onchange: (event) => onchoose(event.target.value) },
-      options.map(([value, text]) => h("option", { value, selected: value === chosen }, text)),
+      // An address can name something that no longer exists. Show it, so that the filter explains the empty list.
+      (options.some(([value]) => value === chosen) ? options : [...options, [chosen, chosen]]).map(([value, text]) => h("option", { value, selected: value === chosen }, text)),
     ),
   );
 }

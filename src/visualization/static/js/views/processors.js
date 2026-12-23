@@ -1,20 +1,22 @@
 /** Which processor watches which directory, and how well does it work? */
 
-import { get } from "../api.js";
+import { failure, get } from "../api.js";
 import { h } from "../dom.js";
 import { count, duration, percent } from "../format.js";
-import { choice, empty, heading, link, notice, table } from "../parts.js";
+import { choice, empty, heading, link, loading, notice, table } from "../parts.js";
 import { address } from "../router.js";
 
 const RANGES = [["1h", "1 hour"], ["6h", "6 hours"], ["24h", "24 hours"]];
 
 export const title = () => "Processors";
 
-export const load = ({ range = "24h" }) => get("pipeline/processors", { range });
+export const load = ({ range = "24h" }) => ({ processors: get("pipeline/processors", { range }) });
 
-export function render({ ok, data }, { range = "24h" }) {
+export function render({ processors: result }, { range = "24h" }) {
   const head = heading("Processors", choice("Time range", RANGES, range, (value) => address("processors", { range: value })));
-  if (!ok) return [head, notice("The dashboard server does not answer.")];
+  if (!result) return [head, loading()];
+  if (!result.ok) return [head, notice(failure(result, "The processors are"))];
+  const { data } = result;
   if (!data.processors.length) return [head, empty("No processor is configured. Add a route in src/config/routes.toml.")];
   return [
     head,
@@ -27,7 +29,7 @@ export function render({ ok, data }, { range = "24h" }) {
         [
           {
             name: "Processor",
-            cell: ({ name, version }) => [link("tasks", { processor: name }, name), h("div", { class: "small muted" }, version)],
+            cell: ({ name, versions }) => [link("tasks", { processor: name }, name), h("div", { class: "small muted" }, versions.join(", "))],
           },
           {
             name: "Watches",

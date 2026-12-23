@@ -20,8 +20,10 @@ h2 { font-size: var(--body); font-weight: 600; margin-bottom: var(--s3); }
 section { margin-top: var(--s5); }
 .muted { color: var(--muted); }
 .small { font-size: var(--small); }
+.id { overflow-wrap: anywhere; }
 .mono { font-family: var(--mono); font-size: 0.875em; }
 .danger { color: var(--danger); }
+.warning { color: var(--warning); }
 
 .skip { position: absolute; left: -999px; }
 .skip:focus { left: var(--s3); top: var(--s2); z-index: 2; padding: var(--s2); background: var(--surface); }
@@ -79,7 +81,7 @@ select, input { min-width: 13rem; }
 .figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: var(--s4); margin-top: var(--s5); }
 .figures dt { font-size: var(--small); color: var(--muted); }
 .figures dd { font-size: var(--figure); font-weight: 600; letter-spacing: -0.02em; line-height: 1.25; }
-.figures.compact dd { font-size: 1.25rem; letter-spacing: -0.01em; }
+.figures.compact dd { font-size: var(--subtitle); letter-spacing: -0.01em; }
 
 /* Tables */
 
@@ -90,12 +92,14 @@ th, td { padding: 0.625rem 0; border-bottom: 1px solid var(--line); vertical-ali
 th + th, td + td { padding-left: var(--s4); }
 tbody tr:hover { background: var(--raised); }
 .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+td { overflow-wrap: anywhere; }
 td ul { font-size: var(--small); color: var(--muted); }
 
 /* Tasks */
 
 .split { display: grid; gap: var(--s5); margin-top: var(--s4); }
-.list a { display: grid; grid-template-columns: 1fr auto; gap: 0 var(--s3); padding: 0.625rem var(--s2); border-bottom: 1px solid var(--line); color: var(--text); }
+.list a { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 var(--s3); padding: 0.625rem var(--s2); border-bottom: 1px solid var(--line); color: var(--text); }
+.list a span { overflow-wrap: anywhere; }
 .list a span:nth-child(even) { text-align: right; }
 .list a:hover { background: var(--raised); text-decoration: none; }
 .list a[aria-current] { background: var(--raised); box-shadow: inset 2px 0 var(--accent); }
@@ -152,4 +156,8 @@ details .scroll { max-height: 20rem; margin-top: var(--s2); }
   .figures { grid-template-columns: 1fr 1fr; margin-top: var(--s4); }
   .filters label, select, input { width: 100%; }
   th + th, td + td { padding-left: var(--s3); }
+}
+
+@media (max-width: 23rem) {
+  .pages { font-size: var(--small); gap: var(--s1); }
 }

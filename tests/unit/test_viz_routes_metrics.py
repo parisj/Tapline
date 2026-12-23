@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from unittest.mock import MagicMock
+from urllib.parse import quote
 
 import pytest
 from flask import Flask
@@ -190,7 +191,7 @@ class TestGetMetrics:
 class TestGetMetricData:
     def test_invalid_name_returns_400(self, client) -> None:
         # No init needed - validation happens first
-        resp = client.get("/api/metrics/1bad/data")
+        resp = client.get(f"/api/metrics/{'a' * 201}/data")
         assert resp.status_code == 400
 
     def test_503_when_discovery_none(self, client) -> None:
@@ -298,6 +299,21 @@ class TestStatisticsFromValues:
 
         assert body["median"] is None
         assert body["std"] is None
+
+    def test_one_value_has_no_spread(self, client) -> None:
+        body = self._get(client, [4])
+
+        assert (body["median"], body["std"]) == (4, None)
+
+    @pytest.mark.parametrize("name", ["f1-score", "map/50", "größe"])
+    def test_any_stored_name_can_be_opened(self, client, name: str) -> None:
+        discovery = MagicMock()
+        discovery.discover_metrics_from_minio.return_value = []
+        init_blueprint(None, discovery, None)
+
+        body = client.get(f"/api/metrics/{quote(name, safe='')}/data").get_json()
+
+        assert body["metric_name"] == name
 
     def test_mean_of_zero_is_a_value(self, client) -> None:
         assert self._get(client, [0, 0], {"count": 2, "sum": 0, "avg": 0.0})["avg"] == 0.0

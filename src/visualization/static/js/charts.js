@@ -1,9 +1,9 @@
 /** Draws charts as SVG. Each chart has a tooltip for pointer and keyboard, and the same data as a table. */
 
 import { h, svg } from "./dom.js";
-import { count, number } from "./format.js";
+import { axis, count, number } from "./format.js";
 import { table } from "./parts.js";
-import { density, linear, ticks } from "./scale.js";
+import { density, extent, linear, ticks } from "./scale.js";
 
 const HEIGHT = 240;
 const MARGIN = { top: 8, right: 20, bottom: 28, left: 48 };
@@ -38,7 +38,7 @@ function pointer(chart, tip, widthOf) {
   };
 }
 
-function frame(width, xTicks, yTicks, x, y, formatX, formatY = number) {
+function frame(width, xTicks, yTicks, x, y, formatX = axis(xTicks), formatY = axis(yTicks)) {
   const bottom = HEIGHT - MARGIN.bottom;
   return [
     yTicks.map((value) => [
@@ -66,7 +66,7 @@ const asTable = (label, columns, rows) => h("details", { id: `table-${label}` },
  * Lines over one shared x axis.
  * series: [{ name, style, values }], x: numbers, formatX: value -> text
  */
-export function lines({ label, x: positions, xName, series, formatX, formatY = number }) {
+export function lines({ label, x: positions, xName, series, formatX }) {
   const legend =
     series.length > 1 &&
     h(
@@ -79,10 +79,12 @@ export function lines({ label, x: positions, xName, series, formatX, formatY = n
 
   const chart = responsive(label, (width, tip) => {
     const all = series.flatMap(({ values }) => values);
-    const yTicks = ticks(Math.min(0, ...all), Math.max(0, ...all), 4);
+    const yTicks = ticks(...extent([0, ...all]), 4);
     const x = linear([positions[0], positions.at(-1)], span(width));
     const y = linear([yTicks[0], yTicks.at(-1)], rise);
-    const path = (values) => values.map((value, i) => `${i ? "L" : "M"}${x(positions[i])} ${y(value)}`).join("");
+    // A value nobody recorded breaks the line. A single value between two breaks becomes a dot.
+    const path = (values) =>
+      values.map((value, i) => (value === null ? "" : `${(values[i - 1] ?? null) === null ? "M" : "L"}${x(positions[i])} ${y(value)}h0`)).join("");
     const cursor = svg("line", { class: "cursor", y1: MARGIN.top, y2: rise[0], visibility: "hidden" });
 
     let index = positions.length - 1;
@@ -92,7 +94,7 @@ export function lines({ label, x: positions, xName, series, formatX, formatY = n
       cursor.setAttribute("x1", at);
       cursor.setAttribute("x2", at);
       cursor.setAttribute("visibility", "visible");
-      const readings = series.flatMap(({ name, values }) => [h("strong", null, formatY(values[index])), ` ${name}`, h("br")]);
+      const readings = series.flatMap(({ name, values }) => [h("strong", null, number(values[index])), ` ${name}`, h("br")]);
       tip.show(at, ...readings, formatX(positions[index]));
     };
     const leave = () => {
@@ -103,7 +105,7 @@ export function lines({ label, x: positions, xName, series, formatX, formatY = n
 
     const drawing = plot(
       width,
-      frame(width, every(positions, width), yTicks, x, y, formatX, formatY),
+      frame(width, every(positions, width), yTicks, x, y, formatX),
       series.map(({ style, values }) => svg("path", { class: `line ${style}`, d: path(values) })),
       cursor,
     );
@@ -130,7 +132,7 @@ export function lines({ label, x: positions, xName, series, formatX, formatY = n
 
   const columns = [
     { name: xName, cell: (i) => formatX(positions[i]) },
-    ...series.map(({ name, values }) => ({ name, num: true, cell: (i) => formatY(values[i]) })),
+    ...series.map(({ name, values }) => ({ name, num: true, cell: (i) => number(values[i]) })),
   ];
   return h("figure", null, legend, chart, asTable(label, columns, [...positions.keys()]));
 }
@@ -138,7 +140,7 @@ export function lines({ label, x: positions, xName, series, formatX, formatY = n
 /** Columns for a histogram or for categories. */
 export function bars({ label, labels, values, xName, formatX = String }) {
   const chart = responsive(label, (width, tip) => {
-    const yTicks = ticks(0, Math.max(...values), 4);
+    const yTicks = ticks(0, extent(values)[1], 4);
     const y = linear([0, yTicks.at(-1)], rise);
     const slot = (width - MARGIN.left - MARGIN.right) / values.length;
     const thick = Math.min(slot - 2, 48);
@@ -168,10 +170,10 @@ export function bars({ label, labels, values, xName, formatX = String }) {
 }
 
 /** Points, and optionally the outline of their spread. */
-export function scatter({ label, points, outline, note = "The outline marks the 95 % confidence region." }) {
+export function scatter({ label, points, outline, note }) {
   const chart = responsive(label, (width, tip) => {
     const all = outline ? [...points, ...outline] : points;
-    const bounds = (axis) => [Math.min(...all.map((p) => p[axis])), Math.max(...all.map((p) => p[axis]))];
+    const bounds = (side) => extent(all.map((point) => point[side]));
     const xTicks = ticks(...bounds(0), Math.floor(width / 120));
     const yTicks = ticks(...bounds(1), 4);
     const x = linear([xTicks[0], xTicks.at(-1)], span(width));
@@ -179,18 +181,18 @@ export function scatter({ label, points, outline, note = "The outline marks the 
     const show = ([px, py]) => () => tip.show(x(px), h("strong", null, `${number(px)}, ${number(py)}`));
     return plot(
       width,
-      frame(width, xTicks, yTicks, x, y, number),
+      frame(width, xTicks, yTicks, x, y),
       points.map((point) => svg("circle", { class: "dot", cx: x(point[0]), cy: y(point[1]), r: 4, onpointerenter: show(point), onpointerleave: tip.hide })),
       outline && svg("path", { class: "outline", d: `M${outline.map(([px, py]) => `${x(px)} ${y(py)}`).join("L")}` }),
     );
   });
-  const columns = [0, 1].map((axis) => ({ name: ["x", "y"][axis], num: true, cell: (point) => number(point[axis]) }));
+  const columns = ["x", "y"].map((name, side) => ({ name, num: true, cell: (point) => number(point[side]) }));
   return h("figure", null, chart, outline && h("p", { class: "small muted" }, note), asTable(label, columns, points));
 }
 
 /** Counts on a grid: the darker, the more. */
 export function heatmap({ label, rows, x: xEdges, y: yEdges }) {
-  const max = Math.max(...rows.flat());
+  const [, max] = extent(rows.flat());
   const chart = responsive(label, (width, tip) => {
     const xTicks = ticks(xEdges[0], xEdges.at(-1), Math.floor(width / 120)).filter((t) => t >= xEdges[0] && t <= xEdges.at(-1));
     const yTicks = ticks(yEdges[0], yEdges.at(-1), 4).filter((t) => t >= yEdges[0] && t <= yEdges.at(-1));
@@ -214,7 +216,7 @@ export function heatmap({ label, rows, x: xEdges, y: yEdges }) {
         });
       }),
     );
-    return plot(width, frame(width, xTicks, yTicks, x, y, number), cells);
+    return plot(width, frame(width, xTicks, yTicks, x, y), cells);
   });
   const filled = rows.flatMap((row, r) => row.map((value, c) => ({ value, r, c }))).filter(({ value }) => value > 0);
   const columns = [
@@ -224,5 +226,3 @@ export function heatmap({ label, rows, x: xEdges, y: yEdges }) {
   ];
   return h("figure", null, chart, h("p", { class: "small muted" }, `Darker means more. Highest: ${number(max)}`), asTable(label, columns, filled));
 }
-
-export const draw = { bars, scatter, heatmap };

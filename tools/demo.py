@@ -8,6 +8,7 @@ pixi run demo --state down       every service unreachable
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import time
@@ -106,13 +107,13 @@ class DemoPrometheus:
 
     def query_range(self, promql: str, start: str, end: str, step: str = "60") -> PrometheusQueryResult:
         width = int(step)
-        times = np.arange(float(start) // width * width, float(end), width)
+        times = range(int(start), int(end) + 1, width)
         values = []
         for i, at in enumerate(times):
             load = 6 + 3 * math.sin(i / 7) + 1.5 * math.sin(i / 2.3)
             burst = 1.5 if len(times) * 0.6 < i < len(times) * 0.6 + 4 else 0
             value = burst if "failed" in promql else load
-            values.append([float(at), str(value * width / _MINUTE)])
+            values.append([at, str(value * width / _MINUTE)])
         return self._answer([{"metric": {}, "values": values}])
 
     @staticmethod
@@ -135,7 +136,7 @@ def _fill(storage: DemoStorage, now: float) -> None:
     rng = np.random.default_rng(7)
     for i in range(60):
         processor = PROCESSORS[i % len(PROCESSORS)]
-        task_id = f"{rng.integers(16**12):012x}{i:04x}"
+        task_id = hashlib.sha256(f"demo {i}".encode()).hexdigest()  # as long as a real one
         at = now - 40 - i * 95
         labels = {"task_id": task_id, "processor_name": processor, "processor_version": "1.0.0"}
         objects = int(rng.integers(3, 19))
@@ -166,9 +167,14 @@ def _fill(storage: DemoStorage, now: float) -> None:
             start = int(now) // _MINUTE * _MINUTE - (window + 1) * _MINUTE
             values = [draw() for _ in range(12)]
             numbers = [float(v) for v in values if isinstance(v, int | float)]
-            summary: dict[str, Any] = {"count": len(values)}
-            if numbers:
-                summary |= {"sum": sum(numbers), "min": min(numbers), "max": max(numbers)}
+            # As the aggregation writes it: the sum of no numbers is 0.
+            summary = {
+                "count": len(values),
+                "numeric_count": len(numbers),
+                "sum": sum(numbers, 0.0),
+                "min": min(numbers, default=None),
+                "max": max(numbers, default=None),
+            }
             document = {
                 "processor_name": processor,
                 "processor_version": "1.0.0",

@@ -96,6 +96,23 @@ class TestJson:
         with app.app_context():
             assert app.json.dumps({"b": 1, "a": 2}) == '{"b": 1, "a": 2}'
 
+    @pytest.mark.req("AC-UI-1.1")
+    def test_one_value_that_is_not_finite_does_not_break_the_answer(self) -> None:
+        with app.app_context():
+            assert app.json.dumps({"a": [float("nan"), 1.5], "b": (float("inf"),)}) == '{"a": [null, 1.5], "b": [null]}'
+
+
+class TestChecks:
+    @pytest.mark.req("AC-UI-1.2")
+    def test_every_service_is_asked_with_its_own_check(self) -> None:
+        names = {"Pipeline": "check_pipeline", "Kafka": "check_kafka", "MinIO": "check_minio"}
+        names["Prometheus"] = "check_prometheus"
+        for name, function in names.items():
+            with patch.object(api_server, function, return_value=("up", function)) as asked:
+                checks = api_server.build_checks(MagicMock(), MagicMock(), MagicMock(security_protocol="PLAINTEXT"), {})
+                assert {check.name: check for check in checks}[name].ask() == ("up", function)
+                asked.assert_called_once()
+
 
 class TestLinks:
     def test_links_come_from_the_configuration(self, tmp_path) -> None:

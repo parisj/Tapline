@@ -17,7 +17,8 @@ export const duration = orUnknown((ms) => {
   if (ms < 10) return `${ms.toFixed(1)} ms`;
   if (ms < 1000) return `${Math.round(ms)} ms`;
   if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
-  return `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`;
+  const seconds = Math.round(ms / 1000);
+  return `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
 });
 
 export const number = orUnknown((value) => {
@@ -27,6 +28,14 @@ export const number = orUnknown((value) => {
   if (size >= 1000) return Math.round(value).toLocaleString("en-US");
   return String(Number(value.toPrecision(3)));
 });
+
+/** Labels for an axis: as many digits as it takes to tell the ticks apart. */
+export function axis(ticks) {
+  const digits = Math.min(10, Math.max(0, -Math.floor(Math.log10(Math.abs(ticks[1] - ticks[0]) || 1) + 1e-9)));
+  const size = Math.max(...ticks.map(Math.abs));
+  if (size >= 1e9 || digits > 6) return (value) => value.toExponential(2);
+  return (value) => value.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
 
 export const bytes = orUnknown((size) => {
   if (size < 1024) return `${size} B`;

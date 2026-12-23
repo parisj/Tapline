@@ -23,17 +23,13 @@ export function ticks(min, max, wanted) {
 /** Opacity of a heat map cell. The lowest count stays visible next to an empty cell. */
 export const density = (value, max) => (value <= 0 || max <= 0 ? 0 : 0.15 + 0.85 * (value / max));
 
-const pairs = (trace) => trace.x.map((x, i) => [x, trace.y[i]]);
-
-/** The server describes stored charts in Plotly's format. Returns null for a type we do not draw. */
-export function fromPlotly({ data = [] }) {
-  const [first] = data;
-  if (first?.type === "bar") return { kind: "bars", labels: first.x, values: first.y };
-  if (first?.type === "heatmap") return { kind: "heatmap", rows: first.z, x: first.x, y: first.y };
-  if (first?.type === "scatter") {
-    const points = data.find((trace) => trace.mode === "markers");
-    const outline = data.find((trace) => trace.mode === "lines");
-    return { kind: "scatter", points: points ? pairs(points) : [], outline: outline ? pairs(outline) : null };
+/** Smallest and largest value. Math.min(...values) fails beyond about 100,000 values. */
+export function extent(values) {
+  let [min, max] = [Infinity, -Infinity];
+  for (const value of values) {
+    if (value === null) continue;
+    if (value < min) min = value;
+    if (value > max) max = value;
   }
-  return null;
+  return min > max ? [0, 0] : [min, max];
 }

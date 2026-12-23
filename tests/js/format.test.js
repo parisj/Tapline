@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { UNKNOWN, ago, bytes, count, duration, number, percent } from "../../src/visualization/static/js/format.js";
+import { UNKNOWN, ago, axis, bytes, count, duration, number, percent } from "../../src/visualization/static/js/format.js";
 
 test("a missing value is a dash and never zero [AC-UI-1.1]", () => {
   for (const format of [ago, bytes, count, duration, number, percent]) {
@@ -31,6 +31,7 @@ test("durations use the unit that fits", () => {
   assert.equal(duration(184), "184 ms");
   assert.equal(duration(2450), "2.5 s");
   assert.equal(duration(192000), "3 min 12 s");
+  assert.equal(duration(119_999), "2 min 0 s");
 });
 
 test("numbers keep three significant digits and no noise", () => {
@@ -57,4 +58,10 @@ test("times are relative until a day has passed", () => {
 test("a value that is not a number is shown as it is", () => {
   assert.equal(number(true), "true");
   assert.equal(number("round"), "round");
+});
+
+test("axis labels tell neighbouring ticks apart", () => {
+  assert.deepEqual([1000.1, 1000.2].map(axis([1000.1, 1000.2])), ["1,000.1", "1,000.2"]);
+  assert.deepEqual([0, 50].map(axis([0, 50])), ["0", "50"]);
+  assert.deepEqual([0, 0.02].map(axis([0, 0.02])), ["0.00", "0.02"]);
 });

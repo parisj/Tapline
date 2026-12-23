@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -25,6 +26,7 @@ from src.streaming.config import build_security_config, load_kafka_config
 from src.utils.logging import get_logger
 from src.visualization.constants import PROMETHEUS_URL
 from src.visualization.discovery import DiscoveryService
+from src.visualization.json_provider import DashboardJson
 from src.visualization.middleware import register_middleware
 from src.visualization.routes import (
     artifacts_bp,
@@ -58,6 +60,7 @@ if TYPE_CHECKING:
 
     from src.config.loader import RuntimeConfig
     from src.dispatch.routes import LoadedRoute
+    from src.streaming.config import KafkaConfig
 
 logger = get_logger(__name__)
 
@@ -68,7 +71,7 @@ _RETRY_SECONDS = 10.0
 _STATUS_TIMEOUT_SECONDS = 3.0
 
 app = Flask(__name__, static_folder=str(STATIC_DIR))
-app.json.sort_keys = False  # type: ignore[attr-defined]  # Show stored documents as they are.
+app.json = DashboardJson(app)
 register_middleware(app)
 for blueprint in (prometheus_bp, kafka_bp, metrics_bp, artifacts_bp, audit_bp, pipeline_bp):
     app.register_blueprint(blueprint)
@@ -78,6 +81,25 @@ for blueprint in (prometheus_bp, kafka_bp, metrics_bp, artifacts_bp, audit_bp, p
 def serve_dashboard() -> Response:
     """Serve the page. It loads everything else from /static and /api."""
     return send_from_directory(STATIC_DIR, "index.html")
+
+
+def build_checks(
+    prometheus: PrometheusService,
+    minio: Minio,
+    kafka: KafkaConfig,
+    links: dict[str, str],
+) -> list[ServiceCheck]:
+    """Say for each service how it is asked and where its own interface is."""
+    return [
+        ServiceCheck("Pipeline", lambda: check_pipeline(prometheus), links.get("pipeline")),
+        ServiceCheck(
+            "Kafka",
+            lambda: check_kafka(kafka.bootstrap_servers, build_security_config(kafka)),
+            links.get("kafka"),
+        ),
+        ServiceCheck("MinIO", lambda: check_minio(minio), links.get("minio")),
+        ServiceCheck("Prometheus", lambda: check_prometheus(prometheus), links.get("prometheus")),
+    ]
 
 
 def load_links(path: Path) -> dict[str, str]:
@@ -116,7 +138,8 @@ def configure() -> None:
     """Load the configuration and wire the services. Raises when the configuration is wrong."""
     runtime = load_runtime_config(CONFIG_ROOT / "pipeline.toml")
     routes = load_routes_toml(CONFIG_ROOT / "routes.toml", config_root=CONFIG_ROOT)
-    minio = load_minio_config(CONFIG_ROOT / "minio.toml")
+    # A reader waits for the answer, so give up sooner than the pipeline does.
+    minio = replace(load_minio_config(CONFIG_ROOT / "minio.toml"), connect_timeout=2.0, read_timeout=5.0)
     kafka = load_kafka_config(CONFIG_ROOT / "kafka.toml")
     links = load_links(CONFIG_ROOT / "dashboard.toml")
 
@@ -129,22 +152,11 @@ def configure() -> None:
         region=minio.region,
         http_client=urllib3.PoolManager(timeout=_STATUS_TIMEOUT_SECONDS, retries=False),
     )
-    checks = [
-        ServiceCheck("Pipeline", lambda: check_pipeline(prometheus), links.get("pipeline")),
-        ServiceCheck(
-            "Kafka",
-            lambda: check_kafka(kafka.bootstrap_servers, build_security_config(kafka)),
-            links.get("kafka"),
-        ),
-        ServiceCheck("MinIO", lambda: check_minio(probe), links.get("minio")),
-        ServiceCheck("Prometheus", lambda: check_prometheus(prometheus), links.get("prometheus")),
-    ]
-
     init_prometheus_bp(prometheus, JaegerService())
     init_kafka_bp(prometheus)
     app.extensions[EXTENSION_KEY] = PipelineServices(
         stats=PipelineStats(prometheus),
-        status=StatusService(checks),
+        status=StatusService(build_checks(prometheus, probe, kafka, links)),
         runtime=runtime,
         routes=routes,
     )

@@ -18,6 +18,7 @@ from src.visualization.constants import (
     get_mime_from_extension,
     validate_task_id,
 )
+from src.visualization.routes.errors import failure_response
 
 if TYPE_CHECKING:
     from src.storage.minio_service import MinioStorageService
@@ -96,15 +97,12 @@ def get_artifact(bucket: str, key: str) -> FlaskResponse:
 
         # Check if raw binary response requested
         if request.args.get("raw") == "true":
-            return Response(
-                data,
-                mimetype=content_type or "application/octet-stream",
-                headers={
-                    # Stored content is not trusted: never open it as a page of this site.
-                    "Content-Disposition": f"attachment; filename={key.split('/')[-1]}",
-                    "Content-Security-Policy": "sandbox",
-                },
-            )
+            # Stored content is not trusted: never open it as a page of this site.
+            response = Response(data, mimetype=content_type or "application/octet-stream")
+            name = metadata.get("x-amz-meta-name") or key.split("/")[-1]
+            response.headers.set("Content-Disposition", "attachment", filename=name)
+            response.headers["Content-Security-Policy"] = "sandbox"
+            return response
 
         # Handle based on content type
         content = _process_artifact_content(data, content_type)
@@ -118,8 +116,7 @@ def get_artifact(bucket: str, key: str) -> FlaskResponse:
             },
         )
     except Exception as e:
-        logger.exception("Failed to get artifact")
-        return jsonify({"error": str(e)}), 500
+        return failure_response(e, "get artifact")
 
 
 @artifacts_bp.route("/tasks", methods=["GET"])
@@ -161,11 +158,11 @@ def list_tasks() -> FlaskResponse:
             {
                 "tasks": tasks,
                 "count": len(tasks),
+                "complete": _discovery.tasks_are_complete,
             },
         )
     except Exception as e:
-        logger.exception("Failed to list tasks")
-        return jsonify({"error": str(e)}), 500
+        return failure_response(e, "list tasks")
 
 
 @artifacts_bp.route("/tasks/<task_id>/artifacts", methods=["GET"])
@@ -189,8 +186,7 @@ def list_task_artifacts(task_id: str) -> FlaskResponse:
             },
         )
     except Exception as e:
-        logger.exception("Failed to list task artifacts")
-        return jsonify({"error": str(e)}), 500
+        return failure_response(e, "list task artifacts")
 
 
 @artifacts_bp.route("/artifacts/view/<bucket>/<path:key>", methods=["GET"])
@@ -254,8 +250,7 @@ def view_artifact(bucket: str, key: str) -> FlaskResponse:
             },
         )
     except Exception as e:
-        logger.exception("Failed to view artifact")
-        return jsonify({"error": str(e)}), 500
+        return failure_response(e, "view artifact")
 
 
 @artifacts_bp.route("/processors", methods=["GET"])
@@ -292,8 +287,7 @@ def list_processors() -> FlaskResponse:
             },
         )
     except Exception as e:
-        logger.exception("Failed to list processors")
-        return jsonify({"error": str(e)}), 500
+        return failure_response(e, "list processors")
 
 
 def _process_artifact_content(data: bytes, content_type: str | None) -> dict[str, Any]:

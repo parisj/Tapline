@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { density, fromPlotly, linear, ticks } from "../../src/visualization/static/js/scale.js";
+import { density, extent, linear, ticks } from "../../src/visualization/static/js/scale.js";
 
 test("ticks are round numbers that cover the data", () => {
   assert.deepEqual(ticks(0, 9.2, 4), [0, 5, 10]);
@@ -28,25 +28,8 @@ test("density keeps zero apart from the lowest value", () => {
   assert.equal(density(8, 8), 1);
 });
 
-test("a stored histogram becomes bars", () => {
-  const chart = fromPlotly({ data: [{ type: "bar", x: [0.5, 1.5], y: [3, 4] }], layout: { title: "score" } });
-  assert.deepEqual(chart, { kind: "bars", labels: [0.5, 1.5], values: [3, 4] });
+test("extent copes with gaps and with very many values", () => {
+  assert.deepEqual(extent([3, null, -1]), [-1, 3]);
+  assert.deepEqual(extent([]), [0, 0]);
+  assert.deepEqual(extent(Array.from({ length: 300_000 }, (_, i) => i)), [0, 299_999]);
 });
-
-test("a stored scatter plot keeps its points and its ellipse", () => {
-  const chart = fromPlotly({
-    data: [
-      { type: "scatter", mode: "markers", x: [1, 2], y: [3, 4], name: "Data Points" },
-      { type: "scatter", mode: "lines", x: [0, 1, 0], y: [0, 1, 0], name: "95% Confidence Ellipse" },
-      { type: "scatter", mode: "markers", x: [1.5], y: [3.5], name: "Center" },
-    ],
-  });
-  assert.deepEqual(chart, { kind: "scatter", points: [[1, 3], [2, 4]], outline: [[0, 0], [1, 1], [0, 0]] });
-});
-
-test("a stored density map becomes a heat map", () => {
-  const chart = fromPlotly({ data: [{ type: "heatmap", z: [[0, 1]], x: [0, 1, 2], y: [0, 1] }] });
-  assert.deepEqual(chart, { kind: "heatmap", rows: [[0, 1]], x: [0, 1, 2], y: [0, 1] });
-});
-
-test("an unknown chart type is reported as such", () => assert.equal(fromPlotly({ data: [{ type: "pie" }] }), null));

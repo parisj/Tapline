@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 if TYPE_CHECKING:
     from src.visualization.services.prometheus_service import PrometheusQueryResult
 
+_HEARTBEAT = "tapline_pipeline_up"
 _COMPLETED = "tapline_tasks_completed_total"
 _FAILED = "tapline_tasks_failed_total"
 _DURATION_SUM = "tapline_task_duration_seconds_sum"
@@ -48,10 +49,17 @@ def count_in_window(metric: str, seconds: int) -> str:
     """PromQL for how much a counter grew in the window, per series.
 
     ``increase`` ignores the value a series is born with. A counter with an ``error_type`` label is born with its
-    first failure, so that failure would never be seen. The first value is added for series born in the window.
+    first failure, so that failure would never be seen. The first value is therefore added for series born in the
+    window. A series only counts as born when the pipeline was already seen without it, or started in the window.
+    Otherwise Prometheus missed the beginning, and the first value holds an unknown amount of history.
     """
     grown = f"increase({metric}[{seconds}s])"
-    born = f"(min_over_time({metric}[{seconds}s]) unless {metric} offset {seconds}s)"
+    seen_before = f"{_HEARTBEAT} offset {seconds}s"
+    started_in_window = f"process_start_time_seconds > time() - {seconds}"
+    born = (
+        f"((min_over_time({metric}[{seconds}s]) unless {metric} offset {seconds}s)"
+        f" and on (instance, job) ({seen_before} or {started_in_window}))"
+    )
     # With a single sample in the window there is no increase yet, only the first value.
     return f"(({grown} + {born}) or {born} or {grown})"
 
@@ -99,7 +107,7 @@ class PipelineStats:
         }
 
     def _reason_for_no_data(self, seconds: int) -> str | None:
-        rows = self._rows(self._prometheus.query(f"count_over_time(tapline_pipeline_up[{seconds}s])"))
+        rows = self._rows(self._prometheus.query(f"count_over_time({_HEARTBEAT}[{seconds}s])"))
         if rows is None:
             return "prometheus_unreachable"
         return None if rows else "no_pipeline_data"
@@ -124,17 +132,20 @@ class PipelineStats:
             return None
         return {row["metric"].get("processor_name", "unknown"): _number(row["value"][1]) for row in rows}
 
-    def _series(self, seconds: int, now: float) -> list[dict[str, float]]:
+    def _series(self, seconds: int, now: float) -> list[dict[str, float | None]]:
+        """Return tasks per minute for every step. A step nobody reported on is None and not zero."""
         step = max(_MIN_STEP_SECONDS, seconds // _SERIES_STEPS)
-        completed = self._per_minute(_COMPLETED, seconds, step, now)
-        failed = self._per_minute(_FAILED, seconds, step, now)
+        end = int(now)
+        completed = self._per_minute(_COMPLETED, seconds, step, end)
+        failed = self._per_minute(_FAILED, seconds, step, end)
         return [
-            {"time": at, "completed": completed.get(at, 0.0), "failed": failed.get(at, 0.0)}
-            for at in sorted(completed.keys() | failed.keys())
+            {"time": at, "completed": completed.get(at), "failed": failed.get(at)}
+            for at in range(end - seconds, end + 1, step)
         ]
 
-    def _per_minute(self, metric: str, seconds: int, step: int, now: float) -> dict[float, float]:
-        promql = f"sum({count_in_window(metric, step)})"
+    def _per_minute(self, metric: str, seconds: int, step: int, now: int) -> dict[float, float]:
+        reporting = f"0 * max(present_over_time({_HEARTBEAT}[{step}s]))"
+        promql = f"sum({count_in_window(metric, step)}) or {reporting}"
         rows = self._rows(self._prometheus.query_range(promql, str(now - seconds), str(now), str(step)))
         if not rows:
             return {}

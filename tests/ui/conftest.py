@@ -37,11 +37,20 @@ def address_of_server() -> Iterator[str]:
 
 @pytest.fixture
 def open_page(browser: Browser, address_of_server: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[Open]:
-    """Return open(address, state, width, scheme). Any script error or blocked request fails the test."""
+    """Return open(address, state, width, scheme, prepare).
+
+    `prepare` gets the page before it loads. Any script error or blocked request fails the test.
+    """
     monkeypatch.setattr(rate_limiter, "allow", lambda _key: True)
     contexts, problems = [], []
 
-    def open_(address: str = "", state: str = "data", width: int = 1280, scheme: str = "light") -> Page:
+    def open_(
+        address: str = "",
+        state: str = "data",
+        width: int = 1280,
+        scheme: str = "light",
+        prepare: Callable[[Page], None] | None = None,
+    ) -> Page:
         create_demo(state)
         context = browser.new_context(viewport={"width": width, "height": 900}, color_scheme=scheme)
         contexts.append(context)
@@ -49,8 +58,11 @@ def open_page(browser: Browser, address_of_server: str, monkeypatch: pytest.Monk
         page.on("pageerror", lambda error: problems.append(str(error)))
         page.on("console", lambda message: "Content Security Policy" in message.text and problems.append(message.text))
         page.on("request", lambda request: "127.0.0.1" in request.url or problems.append(request.url))
+        if prepare:
+            prepare(page)
         page.goto(f"{address_of_server}/{address}")
         page.locator("main h1").wait_for()
+        page.get_by_text("Loading", exact=True).first.wait_for(state="detached")
         return page
 
     yield open_

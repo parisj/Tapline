@@ -11,7 +11,8 @@ from flask import Blueprint, Response, jsonify
 from src.audit.chain import HashChainVerifier
 from src.domain.events import EventEnvelope, EventType
 from src.utils.logging import get_logger
-from src.visualization.constants import PROMETHEUS_URL
+from src.visualization.constants import MINIO_MAX_OBJECTS, PROMETHEUS_URL
+from src.visualization.routes.errors import failure_response
 
 if TYPE_CHECKING:
     from src.storage.minio_service import MinioStorageService
@@ -75,8 +76,7 @@ def verify_audit_chain() -> FlaskResponse:
             },
         )
     except Exception as e:
-        logger.exception("Failed to verify audit chain")
-        return jsonify({"error": str(e), "status": "error"}), 500
+        return failure_response(e, "verify the audit chain")
 
 
 @audit_bp.route("/stats", methods=["GET"])
@@ -145,34 +145,33 @@ def _load_audit_events_from_storage(events: list[EventEnvelope], errors: list[st
     if _storage is None:
         return
 
-    try:
-        audit_objects = list(_storage.list_objects("aggregates", prefix="audit/", limit=100))
-        for obj in audit_objects:
-            if isinstance(obj, dict) and obj.get("key"):
-                try:
-                    data = _storage.retrieve_by_key("aggregates", obj["key"])
-                    if data:
-                        doc = json.loads(data.decode("utf-8"))
-                        if "events" in doc:
-                            for evt_data in doc["events"]:
-                                try:
-                                    evt = EventEnvelope(
-                                        event_id=evt_data.get("event_id", ""),
-                                        event_type=EventType(evt_data.get("event_type", "JOB_CREATED")),
-                                        source_id=evt_data.get("source_id", ""),
-                                        timestamp=evt_data.get("timestamp", ""),
-                                        payload=evt_data.get("payload", {}),
-                                        content_hash=evt_data.get("content_hash", ""),
-                                        prev_hash=evt_data.get("prev_hash"),
-                                        signature=evt_data.get("signature"),
-                                    )
-                                    events.append(evt)
-                                except Exception as e:
-                                    errors.append(f"Failed to parse event: {e}")
-                except Exception as e:
-                    errors.append(f"Failed to read audit object {obj.get('key')}: {e}")
-    except Exception as e:
-        logger.debug("No audit log objects in MinIO: %s", e)
+    audit_objects = list(_storage.list_objects("aggregates", prefix="audit/", limit=MINIO_MAX_OBJECTS))
+    if len(audit_objects) >= MINIO_MAX_OBJECTS:
+        errors.append("Too many audit objects to verify them all")
+    for obj in audit_objects:
+        if isinstance(obj, dict) and obj.get("key"):
+            try:
+                data = _storage.retrieve_by_key("aggregates", obj["key"])
+                if data:
+                    doc = json.loads(data.decode("utf-8"))
+                    if "events" in doc:
+                        for evt_data in doc["events"]:
+                            try:
+                                evt = EventEnvelope(
+                                    event_id=evt_data.get("event_id", ""),
+                                    event_type=EventType(evt_data.get("event_type", "JOB_CREATED")),
+                                    source_id=evt_data.get("source_id", ""),
+                                    timestamp=evt_data.get("timestamp", ""),
+                                    payload=evt_data.get("payload", {}),
+                                    content_hash=evt_data.get("content_hash", ""),
+                                    prev_hash=evt_data.get("prev_hash"),
+                                    signature=evt_data.get("signature"),
+                                )
+                                events.append(evt)
+                            except Exception as e:
+                                errors.append(f"Failed to parse event: {e}")
+            except Exception as e:
+                errors.append(f"Failed to read audit object {obj.get('key')}: {e}")
 
 
 def _verify_chain_status(
@@ -195,7 +194,11 @@ def _verify_chain_status(
         verifier = HashChainVerifier()
         result = verifier.verify_chain(events)
         errors.extend(result.errors)
-        return ("valid" if result.valid else "invalid", len(events))
+        if not result.valid:
+            return "invalid", len(events)
+        return ("unknown" if errors else "valid"), len(events)
+    if errors:
+        return "unknown", 0
     if kafka_audit_count > 0:
         return ("kafka_only", kafka_audit_count)
     return ("no_events", 0)

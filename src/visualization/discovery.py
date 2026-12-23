@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import time as time_module
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -75,6 +76,7 @@ class DiscoveryService:
         self._storage = storage
         self._metrics_cache: dict[str, list[MetricInfo]] = {}
         self._artifact_cache: dict[str, dict[str, Any]] = {}
+        self._artifact_lock = threading.Lock()
 
     def list_directories(self) -> list[DirectoryInfo]:
         """Return all configured directories from pipeline.toml."""
@@ -146,7 +148,7 @@ class DiscoveryService:
                     processor_name=name,
                     processor_version=version,
                     aggregation_mask=doc.get("aggregation_mask", 0),
-                    summary={"count": 0, "sum": None, "avg": None, "min": None, "max": None},
+                    summary={"count": 0, "numeric_count": 0, "sum": None, "avg": None, "min": None, "max": None},
                 )
             metrics[identity].artifact_key = key
             _merge_summary(metrics[identity].summary, doc.get("summary", {}))
@@ -219,6 +221,9 @@ class DiscoveryService:
             except (ValueError, FileNotFoundError) as error:
                 logger.warning("Skipped unreadable document %s/%s: %s", bucket_name, obj["key"], error)
                 continue
+            if not isinstance(doc, dict):
+                logger.warning("Skipped document %s/%s: not an object", bucket_name, obj["key"])
+                continue
             window_end = doc.get("window_end_unix")
             if cutoff is None or window_end is None or window_end >= cutoff:
                 documents.append((obj["key"], doc))
@@ -277,16 +282,23 @@ class DiscoveryService:
         under its key, so that request is made once per object.
         """
         bucket = self._storage.buckets.get("artifacts", "artifacts")
-        keys = [obj["key"] for obj in self._storage.list_objects(bucket, prefix="", limit=MINIO_MAX_OBJECTS)]
-        known = self._artifact_cache
-        self._artifact_cache = {key: known.get(key) or self._describe_artifact(bucket, key) for key in keys}
-        return [artifact for artifact in self._artifact_cache.values() if artifact.get("task_id")]
+        with self._artifact_lock:  # Requests that arrive together must not all read everything.
+            keys = [obj["key"] for obj in self._storage.list_objects(bucket, prefix="", limit=MINIO_MAX_OBJECTS)]
+            known = self._artifact_cache
+            self._artifact_cache = {key: known.get(key) or self._describe_artifact(bucket, key) for key in keys}
+            return [artifact for artifact in self._artifact_cache.values() if artifact.get("task_id")]
+
+    @property
+    def tasks_are_complete(self) -> bool:
+        """False when there are more artifacts than are read, so that some tasks are missing."""
+        return len(self._artifact_cache) < MINIO_MAX_OBJECTS
 
     def _describe_artifact(self, bucket: str, key: str) -> dict[str, Any]:
         try:
             stat = self._storage._client.stat_object(bucket, key)
         except S3Error as error:
-            logger.warning("No metadata for %s/%s: %s", bucket, key, error)
+            if error.code != "NoSuchKey":  # Deleted since the listing. Anything else is a real failure.
+                raise
             return {}
         metadata = stat.metadata or {}
         name = metadata.get("x-amz-meta-name", key.split("/")[-1])
@@ -316,10 +328,18 @@ class DiscoveryService:
 
 
 def _merge_summary(total: dict[str, Any], window: dict[str, Any]) -> None:
-    """Add one window to a running summary."""
+    """Add one window to a running summary.
+
+    ``count`` covers all values, the statistics only the numbers among them. The writer puts 0 into the sum of a
+    window without numbers, so ``numeric_count`` decides whether there is a sum at all.
+    """
     total["count"] += window.get("count") or 0
+    numbers = window.get("numeric_count", window.get("count")) or 0
+    if numbers == 0:
+        return
+    total["numeric_count"] += numbers
     for key, choose in (("sum", sum), ("min", min), ("max", max)):
         known = [value for value in (total[key], window.get(key)) if value is not None]
         total[key] = choose(known) if known else None
-    if total["count"] and total["sum"] is not None:
-        total["avg"] = total["sum"] / total["count"]
+    if total["sum"] is not None:
+        total["avg"] = total["sum"] / total["numeric_count"]

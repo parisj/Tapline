@@ -1,10 +1,10 @@
 /** How is the pipeline doing right now? */
 
-import { get } from "../api.js";
+import { failure, get } from "../api.js";
 import { lines } from "../charts.js";
 import { h } from "../dom.js";
-import { ago, clock, count, duration, percent, plural, shortId } from "../format.js";
-import { MISSING, choice, empty, figures, heading, link, notice, table } from "../parts.js";
+import { clock, count, duration, percent, plural, shortId } from "../format.js";
+import { MISSING, choice, empty, figures, heading, link, loading, notice, table, when } from "../parts.js";
 import { address } from "../router.js";
 
 const RANGES = [["1h", "1 hour"], ["6h", "6 hours"], ["24h", "24 hours"]];
@@ -12,25 +12,31 @@ const RECENT = 8;
 
 export const title = () => "Overview";
 
-export async function load({ range = "1h" }) {
-  const [stats, tasks] = await Promise.all([get("overview", { range }), get("tasks", { limit: RECENT })]);
-  return { stats, tasks };
-}
+export const load = ({ range = "1h" }) => ({
+  stats: get("overview", { range }),
+  tasks: get("tasks", { limit: RECENT }),
+});
 
 export function render({ stats, tasks }, { range = "1h" }) {
-  const figure = stats.data ?? {};
-  const reason = stats.ok ? MISSING[figure.reason] : "The dashboard server does not answer, so the figures are unknown.";
   return [
     heading("Overview", choice("Time range", RANGES, range, (value) => address("overview", { range: value }))),
+    stats ? pipeline(stats) : loading(),
+    h("section", null, h("h2", null, "Latest results"), tasks ? recent(tasks) : loading()),
+  ];
+}
+
+function pipeline(result) {
+  const stats = result.data ?? {};
+  const reason = result.ok ? MISSING[stats.reason] : failure(result, "The figures are");
+  return [
     reason && notice(reason),
     figures([
-      ["Completed", count(figure.completed)],
-      ["Failed", count(figure.failed), figure.failed > 0 && "danger"],
-      ["Success rate", percent(figure.success_rate)],
-      ["Mean duration", duration(figure.duration_ms)],
+      ["Completed", count(stats.completed)],
+      ["Failed", count(stats.failed), stats.failed > 0 && "danger"],
+      ["Success rate", percent(stats.success_rate)],
+      ["Mean duration", duration(stats.duration_ms)],
     ]),
-    figure.series?.length > 1 && h("section", null, h("h2", null, "Tasks per minute"), throughput(figure.series)),
-    h("section", null, h("h2", null, "Latest results"), recent(tasks)),
+    stats.series?.length > 0 && h("section", null, h("h2", null, "Tasks per minute"), throughput(stats.series)),
   ];
 }
 
@@ -42,17 +48,18 @@ function throughput(series) {
   return lines({ label: "Tasks per minute", x: series.map((point) => point.time), xName: "Time", series: shown, formatX: clock });
 }
 
-function recent({ ok, data }) {
-  if (!ok) return notice("The storage does not answer, so the latest results are unknown.");
-  if (!data.tasks.length) return empty("No results yet. Put a file into one of the watched directories.");
+function recent(result) {
+  if (!result.ok) return notice(failure(result, "The latest results are"));
+  const { tasks } = result.data;
+  if (!tasks.length) return empty("No results yet. Put a file into one of the watched directories.");
   return table(
     "Latest results",
     [
       { name: "Task", cell: (task) => link("tasks", { task: task.task_id }, h("span", { class: "mono", title: task.task_id }, shortId(task.task_id))) },
       { name: "Processor", cell: (task) => task.processor_name },
       { name: "Artifacts", num: true, wide: true, cell: (task) => plural(task.artifacts.length, "file") },
-      { name: "Finished", num: true, cell: (task) => ago(task.timestamp) },
+      { name: "Finished", num: true, cell: (task) => when(task.timestamp) },
     ],
-    data.tasks,
+    tasks,
   );
 }

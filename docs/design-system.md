@@ -8,7 +8,8 @@ The dashboard answers one question per page and stays quiet until something is w
 
 1. **Colour means something.** Blue can be clicked or is data. Red has failed. Amber is unknown or needs a look.
    Everything that works is black, white and grey. There is no green for "good".
-2. **Never invent a value.** What could not be read is a dash, with one sentence that says why.
+2. **Never invent a value.** What could not be read is a dash, with one sentence that says why. What does not exist
+   is left out: categories have no mean.
 3. **Type and space do the ordering.** Hairlines separate rows. No cards, shadows, gradients, icons or badges.
 4. **One question per page.** If a page needs a second heading level inside a section, it is two pages.
 5. **Everything has an address.** A filter, a range or an open file is part of the URL, so it can be shared and
@@ -49,15 +50,15 @@ Every text colour reaches a contrast of at least 4.5:1 on `surface` and `raised`
 
 ## Type and space
 
-Inter for text, JetBrains Mono for ids, paths and file content. Four sizes: 13 px labels, 15 px text, 24 px page title,
-32 px figures. Two weights besides regular: 500 and 600. Digits in columns are tabular and right-aligned.
+Inter for text, JetBrains Mono for ids, paths and file content. Five sizes: 13 px labels, 15 px text, 20 px figures in detail
+pages, 24 px page title, 32 px figures. The wordmark is 17 px. Two weights besides regular: 500 and 600. Digits in columns are tabular and right-aligned.
 
 Space comes in six steps: 4, 8, 16, 24, 40 and 64 px. The content is at most 1152 px wide.
 
 ## Charts
 
-`charts.js` draws lines, bars, points and heat maps. One axis per chart. Lines are 2 px, grid lines are hairlines. A
-legend appears from two series on. Every chart has a tooltip and a *Show as table* view; lines can also be read with
+`charts.js` draws lines, bars, points and heat maps. One axis per chart. Lines are 2 px, grid lines are hairlines and
+the line breaks where nothing was recorded. A legend appears from two series on. Every chart has a tooltip and a *Show as table* view; lines can also be read with
 the arrow keys.
 
 ## Words

@@ -60,21 +60,26 @@ def status() -> FlaskResponse:
 
 @pipeline_bp.get("/pipeline/processors")
 def processors() -> FlaskResponse:
-    """Return each configured processor with its directories and recorded results."""
+    """Return each configured processor with its directories and recorded results.
+
+    The recorded results do not name the version, so versions of one processor share a row.
+    """
     seconds = _range_seconds()
     if seconds is None:
         return _bad_range()
     services = _services()
     stats = services.stats.by_processor(seconds)
-    rows: dict[tuple[str, str], dict[str, Any]] = {}
+    rows: dict[str, dict[str, Any]] = {}
     for key, path in services.runtime.directories.items():
         route = services.routes.get(key)
         if route is None:
             continue
         row = rows.setdefault(
-            (route.algorithm, route.version),
-            {"name": route.algorithm, "version": route.version, "directories": [], **_figures(stats, route.algorithm)},
+            route.algorithm,
+            {"name": route.algorithm, "versions": [], "directories": [], **_figures(stats, route.algorithm)},
         )
+        if route.version not in row["versions"]:
+            row["versions"].append(route.version)
         row["directories"].append({"key": key, "path": str(path)})
     return jsonify({"available": stats is not None, "processors": list(rows.values())})
 

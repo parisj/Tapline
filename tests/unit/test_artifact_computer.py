@@ -395,6 +395,12 @@ class TestHistogramOfWholeNumbers:
 
         assert histogram == {"counts": [1, 2, 0, 1], "bin_edges": [1.5, 2.5, 3.5, 4.5, 5.5], "bins": 4}
 
+    def test_values_that_are_not_finite_are_left_out(self) -> None:
+        histogram = ArtifactComputer().compute_histogram([1, 1, float("inf"), float("nan")])
+
+        assert histogram is not None
+        assert histogram["counts"] == [2]
+
     def test_wide_range_keeps_the_default_bins(self) -> None:
         histogram = ArtifactComputer(default_histogram_bins=10).compute_histogram([0, 50, 100])
 
