@@ -76,6 +76,15 @@ def test_pipeline_state_follows_its_own_metric() -> None:
     assert check_pipeline(prometheus([])) == ("down", "Not reporting")
 
 
+def test_pipeline_state_ignores_other_processes_with_the_same_metric() -> None:
+    """The aggregator exports the gauge too, and leaves it at 0."""
+    service = prometheus([{"value": [0, "1"]}])
+
+    check_pipeline(service)
+
+    service.query.assert_called_once_with("max(tapline_pipeline_up)")
+
+
 @pytest.mark.req("AC-UI-1.1")
 def test_pipeline_state_is_unknown_without_prometheus() -> None:
     assert check_pipeline(prometheus(None))[0] == "unknown"

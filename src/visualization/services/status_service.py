@@ -76,7 +76,7 @@ class StatusService:
 
 def check_pipeline(prometheus: PrometheusService) -> CheckResult:
     """Read the heartbeat metric of the pipeline process."""
-    result = prometheus.query("tapline_pipeline_up")
+    result = prometheus.query("max(tapline_pipeline_up)")
     if not result.success or result.data.get("status") != "success":
         return ServiceState.UNKNOWN, "Prometheus does not answer"
     rows = result.data["data"]["result"]
