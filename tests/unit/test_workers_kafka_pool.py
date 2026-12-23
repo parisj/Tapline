@@ -9,7 +9,7 @@ upload, and the JOB_CREATED handler are exercised against the real code.
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -22,6 +22,7 @@ from src.domain.evaluation import AggregationType
 from src.domain.events import EventEnvelope, EventType
 from src.domain.results import Artifact, Measurement, ProcessorResult
 from src.workers.kafka_pool import KafkaWorkerPool
+from tests.unit.kafka_doubles import FakeConsumerClient, FakeMessage, event_consumer
 
 
 @dataclass
@@ -159,7 +160,6 @@ class TestKafkaWorkerPoolInit:
         )
         try:
             assert pool._consumers == []
-            assert pool._uncommitted_counts == {}
             assert not pool._stop.is_set()
             assert not pool._ready.is_set()
             assert pool._ready_count == 0
@@ -184,21 +184,20 @@ class TestStartAndStop:
             io_workers=0,
         )
 
-        # Make EventConsumer iterators stop immediately by setting stop event
-        # before workers begin iterating. We patch the imported class inside start().
+        # We patch the imported class inside start().
         with patch("src.streaming.consumer.EventConsumer") as mock_event_consumer_cls:
             instances: list[MagicMock] = []
 
             def factory(*args: Any, **kwargs: Any) -> MagicMock:
                 inst = MagicMock()
-                inst.__iter__ = MagicMock(return_value=iter([]))  # empty iterator
+                inst.poll.return_value = None
                 instances.append(inst)
                 return inst
 
             mock_event_consumer_cls.side_effect = factory
 
             pool.start(wait_for_ready=False)
-            # Give worker threads a moment to drain the empty iterator
+            # Give worker threads a moment to poll
             time.sleep(0.05)
             pool.stop()
 
@@ -236,7 +235,7 @@ class TestStartAndStop:
 
         with patch("src.streaming.consumer.EventConsumer") as mock_event_consumer_cls:
             inst = MagicMock()
-            inst.__iter__ = MagicMock(return_value=iter([]))
+            inst.poll.return_value = None
             mock_event_consumer_cls.return_value = inst
 
             pool.start(wait_for_ready=False)
@@ -714,153 +713,71 @@ class TestWorkerLoopBatchCommits:
         )
         return pool, proc
 
-    def _make_consumer_with_events(self, events: list[EventEnvelope]) -> MagicMock:
-        consumer = MagicMock()
-        consumer.__iter__ = MagicMock(return_value=iter(events))
-        return consumer
+    def _run_loop(self, pool: KafkaWorkerPool, events: list[EventEnvelope]) -> list[int]:
+        """Feed the events to one worker, stop it, and return the offsets it committed."""
+        script = [FakeMessage(e.to_json().encode(), offset=i) for i, e in enumerate(events)]
+        client = FakeConsumerClient([*script, pool._stop.set])
+        pool._worker_loop(event_consumer(client), worker_id=0)
+        return [offset for commit in client.commits for offset in commit.values()]
 
-    def test_commit_called_after_batch_size_messages(self, tmp_path: Path) -> None:
-        f = tmp_path / "i.png"
-        f.write_bytes(b"img")
-        pool, _proc = self._build_pool(commit_batch_size=3)
-        try:
-            events = [_make_job_event(task_id=f"t-{i}", path=str(f)) for i in range(6)]
-            consumer = self._make_consumer_with_events(events)
-
-            pool._worker_loop(consumer, worker_id=0)
-
-            # 6 messages / batch 3 = 2 commits during loop, plus a final
-            # commit-on-shutdown only if remaining > 0. Remaining = 0 after exact batches.
-            assert consumer.commit.call_count == 2
-            assert pool._uncommitted_counts[0] == 0
-        finally:
-            pool._executor.shutdown(wait=True, cancel_futures=True)
-
-    def test_final_commit_drains_remaining_uncommitted(self, tmp_path: Path) -> None:
-        f = tmp_path / "i.png"
-        f.write_bytes(b"img")
-        pool, _proc = self._build_pool(commit_batch_size=5)
-        try:
-            # 7 events / batch 5 -> 1 commit during loop + 1 final commit for the 2 remaining
-            events = [_make_job_event(task_id=f"t-{i}", path=str(f)) for i in range(7)]
-            consumer = self._make_consumer_with_events(events)
-
-            pool._worker_loop(consumer, worker_id=0)
-
-            assert consumer.commit.call_count == 2
-            assert pool._uncommitted_counts[0] == 0
-        finally:
-            pool._executor.shutdown(wait=True, cancel_futures=True)
-
-    def test_no_final_commit_when_no_uncommitted(self, tmp_path: Path) -> None:
-        f = tmp_path / "i.png"
-        f.write_bytes(b"img")
-        pool, _proc = self._build_pool(commit_batch_size=1)
-        try:
-            # Each event triggers commit immediately
-            events = [_make_job_event(task_id=f"t-{i}", path=str(f)) for i in range(3)]
-            consumer = self._make_consumer_with_events(events)
-
-            pool._worker_loop(consumer, worker_id=0)
-
-            # 3 commits during loop, 0 final commits
-            assert consumer.commit.call_count == 3
-        finally:
-            pool._executor.shutdown(wait=True, cancel_futures=True)
-
-    def test_worker_loop_initializes_uncommitted_counter(self) -> None:
-        pool, _proc = self._build_pool(commit_batch_size=10)
-        try:
-            consumer = self._make_consumer_with_events([])
-            pool._worker_loop(consumer, worker_id=7)
-
-            assert 7 in pool._uncommitted_counts
-            assert pool._uncommitted_counts[7] == 0
-        finally:
-            pool._executor.shutdown(wait=True, cancel_futures=True)
-
-    def test_non_job_created_events_increment_counter_but_not_processed(
+    @pytest.mark.parametrize(
+        ("batch_size", "events", "commits"),
+        [
+            pytest.param(3, 6, [3, 6], id="exact batches"),
+            pytest.param(5, 7, [5, 7], id="the stop commits the remainder"),
+            pytest.param(1, 3, [1, 2, 3], id="every message"),
+            pytest.param(10, 0, [], id="nothing processed"),
+        ],
+    )
+    def test_commits_after_every_batch_and_at_the_stop(
         self,
         tmp_path: Path,
+        batch_size: int,
+        events: int,
+        commits: list[int],
     ) -> None:
-        """Events of other types should still be counted toward batch commits."""
+        f = tmp_path / "i.png"
+        f.write_bytes(b"img")
+        pool, _proc = self._build_pool(commit_batch_size=batch_size)
+        try:
+            jobs = [_make_job_event(task_id=f"t-{i}", path=str(f)) for i in range(events)]
+            assert self._run_loop(pool, jobs) == commits
+        finally:
+            pool._executor.shutdown(wait=True, cancel_futures=True)
+
+    def test_non_job_created_events_count_toward_the_batch_but_are_not_processed(self) -> None:
         pool, _proc = self._build_pool(commit_batch_size=2)
         try:
-            other_event = EventEnvelope.create(
-                event_type=EventType.METRIC_EMITTED,
-                source_id="src",
-                payload={},
-            )
-            consumer = self._make_consumer_with_events([other_event, other_event])
-            pool._worker_loop(consumer, worker_id=0)
+            other_event = EventEnvelope.create(event_type=EventType.METRIC_EMITTED, source_id="src", payload={})
 
-            # Two non-job events -> exactly one batch commit, no final commit
-            assert consumer.commit.call_count == 1
+            assert self._run_loop(pool, [other_event, other_event]) == [2]
             pool._producer.publish_job_started.assert_not_called()  # type: ignore[attr-defined]
         finally:
             pool._executor.shutdown(wait=True, cancel_futures=True)
 
-    def test_worker_loop_exception_in_event_does_not_kill_loop(
-        self,
-        tmp_path: Path,
-    ) -> None:
-        """An exception inside _process_job_event must not break batch counting."""
+    def test_a_task_that_fails_does_not_kill_the_loop(self, tmp_path: Path) -> None:
         f = tmp_path / "i.png"
         f.write_bytes(b"img")
         pool, _proc = self._build_pool(commit_batch_size=2)
         try:
-            # First dispatch raises, second succeeds
-            dispatch_calls = [KeyError("no route"), pool._dispatcher.dispatch.return_value]  # type: ignore[attr-defined]
-
-            def dispatch_side_effect(job: Any) -> Any:
-                outcome = dispatch_calls.pop(0)
-                if isinstance(outcome, BaseException):
-                    raise outcome
-                return outcome
-
-            pool._dispatcher.dispatch.side_effect = dispatch_side_effect  # type: ignore[attr-defined]
+            plan = pool._dispatcher.dispatch.return_value  # type: ignore[attr-defined]
+            pool._dispatcher.dispatch.side_effect = [KeyError("no route"), plan]  # type: ignore[attr-defined]
 
             events = [_make_job_event(task_id=f"t-{i}", path=str(f)) for i in range(2)]
-            consumer = self._make_consumer_with_events(events)
+            assert self._run_loop(pool, events) == [2]
 
-            pool._worker_loop(consumer, worker_id=0)
-
-            # Two events processed; one batch commit triggered
-            assert consumer.commit.call_count == 1
+            pool._producer.publish_job_failed.assert_called_once()  # type: ignore[attr-defined]
+            pool._producer.publish_job_completed.assert_called_once()  # type: ignore[attr-defined]
         finally:
             pool._executor.shutdown(wait=True, cancel_futures=True)
 
-
-class TestStopBreaksLoop:
-    def test_stop_set_before_loop_starts_drains_only_one_event(
-        self,
-        tmp_path: Path,
-    ) -> None:
-        f = tmp_path / "i.png"
-        f.write_bytes(b"img")
-        proc = _make_processor(name="analysis_probe", version="1.0")
-        proc.run.return_value = ProcessorResult()
-        pool = KafkaWorkerPool(
-            kafka_config=MockKafkaConfig(),
-            dispatcher=_make_dispatcher(processor=proc),
-            storage=_make_storage(),
-            producer=_make_producer(),
-            max_workers=1,
-            io_workers=0,
-            artifact_upload_workers=0,
-            commit_batch_size=100,
-        )
+    @pytest.mark.parametrize("payload", [{}, {"task_id": 7}, ["no", "mapping"], None])
+    def test_an_invalid_task_is_skipped(self, payload: Any) -> None:
+        pool, _proc = self._build_pool(commit_batch_size=1)
         try:
-            events = [_make_job_event(task_id=f"t-{i}", path=str(f)) for i in range(5)]
-            consumer = MagicMock()
-            consumer.__iter__ = MagicMock(return_value=iter(events))
-
-            # Set stop before loop runs -> the first iteration sees stop and breaks
-            pool._stop.set()
-            pool._worker_loop(consumer, worker_id=0)
-
-            # publish_job_started should not have been called for any event
-            pool._producer.publish_job_started.assert_not_called()  # type: ignore[attr-defined]
+            event = replace(_make_job_event(), payload=payload)
+            assert self._run_loop(pool, [event]) == [1]
+            pool._producer.publish_job_failed.assert_not_called()  # type: ignore[attr-defined]
         finally:
             pool._executor.shutdown(wait=True, cancel_futures=True)
 

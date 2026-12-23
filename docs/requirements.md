@@ -32,11 +32,11 @@ table. How to write one: [process/planner.md](process/planner.md).
 
 ### REQ-TASK-1: No task is lost
 
-- **AC-TASK-1.1** A message that cannot be decoded is skipped and recorded, and the worker continues. *(open: worker-delivery)*
-- **AC-TASK-1.2** An input offset is committed only after the events it produced were delivered. *(open: worker-delivery)*
-- **AC-TASK-1.3** After a stop, the committed offset is the last processed one, on every partition. *(open: worker-delivery)*
-- **AC-TASK-1.4** A batch commit covers every partition it processed. *(open: worker-delivery)*
-- **AC-TASK-1.5** A worker thread that dies stops the process with an error instead of leaving it half alive. *(open: worker-delivery)*
+- **AC-TASK-1.1** A message that cannot be decoded is skipped and recorded, and the worker continues.
+- **AC-TASK-1.2** An input offset is committed only after the events it produced were delivered.
+- **AC-TASK-1.3** After a stop, the committed offset is the last processed one, on every partition.
+- **AC-TASK-1.4** A batch commit covers every partition it processed.
+- **AC-TASK-1.5** A worker thread that dies stops the process with an error instead of leaving it half alive.
 - **AC-TASK-1.6** A task that runs longer than the poll interval runs once. *(open: long-tasks)*
 
 ### REQ-TASK-2: A task reports what really happened

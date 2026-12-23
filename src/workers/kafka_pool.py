@@ -7,14 +7,19 @@ Performance tuning via batch commits, I/O executor, and parallel uploads.
 from __future__ import annotations
 
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from confluent_kafka import KafkaException
+
 from src.domain.evaluation import AggregationType
 from src.domain.events import EventType
 from src.domain.results import Measurement
+from src.domain.tasks import Task
 from src.observability.metrics import (
+    KAFKA_CONSUME_ERRORS,
     TASK_DURATION,
     TASKS_COMPLETED,
     TASKS_FAILED,
@@ -25,6 +30,8 @@ from src.workers.lifecycle import AlgoLifecycle
 from src.workers.offload import ExecutionContext, LocalWorkerStrategy
 
 if TYPE_CHECKING:
+    from concurrent.futures import Future
+
     from src.dispatch.dispatcher import Dispatcher, DispatchPlan
     from src.domain.events import EventEnvelope
     from src.domain.results import Artifact
@@ -32,9 +39,16 @@ if TYPE_CHECKING:
     from src.storage.models import ObjectRef
     from src.streaming.config import KafkaConfig
     from src.streaming.consumer import EventConsumer
-    from src.streaming.producer import EventProducer
+    from src.streaming.producer import DeliveryBatch, EventProducer
 
 logger = get_logger(__name__)
+
+# How long a stopping worker waits for the broker to confirm its last events
+_DELIVERY_GRACE_SEC = 10.0
+
+
+class WorkerDiedError(RuntimeError):
+    """A worker thread ended with an exception; its cause says which."""
 
 
 class KafkaWorkerPool:
@@ -44,11 +58,15 @@ class KafkaWorkerPool:
     1. Process jobs using algorithms
     2. Store artifacts to MinIO
     3. Publish results and metrics to Kafka
+    4. Mark the job as processed once Kafka has confirmed those events
+
+    A job whose events were not delivered is never committed: the worker dies, ``raise_if_worker_died`` tells the
+    owner of the pool, and the job runs again after the restart.
 
     Features:
     - Partition-aware consumption for ordering
     - Pause/resume for slow job handling
-    - Batch offset commits for performance
+    - Offset commits after a number of messages or an interval, whichever comes first
     - Dedicated I/O executor for file reads
     - Parallel artifact uploads
     """
@@ -63,6 +81,7 @@ class KafkaWorkerPool:
         commit_batch_size: int = 10,
         io_workers: int = 4,
         artifact_upload_workers: int = 4,
+        commit_interval_sec: float = 5.0,
     ) -> None:
         self._kafka_config = kafka_config
         self._dispatcher = dispatcher
@@ -72,6 +91,7 @@ class KafkaWorkerPool:
 
         # Performance tuning
         self._commit_batch_size = max(1, commit_batch_size)
+        self._commit_interval_sec = commit_interval_sec
         self._io_workers = max(0, io_workers)
         self._artifact_upload_workers = max(0, artifact_upload_workers)
 
@@ -94,9 +114,7 @@ class KafkaWorkerPool:
         # Per-worker consumers (created on start)
         self._consumers: list[EventConsumer] = []
 
-        # Per-worker uncommitted message counters for batch commits
-        self._uncommitted_counts: dict[int, int] = {}
-        self._uncommitted_lock = threading.Lock()
+        self._futures: list[Future[None]] = []
 
         # Event to signal when workers are ready (have partitions assigned)
         self._ready = threading.Event()
@@ -132,7 +150,7 @@ class KafkaWorkerPool:
                 on_assign_callback=lambda partitions: self._signal_ready(),
             )
             self._consumers.append(consumer)
-            self._executor.submit(self._worker_loop, consumer, i)
+            self._futures.append(self._executor.submit(self._worker_loop, consumer, i))
 
         logger.info("Started %d Kafka workers", self._max_workers)
 
@@ -170,6 +188,21 @@ class KafkaWorkerPool:
         self._consumers.clear()
         logger.info("KafkaWorkerPool stopped")
 
+    def raise_if_worker_died(self) -> None:
+        """Raise if a worker thread ended with an exception.
+
+        Raises:
+            WorkerDiedError: With the exception that ended the thread as its cause
+
+        """
+        for worker_id, future in enumerate(self._futures):
+            if not future.done() or future.cancelled():
+                continue
+            error = future.exception()
+            if error is not None:
+                msg = f"Worker {worker_id} died: {error!r}"
+                raise WorkerDiedError(msg) from error
+
     def _signal_ready(self) -> None:
         """Signal that a worker is ready (has partitions assigned)."""
         with self._ready_lock:
@@ -183,42 +216,60 @@ class KafkaWorkerPool:
         """Main worker loop consuming from Kafka."""
         logger.info("Worker %d started", worker_id)
 
-        # Initialize uncommitted counter for this worker
-        with self._uncommitted_lock:
-            self._uncommitted_counts[worker_id] = 0
+        uncommitted = 0
+        last_commit = time.monotonic()
+        while not self._stop.is_set():
+            event = consumer.poll(timeout=1.0)
+            if event is not None:
+                # A message that is not marked is read again after the restart
+                if self._stop.is_set() or not self._handle_event(consumer, event, worker_id):
+                    break
+                consumer.mark_processed()
+                uncommitted += 1
 
-        for event in consumer:
-            if self._stop.is_set():
-                break
+            interval_over = time.monotonic() - last_commit >= self._commit_interval_sec
+            if uncommitted >= self._commit_batch_size or interval_over:
+                self._commit(consumer, worker_id)
+                uncommitted = 0
+                last_commit = time.monotonic()
 
-            try:
-                if event.event_type == EventType.TASK_CREATED:
-                    self._process_job_event(consumer, event, worker_id)
-            except Exception as e:
-                logger.exception(
-                    "Worker %d: Error processing event %s: %s",
-                    worker_id,
-                    event.event_id,
-                    e,
-                )
-
-            # Batch commit: only commit after N messages
-            with self._uncommitted_lock:
-                self._uncommitted_counts[worker_id] += 1
-                should_commit = self._uncommitted_counts[worker_id] >= self._commit_batch_size
-
-            if should_commit:
-                consumer.commit()
-                with self._uncommitted_lock:
-                    self._uncommitted_counts[worker_id] = 0
-
-        # Final commit on shutdown for any remaining uncommitted messages
-        with self._uncommitted_lock:
-            if self._uncommitted_counts.get(worker_id, 0) > 0:
-                consumer.commit()
-                self._uncommitted_counts[worker_id] = 0
-
+        self._commit(consumer, worker_id)
         logger.info("Worker %d stopped", worker_id)
+
+    def _commit(self, consumer: EventConsumer, worker_id: int) -> None:
+        try:
+            consumer.commit_processed()
+        except KafkaException as e:
+            logger.warning("Worker %d: commit failed, trying again with the next one: %s", worker_id, e)
+
+    def _handle_event(self, consumer: EventConsumer, event: EventEnvelope, worker_id: int) -> bool:
+        """Process an event and wait until everything it produced is delivered.
+
+        Returns:
+            True if the event is done with, False if the pool stopped before Kafka confirmed
+
+        Raises:
+            DeliveryError: Kafka did not take an event, so the outcome of this one is not recorded
+
+        """
+        if event.event_type != EventType.TASK_CREATED:
+            return True
+
+        with self._producer.track_deliveries() as deliveries:
+            self._process_job_event(consumer, event, worker_id)
+        return self._wait_delivered(deliveries, worker_id)
+
+    def _wait_delivered(self, deliveries: DeliveryBatch, worker_id: int) -> bool:
+        # Ends by itself: the client gives up on a message after its delivery timeout
+        give_up_at: float | None = None
+        while not self._producer.wait_delivered(deliveries, timeout=0.5):
+            if not self._stop.is_set():
+                continue
+            give_up_at = give_up_at or time.monotonic() + _DELIVERY_GRACE_SEC
+            if time.monotonic() >= give_up_at:
+                logger.warning("Worker %d stops before its last events were confirmed; the job runs again", worker_id)
+                return False
+        return True
 
     def _process_job_event(
         self,
@@ -226,20 +277,15 @@ class KafkaWorkerPool:
         event: EventEnvelope,
         worker_id: int,
     ) -> None:
-        """Process a JOB_CREATED event."""
-        from src.domain.jobs import Job
-
-        payload = event.payload
+        """Process a TASK_CREATED event."""
         source_id = event.source_id
-
-        # Reconstruct Job from event payload
-        job = Job(
-            task_id=payload["task_id"],
-            directory_key=payload["directory_key"],
-            path=payload["path"],
-            created_at_unix=event.timestamp.timestamp(),
-            fingerprint=payload["fingerprint"],
-        )
+        try:
+            job = _task_from(event)
+        except (KeyError, TypeError, ValueError) as e:
+            # Without a task id there is nothing to report as failed
+            logger.exception("Worker %d skipped an invalid task at %s: %r", worker_id, consumer.position, e)
+            KAFKA_CONSUME_ERRORS.labels(topic=self._kafka_config.topic_jobs, error_type="invalid_task").inc()
+            return
 
         logger.info(
             "Worker %d processing job: %s",
@@ -475,3 +521,19 @@ class KafkaWorkerPool:
             )
 
         return [obj_ref.content_hash for obj_ref in stored]
+
+
+def _task_from(event: EventEnvelope) -> Task:
+    """Read the task out of a TASK_CREATED event.
+
+    Raises:
+        KeyError, TypeError, ValueError: A field is missing or is not a text that can be sent on
+
+    """
+    fields = {name: event.payload[name] for name in ("task_id", "directory_key", "path", "fingerprint")}
+    for name, value in {**fields, "source_id": event.source_id}.items():
+        if not isinstance(value, str):
+            msg = f"{name} is not a text: {value!r}"
+            raise TypeError(msg)
+        value.encode("utf-8")  # JSON can carry half of a surrogate pair, which Kafka keys cannot
+    return Task(created_at_unix=event.timestamp.timestamp(), **fields)

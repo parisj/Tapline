@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Workers and ingest
 
+- A message that cannot be decoded, or a task with missing fields, is skipped, logged with its position and counted in `tapline_kafka_consume_errors_total`; it used to end the worker thread without a word
+- Offsets are committed only for tasks whose events Kafka has confirmed, for every partition, after 10 messages (`commit_batch_size`) or 5 seconds; after a stop or a crash an unfinished task runs again
+- The pipeline process shuts down and exits with an error when a worker thread dies, for example because Kafka did not take its events
+- Publishing waits for room when the local Kafka queue is full instead of raising
+- `EventConsumer.commit()` and `commit_offsets()` are replaced by `mark_processed()` and `commit_processed()`
 - Events written before the rename from job to task (`JOB_CREATED` and so on) are read again instead of raising
 - A processor that raises an exception without a message fails its task instead of completing it, and `TASK_FAILED` names the original exception type
 - A task whose artifact cannot be stored fails instead of completing without it

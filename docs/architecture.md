@@ -42,13 +42,23 @@ Kafka-based event streaming with ordered, durable event delivery.
 | `tapline.metrics` | Metric emissions |
 | `tapline.audit-log` | Immutable audit trail |
 
+**Delivery** is at least once. `EventConsumer` commits an offset only for messages the caller marked as processed, also
+when it closes or a partition moves to another consumer. A message that cannot be decoded is skipped: the log names its
+topic, partition and offset, and `tapline_kafka_consume_errors_total` counts it. There is no dead-letter topic; the
+message can be read at its position until the topic's retention removes it.
+
 ### Worker Pool (`src/workers/`)
 
 Parallel task execution with processor lifecycle management.
 
 - **KafkaWorkerPool** - Consumes tasks, executes processors
-- **Lifecycle** - Processor initialization and teardown
+- **Lifecycle** - Initializes the processor instance of each route once
 - **Offload** - Strategy pattern for compute offloading
+
+A task fails when its processor raises or when one of its artifacts cannot be stored. It counts as processed once Kafka
+has confirmed every event it produced. Processed offsets are committed after `commit_batch_size` messages or 5 seconds,
+and at the stop. If Kafka refuses an event, the worker thread ends without committing, and the process shuts down with
+an error; the task runs again after the restart.
 
 ### Processors (`src/processors/`)
 
@@ -94,8 +104,9 @@ Flask-based REST API and dashboard.
 5. Worker consumes task
 6. Processor executes
 7. TASK_COMPLETED/FAILED event published
-8. Metrics aggregated in time window
-9. Aggregates stored to MinIO
+8. Input offset committed once all events of the task are confirmed
+9. Metrics aggregated in time window
+10. Aggregates stored to MinIO
 ```
 
 ### Event Types
