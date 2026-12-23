@@ -4,6 +4,7 @@ import { h, svg } from "./dom.js";
 import { clock, count, plural } from "./format.js";
 
 const HEIGHT = 40;
+const DAY = 86_400;
 const LOWEST = 3; // a single file stays visible next to a hundred
 
 /** Files per step from rates per minute. rates: null where nothing was recorded. */
@@ -48,6 +49,6 @@ export const activityHeading = (times, seconds, top) =>
     "span",
     { class: "scale" },
     h("span", null, seconds === 60 ? "Files per minute" : `Files per ${seconds / 60} minutes`, `, highest bar ${count(top)}`),
-    h("span", null, clock(times[0] - seconds)),
+    h("span", null, times.at(-1) - times[0] + seconds >= DAY ? `yesterday ${clock(times[0] - seconds)}` : clock(times[0] - seconds)),
     h("span", null, clock(times.at(-1))),
   );

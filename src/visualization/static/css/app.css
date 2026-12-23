@@ -44,7 +44,7 @@ body { display: grid; grid-template-columns: 16.5rem minmax(0, 1fr); height: 100
 main { min-width: 0; overflow-y: auto; }
 
 .brand { display: flex; align-items: center; gap: var(--s2); height: 4rem; padding-inline: var(--s5); font-size: 1.25rem; font-weight: 500; letter-spacing: -0.03em; }
-.brand svg { width: 1.625rem; height: 1.625rem; fill: none; stroke: currentColor; stroke-width: 3; }
+.brand svg { width: 1.625rem; height: 1.625rem; fill: none; stroke: currentColor; stroke-width: 6.4; }
 .pages, .sources { display: grid; gap: 2px; padding: var(--s1) var(--s3); }
 .pages a, .sources a { display: flex; align-items: center; gap: var(--s3); min-height: 2.5rem; padding-inline: var(--s3); border-radius: 4px; color: var(--muted); }
 .pages svg { flex: none; width: 1.25rem; height: 1.25rem; fill: none; stroke: currentColor; stroke-width: 1.25; }

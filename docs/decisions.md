@@ -50,4 +50,5 @@ data the tests use. Logged by the builder.
 Supersedes the look of D-2026-12-23-05, not its goals. The owner rejected two designs: the first as monotone, the
 second, colourful with rounded cards and a decorated river, as unprofessional. The direction is that of tools for
 engineers, with Flow Engineering as the owner's reference: a navigation at the side, panes divided by hairlines, one
-aligned line per folder and processor, and colour only as a marker. The logo is not decided yet.
+aligned line per folder and processor, and colour only as a marker. The logo comes from the
+two directions the owner chose out of about forty drawings, both abstract: bundles of lines that turn.

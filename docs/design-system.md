@@ -35,10 +35,11 @@ the list and the inspector take turns.
 
 ## Logo
 
-A tee fitting, the symbol for a tap on a line in a piping diagram: the line above, two bends below, and a T in
-between. It has one colour, that of the text, and one stroke. Keep the width of the gap free around it. Files:
-[`logo.svg`](../src/visualization/static/logo.svg), and [`favicon.svg`](../src/visualization/static/favicon.svg) with a
-heavier stroke, which follows the theme.
+Two bundles of lines arrive, turn, and leave in another direction: what comes in leaves changed. It is built from
+quarter circles around two opposite corners of a square, three per bundle, and the outer ones meet in the middle. One
+colour, that of the text. Below 24 px the form with two lines per bundle is used. Keep a quarter of its width free
+around it. Files: [`logo.svg`](../src/visualization/static/logo.svg) and
+[`favicon.svg`](../src/visualization/static/favicon.svg), which is the small form and follows the theme.
 
 ## Colour
 

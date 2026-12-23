@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" role="img" aria-label="Directories, Kafka, Workers, MinIO and Dashboard in a row. Workers also feed Prometheus, which the dashboard reads, and the aggregation, which writes to MinIO.">
-<style>.g{fill:#111110}.d{fill:#2b2b29}.n{fill:#171716;stroke:#454541}.w{fill:none;stroke:#454541}.p{fill:#171716;stroke:#a1a19a}.t{fill:#ededea}.m{fill:#a1a19a}.l{fill:none;stroke:#ededea;stroke-width:3}.f{fill:none;stroke:#2b2b29}</style>
+<style>.g{fill:#111110}.d{fill:#2b2b29}.n{fill:#171716;stroke:#454541}.w{fill:none;stroke:#454541}.p{fill:#171716;stroke:#a1a19a}.t{fill:#ededea}.m{fill:#a1a19a}.l{fill:none;stroke:#ededea;stroke-width:6.4}.f{fill:none;stroke:#2b2b29}</style>
 <pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse"><circle class="d" cx="8" cy="8" r="1"/></pattern>
 <rect class="g" width="1200" height="360"/><rect width="1200" height="360" fill="url(#dots)"/><rect class="f" x=".5" y=".5" width="1199" height="359"/>
 <path class="w" d="M220 179.5H268"/>
