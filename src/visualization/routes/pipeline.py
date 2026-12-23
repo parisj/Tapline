@@ -49,7 +49,16 @@ def overview() -> FlaskResponse:
     seconds = _range_seconds()
     if seconds is None:
         return _bad_range()
-    return jsonify({**_services().stats.overview(seconds), "processors": _processors(seconds)[1]})
+    answer = _services().stats.overview(seconds)
+    return jsonify({**answer, "processors": _processors(answer["processors"])})
+
+
+@pipeline_bp.get("/pipeline/names")
+def names() -> FlaskResponse:
+    """Return the configured processors in order. Asks no other service, so the page can start with it."""
+    services = _services()
+    used = (services.routes[key].algorithm for key in services.runtime.directories if key in services.routes)
+    return jsonify({"names": list(dict.fromkeys(used))})
 
 
 @pipeline_bp.get("/status")
@@ -67,13 +76,13 @@ def processors() -> FlaskResponse:
     seconds = _range_seconds()
     if seconds is None:
         return _bad_range()
-    available, rows = _processors(seconds)
-    return jsonify({"available": available, "processors": rows})
+    stats = _services().stats.by_processor(seconds)
+    return jsonify({"available": stats is not None, "processors": _processors(stats)})
 
 
-def _processors(seconds: int) -> tuple[bool, list[dict[str, Any]]]:
+def _processors(stats: dict[str, ProcessorStats] | None) -> list[dict[str, Any]]:
+    """Join the configured processors with their results, and add those that worked but are no longer configured."""
     services = _services()
-    stats = services.stats.by_processor(seconds)
     rows: dict[str, dict[str, Any]] = {}
     for key, path in services.runtime.directories.items():
         route = services.routes.get(key)
@@ -86,7 +95,9 @@ def _processors(seconds: int) -> tuple[bool, list[dict[str, Any]]]:
         if route.version not in row["versions"]:
             row["versions"].append(route.version)
         row["directories"].append({"key": key, "path": str(path)})
-    return stats is not None, list(rows.values())
+    for name in sorted((stats or {}).keys() - rows.keys()):
+        rows[name] = {"name": name, "versions": [], "directories": [], **_figures(stats, name)}
+    return list(rows.values())
 
 
 def _figures(stats: dict[str, ProcessorStats] | None, name: str) -> dict[str, float | int | None]:

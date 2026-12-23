@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Dashboard
 
-- New design and logo, with a light and a dark theme that follow the system. Every processor has its own colour on every page, the overview shows the pipeline as a river, and results are shown as pictures. Five pages instead of seven: Overview, Tasks, Metrics, Processors, System. Addresses of 0.1.0 still work
+- New design and logo, with a light and a dark theme that follow the system. The overview shows the pipeline as a graph of directories, processors and their latest results, and every processor has a colour marker of its own on every page. Five pages instead of seven: Overview, Tasks, Metrics, Processors, System. Addresses of 0.1.0 still work
 - Values that cannot be read are shown as unknown. Before, they were shown as 0, and every processor that had run showed 100 % success
 - The state of Kafka, MinIO, Prometheus and the pipeline comes from asking each of them
 - Task counts use counters the pipeline updates, include the first failure of a processor, and leave out history Prometheus did not see. The chart breaks where nothing was recorded
@@ -29,7 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Rulebook for people and coding agents (`AGENTS.md`), with a brief for each role: orchestrator, planner, worker, reviewer, ask
 - Requirements with acceptance criteria, a decision log, and `pixi run trace`, which fails when a criterion has neither a test nor an open task
 - Browser and JavaScript tests for the interface (`pixi run -e ui test-ui`, `test-js`)
-- New README with an animated banner and a line map of the architecture. Its example processor, commands and links are tested
+- New README with a figure of the architecture. Its example processor, commands and links are tested
 - `pixi run check` runs every check CI runs; CI also runs on stacked pull requests
 
 ## [0.1.0] - 2026-05-04

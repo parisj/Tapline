@@ -23,7 +23,8 @@ def test_unreachable_services_show_unknown_figures(open_page) -> None:
     page = open_page("#/overview", state="down")
 
     assert page.locator(".figures dd").all_inner_texts() == [UNKNOWN] * 4
-    expect(page.locator(".river .tasks")).to_have_text([UNKNOWN] * 5)
+    expect(page.locator(".facts")).to_have_text([f"{UNKNOWN} completed{UNKNOWN} failed{UNKNOWN}"] * 5)
+    expect(page.locator(".result")).to_have_text(["Unknown"] * 5)
     expect(page.get_by_text("Prometheus does not answer")).to_be_visible()
     expect(page.locator("#health")).to_have_text("3 services are down")
 
@@ -37,7 +38,7 @@ def test_no_page_shows_a_figure_it_cannot_know(open_page) -> None:
     system = open_page("#/system", state="down")
     expect(system.get_by_text("The buckets are unknown: the storage does not answer.")).to_be_visible()
     expect(system.get_by_text("The event history is unknown: the storage does not answer.")).to_be_visible()
-    expect(system.locator("td .warning")).to_have_text("Unknown")
+    expect(system.locator("td .state.unknown")).to_have_text("Unknown")
 
 
 @pytest.mark.req("AC-UI-1.1")
@@ -52,21 +53,25 @@ def test_metric_without_numbers_shows_no_statistics(open_page) -> None:
     expect(page.locator(".figures dt")).to_have_text(["Values"])
 
 
-def test_every_stream_leads_to_its_tasks(open_page) -> None:
+def test_graph_shows_each_processor_and_leads_to_its_tasks(open_page) -> None:
     page = open_page("#/overview")
-    expect(page.locator(".river .tasks")).to_have_text(["45", "63", "75", "90", "105"])
-    expect(page.locator(".river").get_by_text("3 failed")).to_be_visible()
+    expect(page.locator(".node.directory")).to_have_count(5)
+    expect(page.locator(".wires path")).to_have_count(10)
+    failing = page.locator(".node.processor").filter(has_text="edge_detection")
+    expect(failing).to_contain_text("60 completed")
+    expect(failing).to_contain_text("3 failed")
+    expect(failing).to_have_class(re.compile("stream-2"))  # the colour of its place in the configuration
 
-    page.locator(".river a").nth(1).focus()
+    failing.focus()
     page.keyboard.press("Enter")
 
     page.wait_for_url("**/#/tasks?processor=edge_detection")
+    expect(page.locator("#sources [aria-current]")).to_have_text("edge_detection")
 
 
-def test_results_are_shown_as_pictures(open_page) -> None:
+def test_latest_result_is_shown_as_a_picture(open_page) -> None:
     page = open_page("#/overview")
-    first = page.locator(".tile img").first
-    first.scroll_into_view_if_needed()
+    first = page.locator(".result img").first
 
     expect(first).to_have_js_property("complete", value=True)
     assert first.evaluate("(image) => image.naturalWidth") == 360
@@ -76,14 +81,20 @@ def test_results_are_shown_as_pictures(open_page) -> None:
     expect(page.locator(".detail img")).to_be_visible()
 
 
-def test_motion_stops_for_readers_who_ask_for_it(open_page) -> None:
-    page = open_page("#/overview")
-    animation = "getComputedStyle(document.querySelector('.drift')).animationName"
-    assert page.evaluate(animation) == "drift"
+def test_colours_arrive_later_when_the_names_do(open_page) -> None:
+    clock = Clock()
 
-    page.emulate_media(reduced_motion="reduce")
+    def fail_once(page: Page) -> None:
+        clock.install(page)
+        page.route("**/api/pipeline/names*", lambda route: route.fulfill(status=429, json={}), times=1)
 
-    assert page.evaluate(animation) == "none"
+    page = open_page("#/tasks", prepare=fail_once)
+    expect(page.locator(".list .key").first).to_have_class("key stream-other")
+
+    clock.next_refresh()
+
+    expect(page.locator(".list .key").first).to_have_class("key stream-1")
+    expect(page.locator("#sources a")).to_have_count(5)
 
 
 def test_new_installation_says_what_to_do(open_page) -> None:
@@ -246,8 +257,6 @@ def test_page_stays_current_after_a_filter_was_chosen(open_page) -> None:
 def test_an_open_list_of_options_is_left_alone(open_page) -> None:
     clock = Clock()
     page = open_page("#/tasks", prepare=clock.install)
-    page.locator("#processor").focus()
-    page.keyboard.press("ArrowDown")
     page.locator("#processor").dispatch_event("pointerdown")
 
     clock.next_refresh()
@@ -290,11 +299,8 @@ def test_the_line_breaks_where_nothing_was_recorded(open_page) -> None:
 
     page = open_page("#/overview", prepare=lambda page: answer_with(page, "**/api/overview?*", forget))
 
-    # Every stream has two pieces: before and after the gap.
-    assert {
-        path.count("M")
-        for path in page.locator(".chart .area").evaluate_all("(all) => all.map((a) => a.getAttribute('d'))")
-    } == {2}
+    # Five processors at 61 steps, of which 10 are unknown.
+    expect(page.locator(".chart .bar")).to_have_count(5 * (61 - 10))
     expect(page.get_by_text("Some figures could not be read")).to_be_visible()
 
 
@@ -344,7 +350,7 @@ def test_a_service_that_hangs_does_not_hold_up_the_rest(open_page) -> None:
     page.locator(".pages a").first.click()
 
     expect(page.locator(".figures dd").first).to_have_text(re.compile(r"\d"))
-    expect(page.get_by_text("Loading", exact=True)).to_be_visible()
+    expect(page.get_by_role("paragraph").filter(has_text="Loading")).to_be_visible()
 
 
 def test_going_back_during_a_slow_page_shows_the_first_page_again(open_page) -> None:

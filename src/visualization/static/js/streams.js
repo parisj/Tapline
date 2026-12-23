@@ -3,8 +3,11 @@
 const COLOURS = 8;
 let order = [];
 
+/** Returns whether anything changed. */
 export function setStreams(names) {
+  const isNew = names.join() !== order.join();
   order = [...names];
+  return isNew;
 }
 
 /** Class that sets --stream for an element and what it contains. A ninth processor shares a grey with the rest. */

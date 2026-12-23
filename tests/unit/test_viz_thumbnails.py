@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock
+import struct
+from unittest.mock import MagicMock, patch
 
 import cv2
 import numpy as np
@@ -32,6 +33,24 @@ def test_image_is_scaled_down_and_never_up(size: tuple[int, int], expected: tupl
 @pytest.mark.parametrize("data", [b"", b"<svg/>", png(20, 20)[:30]])
 def test_anything_else_has_no_preview(data: bytes) -> None:
     assert thumbnail(data) is None
+
+
+def test_a_small_file_with_a_huge_image_is_not_decoded() -> None:
+    huge = bytearray(png(20, 20))
+    huge[16:24] = struct.pack(">II", 32_000, 32_000)
+    with patch("src.visualization.services.thumbnails.cv2.imdecode") as decode:
+        assert thumbnail(bytes(huge)) is None
+
+    decode.assert_not_called()
+
+
+def test_jpeg_is_read_too() -> None:
+    jpeg = cv2.imencode(".jpg", np.full((50, 720, 3), 90, np.uint8))[1].tobytes()
+
+    small = thumbnail(jpeg)
+
+    assert small is not None
+    assert cv2.imdecode(np.frombuffer(small, np.uint8), cv2.IMREAD_COLOR).shape[:2] == (25, 360)
 
 
 @pytest.mark.parametrize(("stored", "status"), [(png(20, 20), 200), (b"{}", 415), (FileNotFoundError(), 404)])

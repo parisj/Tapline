@@ -12,28 +12,22 @@
   </head>
   <body>
     <a class="skip" id="skip" href="#main">Skip to content</a>
-    <header class="top">
-      <div class="bar">
+    <header class="side">
       <a class="brand" href="#/overview" aria-label="Tapline, overview">
-        <svg viewBox="0 0 64 64" fill="none" stroke-width="6.6" aria-hidden="true">
-          <path d="M3 9.25H13.75A15 15 0 0 1 28.75 24.25V61" class="mark-a"/>
-          <path d="M3 15.75H13.75A8.5 8.5 0 0 1 22.25 24.25V61" class="mark-b"/>
-          <path d="M61 9.25H50.25A15 15 0 0 0 35.25 24.25V61" class="mark-c"/>
-          <path d="M61 15.75H50.25A8.5 8.5 0 0 0 41.75 24.25V61" class="mark-d"/>
-        </svg>
+        <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 8H29M3 17H7.5A5 5 0 0 1 12.5 22V29M29 17H24.5A5 5 0 0 0 19.5 22V29"/></svg>
         <span>Tapline</span>
       </a>
       <nav class="pages" aria-label="Pages">
-        <a href="#/overview">Overview</a>
-        <a href="#/tasks">Tasks</a>
-        <a href="#/metrics">Metrics</a>
-        <a href="#/processors">Processors</a>
-        <a href="#/system">System</a>
+        <a href="#/overview"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 6h4v4h-4zM10.5 2h4v4h-4zM10.5 10h4v4h-4zM5.5 8h2.5V4h2.5M8 8v4h2.5"/></svg>Overview</a>
+        <a href="#/tasks"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5h12M2 8h12M2 12.5h8"/></svg>Tasks</a>
+        <a href="#/metrics"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2v12h12M4.5 10.5l3-3.5 2.5 2 4-5"/></svg>Metrics</a>
+        <a href="#/processors"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4h8v8H4zM6.5 1.5V4M9.5 1.5V4M6.5 12v2.5M9.5 12v2.5M1.5 6.5H4M1.5 9.5H4M12 6.5h2.5M12 9.5h2.5"/></svg>Processors</a>
+        <a href="#/system"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2.5h12v4.5H2zM2 9h12v4.5H2zM4.5 4.75h1M4.5 11.25h1"/></svg>System</a>
       </nav>
+      <nav class="sources" id="sources" aria-label="Tasks by processor"></nav>
       <a class="health" id="health" href="#/system" aria-live="polite">Checking services</a>
-      </div>
     </header>
-    <main id="main" tabindex="-1"><p class="muted">Loading</p></main>
+    <main id="main" tabindex="-1"><p class="empty">Loading</p></main>
     <noscript><p class="notice">The dashboard needs JavaScript.</p></noscript>
   </body>
 </html>

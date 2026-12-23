@@ -4,7 +4,7 @@ import { failure, get } from "../api.js";
 import { sparkline } from "../charts.js";
 import { h } from "../dom.js";
 import { count, duration, percent } from "../format.js";
-import { choice, empty, heading, link, loading, notice, panel, processor as key, table } from "../parts.js";
+import { block, choice, empty, heading, link, loading, notice, processor as key, table } from "../parts.js";
 import { address } from "../router.js";
 import { streamOf } from "../streams.js";
 
@@ -23,7 +23,7 @@ export function render({ processors: result }, { range = "24h" }) {
   return [
     head,
     !data.available && notice("The pipeline has not reported in this period, so the results are unknown."),
-    panel(
+    block(
       null,
       table(
         "Processors",

@@ -63,7 +63,8 @@ def count_in_window(metric: str, seconds: int) -> str:
     seen = f"min_over_time(timestamp({metric})[{seconds}s:{step}s])"
     up = f"min_over_time(timestamp({_HEARTBEAT})[{seconds}s:{step}s])"
     younger = f"{seen} > on (instance, job) group_left () {up}"
-    started = f"{seen} >= on (instance, job) group_left () (process_start_time_seconds > time() - {seconds})"
+    began = f"min_over_time(process_start_time_seconds[{seconds}s]) > time() - {seconds}"
+    started = f"on (instance, job) ({began})"
     born = f"(({first} and {younger}) or ({first} and {started}))"
     # With a single sample in the window there is no increase yet, only the first value.
     return f"(({grown} + {born}) or {born} or {grown})"
@@ -86,8 +87,10 @@ class PipelineStats:
         stats = ProcessorStats(None, None, None)
         series: list[Point] = []
         streams: dict[str, list[float | None]] = {}
+        processors = None
         if reason is None:
             stats = self._total(seconds)
+            processors = self._by_processor(seconds)
             series, streams = self._series(seconds, time.time() if now is None else now)
         return {
             "available": reason is None,
@@ -98,12 +101,14 @@ class PipelineStats:
             "duration_ms": stats.duration_ms,
             "series": series,
             "streams": streams,
+            "processors": processors,
         }
 
     def by_processor(self, seconds: int) -> dict[str, ProcessorStats] | None:
         """Return the figures per processor name, or None when they are unknown."""
-        if self._reason_for_no_data(seconds):
-            return None
+        return None if self._reason_for_no_data(seconds) else self._by_processor(seconds)
+
+    def _by_processor(self, seconds: int) -> dict[str, ProcessorStats] | None:
         completed, failed, duration_sum, duration_count = (
             self._grouped(metric, seconds) for metric in (_COMPLETED, _FAILED, _DURATION_SUM, _DURATION_COUNT)
         )

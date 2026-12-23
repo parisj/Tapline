@@ -5,7 +5,9 @@ import { ago } from "./format.js";
 import { address } from "./router.js";
 import { streamOf } from "./streams.js";
 
-export const heading = (title, ...rest) => h("div", { class: "head" }, h("h1", { tabindex: "-1" }, title), rest);
+/** The bar at the top of a page: where the reader is, and what applies to the whole page. */
+export const heading = (title, controls, parent) =>
+  h("div", { class: "head" }, parent && [parent, h("span", { class: "muted", "aria-hidden": "true" }, "/")], h("h1", { tabindex: "-1" }, title), controls);
 
 export const notice = (text) => h("p", { class: "notice", role: "status" }, text);
 
@@ -26,7 +28,7 @@ export const breakable = (name) => name.split(/(?<=[_.-])/).flatMap((part, i) =>
 /** A processor name with its colour. The name is always there, so colour is never the only sign. */
 export const processor = (name, ...rest) => h("span", { class: `key ${streamOf(name)}` }, h("i"), h("span", null, breakable(name), rest));
 
-export const panel = (title, ...content) => h("section", { class: "panel" }, title && h("h2", null, title), content);
+export const block = (title, ...content) => h("section", { class: "block" }, title && h("h2", null, title), content);
 
 export const link = (page, params, ...content) => h("a", { href: address(page, params) }, content);
 
@@ -54,10 +56,10 @@ export function select(id, label, options, chosen, onchoose) {
 }
 
 /** Named numbers: [[name, text, class?], ...] */
-export const figures = (items, kind = "") =>
+export const figures = (items) =>
   h(
     "dl",
-    { class: `figures ${kind}` },
+    { class: "figures" },
     items.map(([name, value, style]) => h("div", null, h("dt", null, name), h("dd", { class: style }, value))),
   );
 

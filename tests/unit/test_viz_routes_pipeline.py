@@ -38,9 +38,7 @@ def client(services: PipelineServices):
 
 @pytest.mark.parametrize(("query", "seconds"), [("", 3600), ("?range=6h", 21600), ("?range=24h", 86400)])
 def test_overview_passes_the_range(client, services: PipelineServices, query: str, seconds: int) -> None:
-    services.stats.overview.return_value = {"available": True}
-
-    services.stats.by_processor.return_value = {}
+    services.stats.overview.return_value = {"available": True, "processors": {}}
 
     body = client.get(f"/api/overview{query}").get_json()
 
@@ -103,3 +101,18 @@ def test_processors_are_listed_without_figures_when_these_are_unknown(client, se
 
     assert body["available"] is False
     assert [row["completed"] for row in body["processors"]] == [None, None]
+
+
+def test_work_of_a_processor_that_is_no_longer_configured_is_still_listed(client, services: PipelineServices) -> None:
+    gone = ProcessorStats(completed=500, failed=40, duration_ms=1.0)
+    services.stats.by_processor.return_value = {"gone": gone}
+
+    row = client.get("/api/pipeline/processors").get_json()["processors"][-1]
+
+    assert (row["name"], row["completed"], row["failed"], row["directories"]) == ("gone", 500, 40, [])
+
+
+def test_names_come_from_the_configuration_alone(client, services: PipelineServices) -> None:
+    assert client.get("/api/pipeline/names").get_json() == {"names": ["blob", "edge"]}
+    services.stats.assert_not_called()
+    assert services.stats.mock_calls == []

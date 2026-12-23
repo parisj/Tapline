@@ -1,21 +1,23 @@
 /* The design system in values. Rules for using them: docs/design-system.md */
 
-@font-face { font-family: "Schibsted Grotesk"; font-weight: 400 900; font-display: swap; src: url("/static/fonts/SchibstedGrotesk/SchibstedGrotesk-Variable.woff2") format("woff2"); }
-@font-face { font-family: "JetBrains Mono"; font-weight: 400; font-display: swap; src: url("/static/fonts/JetBrainsMono/JetBrainsMono-Regular.woff2") format("woff2"); }
+@font-face { font-family: Geist; font-weight: 100 900; font-display: swap; src: url("/static/fonts/Geist/Geist-Variable.woff2") format("woff2"); }
+@font-face { font-family: "Geist Mono"; font-weight: 100 900; font-display: swap; src: url("/static/fonts/Geist/GeistMono-Variable.woff2") format("woff2"); }
 
 :root {
-  --ground: #edf3f5;
   --surface: #ffffff;
-  --raised: #f1f6f7;
-  --line: #d5e0e6;
-  --text: #12263a;
-  --muted: #51667a;
-  --accent: #2454c4;
-  --warning: #8a5a00;
-  --danger: #c93a16;
-  --good: #148a6a;
+  --ground: #fafaf8;
+  --selected: #eeeeea;
+  --line: #e4e4df;
+  --edge: #cbcbc4;
+  --text: #161616;
+  --muted: #666661;
+  --accent: #1d3fd1;
+  --good: #17704a;
+  --warning: #8f5f00;
+  --danger: #bf2f1a;
+  --failed: #d6452b;
 
-  /* One stream per processor, in configured order. Coral belongs to failures. */
+  /* One marker per processor, in configured order. Red belongs to failures. */
   --stream-1: #2f6bea;
   --stream-2: #009a94;
   --stream-3: #eba313;
@@ -24,43 +26,37 @@
   --stream-6: #4f8f1a;
   --stream-7: #1a86c2;
   --stream-8: #8f5a1c;
-  --stream-other: #7d909e;
-  --failed: #e4572e;
+  --stream-other: #85857f;
 
-  /* The bar at the top is the same in both themes. */
-  --bar: #12263a;
-  --bar-text: #ffffff;
-  --bar-muted: #b9cbd8;
-
-  --sans: "Schibsted Grotesk", system-ui, sans-serif;
-  --mono: "JetBrains Mono", ui-monospace, monospace;
-  --small: 0.8125rem;
-  --body: 0.9375rem;
-  --subtitle: 1.25rem;
-  --title: 1.75rem;
-  --figure: 3rem;
+  --sans: Geist, system-ui, sans-serif;
+  --mono: "Geist Mono", ui-monospace, monospace;
+  --label: 0.75rem;
+  --body: 0.8125rem;
+  --title: 0.9375rem;
+  --figure: 1.75rem;
 
   --s1: 0.25rem;
   --s2: 0.5rem;
-  --s3: 1rem;
-  --s4: 1.5rem;
-  --s5: 2.5rem;
-  --s6: 4rem;
-  --round: 0.875rem;
+  --s3: 0.75rem;
+  --s4: 1rem;
+  --s5: 1.5rem;
+  --s6: 2.5rem;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --ground: #0b1824;
-    --surface: #14283a;
-    --raised: #1b3347;
-    --line: #2a4459;
-    --text: #e9f1f5;
-    --muted: #a5b8c7;
-    --accent: #8db2ff;
-    --warning: #f0b84a;
-    --danger: #ff8a66;
-    --good: #35c9a5;
+    --surface: #171716;
+    --ground: #111110;
+    --selected: #262624;
+    --line: #2b2b29;
+    --edge: #454541;
+    --text: #ededea;
+    --muted: #a1a19a;
+    --accent: #93aaff;
+    --good: #4cc38a;
+    --warning: #e2ad4a;
+    --danger: #ff8f78;
+    --failed: #f0654a;
 
     --stream-1: #5b8def;
     --stream-2: #12a59b;
@@ -70,8 +66,6 @@
     --stream-6: #74a92a;
     --stream-7: #36a6d4;
     --stream-8: #b0762e;
-    --stream-other: #8297a6;
-    --failed: #f06a40;
-    --bar: #0f2031;
+    --stream-other: #8c8c85;
   }
 }

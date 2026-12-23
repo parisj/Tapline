@@ -60,6 +60,7 @@ RUNNING_FOR_LONG = "-86400x360"
             0,
             id="old failures, a restart, and a young Prometheus",
         ),
+        pytest.param("_x259 1x6 stale", "_x255 1x10 stale", "_x255 3820x10 stale", 1, id="failure in a short run"),
         pytest.param("7+1x239 0+1x120", UP, RUNNING_FOR_LONG, 240, id="restart sets the counter to 0"),
     ],
 )

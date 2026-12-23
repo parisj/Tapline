@@ -3,7 +3,7 @@
 import { failure, get } from "../api.js";
 import { h } from "../dom.js";
 import { bytes, count } from "../format.js";
-import { heading, loading, notice, panel, table } from "../parts.js";
+import { block, heading, loading, notice, table } from "../parts.js";
 
 const STATES = { up: ["Up", null], down: ["Down", "danger"], unknown: ["Unknown", "warning"] };
 const AUDIT = {
@@ -32,7 +32,7 @@ export const render = ({ status, buckets, audit }) => [
 
 function section(name, result, subject, show) {
   const content = !result ? loading() : result.ok ? show(result.data) : notice(failure(result, subject));
-  return panel(name, content);
+  return block(name, content);
 }
 
 const serviceTable = (rows) =>

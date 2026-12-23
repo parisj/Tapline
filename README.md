@@ -1,29 +1,13 @@
-<img src="docs/images/banner.svg" alt="Tapline: many streams, one line" width="100%">
-
-<p align="center">
-  <b>Drop a file into a folder. Your code runs on it. See what came out, and how it changes over time.</b>
-</p>
-
-<p align="center">
-  <a href="https://github.com/parisj/Tapline/actions/workflows/tests.yml"><img src="https://github.com/parisj/Tapline/actions/workflows/tests.yml/badge.svg" alt="CI"></a>
-  <img src="https://img.shields.io/badge/python-3.12-2f6bea" alt="Python 3.12">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-PolyForm%20Noncommercial-7a4fc9" alt="License: PolyForm Noncommercial 1.0.0"></a>
-</p>
-
-<p align="center">
-  <a href="#see-it-in-a-minute">See it</a> ·
-  <a href="#how-it-works">How it works</a> ·
-  <a href="#write-a-processor">Write a processor</a> ·
-  <a href="#run-the-pipeline">Run it</a> ·
-  <a href="#documentation">Documentation</a>
-</p>
-
 <p>
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png">
-  <img src="docs/screenshots/overview.png" alt="The overview: every processor is a stream, as wide as its share of the tasks, and failures branch off" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/banner-dark.svg">
+  <img src="docs/images/banner-light.svg" alt="Tapline. Runs your code on every new file, and shows how the results change over time." width="100%">
 </picture>
 </p>
+
+[![CI](https://github.com/parisj/Tapline/actions/workflows/tests.yml/badge.svg)](https://github.com/parisj/Tapline/actions/workflows/tests.yml)
+
+[See it in a minute](#see-it-in-a-minute) · [How it works](#how-it-works) · [Write a processor](#write-a-processor) · [Run the pipeline](#run-the-pipeline) · [Documentation](#documentation)
 
 Tapline is a pipeline for work that never ends: images from a camera, scans from a machine, exports from another
 system. It watches directories, runs a processor of yours on every new file, keeps what the processor produced, and
@@ -31,6 +15,13 @@ sums up its measurements minute by minute.
 
 You write the processor, one Python class. Tapline brings the queue, the workers, the storage, the statistics and the
 dashboard.
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png">
+  <img src="docs/screenshots/overview.png" alt="The overview: figures of the last hour, and the pipeline as a graph from directory to processor to latest result" width="100%">
+</picture>
+</p>
 
 ## See it in a minute
 
@@ -48,11 +39,11 @@ pixi run demo          # http://localhost:5007
 <p>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-dark.svg">
-  <img src="docs/images/architecture-light.svg" alt="Directories, Kafka, Workers, MinIO and Dashboard on one line. Aggregation branches off between Workers and MinIO, Prometheus between Workers and Dashboard." width="100%">
+  <img src="docs/images/architecture-light.svg" alt="Directories, Kafka, Workers, MinIO and Dashboard in a row. Workers also feed Prometheus, which the dashboard reads, and the aggregation, which writes to MinIO." width="100%">
 </picture>
 </p>
 
-| Station | What happens there | Code |
+| Part | What happens there | Code |
 |---|---|---|
 | **Directories** | A file that has stopped growing becomes a task. The directory decides which processor runs | [`src/ingest`](src/ingest), [`src/dispatch`](src/dispatch) |
 | **Kafka** | Tasks, results and measurements are events that wait until someone has time for them | [`src/streaming`](src/streaming) |
@@ -114,8 +105,8 @@ settings = "algorithms/brightness.toml"
 dark_below = 60
 ```
 
-That is all. The processor has its own colour in the dashboard, `dark.png` can be seen next to every task, and
-`brightness` has a distribution. The flags say how a measurement is summed up:
+That is all. The processor is a node in the graph, `dark.png` can be seen for every task, and `brightness` has a
+distribution. The flags say how a measurement is summed up:
 
 | Flag | For | Shown as |
 |---|---|---|
@@ -131,8 +122,8 @@ runs YOLO segmentation in the pixi environment `ml`.
 
 ## The dashboard
 
-Five pages, one question each. Every processor keeps its colour on all of them, and every filter and open file has its
-own address.
+Five pages, one question each. Every processor has the same colour marker on all of them, and every filter and open
+file has its own address.
 
 <table>
 <tr>
@@ -156,6 +147,7 @@ assumes that they are running.
 
 ```bash
 cp .env.example .env           # addresses and MinIO credentials
+mkdir -p paths_test/path{0..7} # the watched directories
 pixi run pipeline              # ingest, workers and aggregation
 pixi run dashboard             # in a second terminal: http://localhost:5007
 ```

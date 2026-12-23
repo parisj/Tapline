@@ -31,15 +31,13 @@ export function render({ tasks, processors, artifacts, preview }, params) {
     location.hash = address("tasks", { processor: value });
   });
   return [
-    heading("Tasks"),
-    h("div", { class: `filters ${task ? "wide" : ""}` }, filter),
+    heading("Tasks", filter),
     h(
       "div",
-      { class: `panel split ${task ? "open" : ""}` },
-      h("div", { class: "tasks" }, tasks ? list(tasks, params) : loading()),
+      { class: `split ${task ? "open" : ""}` },
+      h("div", { class: "pane tasks" }, tasks ? list(tasks, params) : loading()),
       task && detail(artifacts, preview, params),
     ),
-    h("p", { class: "small muted empty" }, "Only tasks that stored a file are listed. The overview counts failed tasks."),
   ];
 }
 
@@ -56,9 +54,9 @@ function list(result, params) {
         "a",
         { href: address("tasks", { ...params, task: task.task_id, file: null }), "aria-current": task.task_id === params.task && "true" },
         key(task.processor_name),
-        h("span", { class: "small muted" }, when(task.timestamp)),
         h("span", { class: "mono muted", title: task.task_id }, shortId(task.task_id)),
-        h("span", { class: "small muted" }, plural(task.artifacts.length, "file")),
+        h("span", { class: "muted files" }, plural(task.artifacts.length, "file")),
+        h("span", { class: "muted time" }, when(task.timestamp)),
       ),
     );
   const more = tasks.length >= limit && limit < MAX;
@@ -66,32 +64,39 @@ function list(result, params) {
     !complete && notice(INCOMPLETE),
     h("ul", { class: "list" }, tasks.map(row)),
     more && h("a", { class: "button", href: address("tasks", { ...params, limit: Math.min(MAX, limit * 2) }) }, "Show more"),
+    h("p", { class: "empty" }, "Only tasks that stored a file are listed. The overview counts failed tasks."),
   ];
 }
 
 function detail(artifacts, preview, params) {
-  const head = [
-    h("a", { class: "back narrow", href: address("tasks", { processor: params.processor }) }, "All tasks"),
-    h("h2", { class: "mono id" }, params.task),
-  ];
-  const article = (...content) => h("article", { class: "detail" }, head, content);
-  if (!artifacts) return article(loading());
-  if (!artifacts.ok) return article(notice(failure(artifacts, "The files are")));
+  const head = h(
+    "div",
+    { class: "inspector" },
+    h("h2", { class: "mono" }, params.task),
+    h("a", { class: "button", href: address("tasks", { ...params, task: null, file: null }) }, "Close"),
+  );
+  const pane = (...content) => h("article", { class: "pane detail" }, head, content);
+  if (!artifacts) return pane(loading());
+  if (!artifacts.ok) return pane(notice(failure(artifacts, "The files are")));
   const files = artifacts.data.artifacts;
-  if (!files.length) return article(empty("This task has no stored files."));
-  if (!preview) return article(loading());
+  if (!files.length) return pane(empty("This task has no stored files."));
+  if (!preview) return pane(loading());
   const { chosen, content } = preview;
-  return article(
-    choice("Files", files.map((file) => [file.key, file.name]), chosen.key, (key) => address("tasks", { ...params, file: key })),
+  return pane(
+    h(
+      "div",
+      { class: "bar" },
+      choice("Files", files.map((file) => [file.key, file.name]), chosen.key, (key) => address("tasks", { ...params, file: key })),
+      h("a", { class: "button", href: `/api/artifact/${artifactPath(chosen)}?raw=true`, download: chosen.name }, `Download ${bytes(chosen.size)}`),
+    ),
     show(content, chosen),
-    h("a", { class: "button", href: `/api/artifact/${artifactPath(chosen)}?raw=true`, download: chosen.name }, `Download (${bytes(chosen.size)})`),
   );
 }
 
 function show(result, file) {
   if (!result.ok) return notice(failure(result, "The content is"));
   const { render_type: type, data } = result.data;
-  if (type === "image") return h("img", { src: data.data_uri, alt: file.name });
+  if (type === "image") return h("div", { class: "picture" }, h("img", { src: data.data_uri, alt: file.name }));
   if (type === "json") return h("pre", { tabindex: "0", "aria-label": file.name }, JSON.stringify(data, null, 2));
   return empty("There is no preview for this type of file.");
 }

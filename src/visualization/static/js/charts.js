@@ -5,8 +5,8 @@ import { axis, count, number } from "./format.js";
 import { table } from "./parts.js";
 import { density, extent, linear, ticks } from "./scale.js";
 
-const HEIGHT = 260;
-const MARGIN = { top: 8, right: 20, bottom: 28, left: 48 };
+const HEIGHT = 200;
+const MARGIN = { top: 8, right: 16, bottom: 24, left: 36 };
 const SLOT_PER_LABEL = 72;
 
 /** Redraws when the width changes, so that text keeps its size. */
@@ -148,34 +148,29 @@ export function line({ label, x: positions, xName, values, formatX }) {
 }
 
 /**
- * Streams on top of each other, so that the outline is the total.
- * series: [{ name, stream, values }]; where one value of a step is unknown, the step stays empty.
+ * One column per step, divided by series: [{ name, stream, values }], from bottom to top.
+ * A step is empty when any of its values is unknown.
  */
-export function stacked({ label, x: positions, xName, series, formatX }) {
-  const known = positions.map((_, i) => series.every(({ values }) => values[i] !== null));
-  const edges = [positions.map(() => 0)];
-  for (const { values } of series) edges.push(edges.at(-1).map((below, i) => below + (values[i] ?? 0)));
-
-  const runs = [];
-  known.forEach((isKnown, i) => {
-    if (isKnown && known[i - 1]) runs.at(-1).push(i);
-    else if (isKnown) runs.push([i]);
+export function columns({ label, x: positions, xName, series, formatX }) {
+  const steps = positions.map((_, i) => {
+    const values = series.map((one) => one.values[i]);
+    if (values.includes(null)) return null;
+    let from = 0;
+    return values.map((value) => [from, (from += value)]);
   });
-  const area = (layer, run, x, y) => {
-    const along = (edge, indexes) => indexes.map((i) => `${x(positions[i])} ${y(edge[i])}`).join("L");
-    return `M${along(edges[layer + 1], run)}L${along(edges[layer], [...run].reverse())}Z`;
-  };
   const chart = timeline({
     label,
     x: positions,
-    bounds: extent([0, ...edges.at(-1)]),
-    marks: (x, y) =>
-      series.map(({ stream }, layer) => svg("path", { class: `area ${stream}`, d: runs.map((run) => area(layer, run, x, y)).join("") })),
-    readings: (i) =>
-      series
-        .map(({ name, stream, values }) => [values[i], name, stream])
-        .filter(([value]) => value !== 0)
-        .reverse(),
+    bounds: extent([0, ...steps.map((step) => step?.at(-1)[1] ?? 0)]),
+    marks: (x, y) => {
+      const wide = Math.max(1, (x(positions[1] ?? positions[0] + 1) - x(positions[0])) * 0.72);
+      return steps.map((step, i) =>
+        step?.map(([from, to], layer) =>
+          to > from && svg("rect", { class: `bar ${series[layer].stream}`, x: x(positions[i]) - wide / 2, width: wide, y: y(to), height: y(from) - y(to) }),
+        ),
+      );
+    },
+    readings: (i) => series.map(({ name, stream, values }) => [values[i], name, stream]).filter(([value]) => value !== 0).reverse(),
     formatX,
   });
   return h("figure", null, chart, timeTable(label, positions, xName, formatX, series));
@@ -186,10 +181,10 @@ export function sparkline(values, label) {
   const known = values.filter((value) => value !== null);
   if (known.length < 2) return null;
   const [min, max] = extent(known);
-  const x = linear([0, values.length - 1], [2, 118]);
-  const y = min === max ? () => 14 : linear([min, max], [25, 3]);
+  const x = linear([0, values.length - 1], [1, 95]);
+  const y = min === max ? () => 12 : linear([min, max], [22, 2]);
   const path = values.map((value, i) => (value === null ? "" : `${(values[i - 1] ?? null) === null ? "M" : "L"}${x(i)} ${y(value)}`)).join("");
-  return svg("svg", { class: "spark", viewBox: "0 0 120 28", role: "img", "aria-label": label }, svg("path", { class: "line", d: path }));
+  return svg("svg", { class: "spark", viewBox: "0 0 96 24", role: "img", "aria-label": label }, svg("path", { class: "line", d: path }));
 }
 
 /** Columns for a histogram or for categories. */
@@ -200,19 +195,13 @@ export function bars({ label, labels, values, xName, formatX = String }) {
     const slot = (width - MARGIN.left - MARGIN.right) / values.length;
     const thick = Math.min(slot - 2, 48);
     const center = (i) => MARGIN.left + slot * (i + 0.5);
-    const column = (value, i) => {
-      const top = y(value);
-      const left = center(i) - thick / 2;
-      const round = Math.min(4, thick / 2, rise[0] - top);
-      return `M${left} ${rise[0]}V${top + round}q0 ${-round} ${round} ${-round}h${thick - 2 * round}q${round} 0 ${round} ${round}V${rise[0]}Z`;
-    };
     const show = (i) => tip.show(center(i), h("strong", null, count(values[i])), ` at ${formatX(labels[i])}`);
     return plot(
       width,
       frame(width, every([...labels.keys()], width), yTicks, center, y, (i) => formatX(labels[i]), count),
       values.map((value, i) => [
         svg("rect", { class: "hit", x: center(i) - slot / 2, y: MARGIN.top, width: slot, height: rise[0] - MARGIN.top, onpointerenter: () => show(i), onpointerleave: tip.hide }),
-        svg("path", { class: "bar", d: column(value, i), onpointerenter: () => show(i), onpointerleave: tip.hide }),
+        svg("rect", { class: "bar", x: center(i) - thick / 2, width: thick, y: y(value), height: rise[0] - y(value), onpointerenter: () => show(i), onpointerleave: tip.hide }),
       ]),
       svg("line", { class: "axis", x1: MARGIN.left, x2: width - MARGIN.right, y1: rise[0], y2: rise[0] }),
     );

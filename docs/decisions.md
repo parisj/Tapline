@@ -45,9 +45,10 @@ New development dependencies, both permissive: Playwright (Apache 2.0) and Node.
 They live in the pixi environment `ui`, so the application does not carry them. `pixi run demo` serves the same made-up
 data the tests use. Logged by the builder.
 
-### D-2026-12-23-09: Colour carries the interface
+### D-2026-12-23-09: The interface looks like an engineering tool
 
-Supersedes the look of D-2026-12-23-05, not its goals. The owner found the first design monotone and its logo bad: "it
-will be something people look at for a long time, it needs to still be visually engaging". Every processor now has a
-colour of its own on every page, the overview shows the pipeline as a river, and results are shown as pictures. The
-logo is the same idea: four streams that become one line.
+Supersedes the look of D-2026-12-23-05, not its goals. The owner rejected two designs: the first as monotone, the
+second, colourful with rounded cards and a decorated river, as unprofessional. The direction is that of tools for
+engineers, with Flow Engineering as the owner's reference: a navigation at the side, panes divided by hairlines, the
+pipeline as an exact graph, small type, and colour only as a marker. The logo is the symbol of a tee fitting, the way
+a tap on a line is drawn in piping diagrams.

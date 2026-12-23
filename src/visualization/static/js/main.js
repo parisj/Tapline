@@ -1,8 +1,9 @@
 /** Shows the page the address names, and keeps it current. */
 
 import { failure, get } from "./api.js";
-import { refreshTimes } from "./parts.js";
-import { parse } from "./router.js";
+import { h } from "./dom.js";
+import { processor, refreshTimes } from "./parts.js";
+import { address, parse } from "./router.js";
 import { setStreams } from "./streams.js";
 import * as metrics from "./views/metrics.js";
 import * as overview from "./views/overview.js";
@@ -20,23 +21,29 @@ const VIEWS = { overview, tasks, metrics, processors, system };
 const REFRESH_MS = 30_000;
 const PATIENCE_MS = 200;
 const CHOOSING_MS = 60_000;
-const SCROLLED = ".scroll, pre";
+const SCROLLED = ".scroll, .pane, pre";
 
 const main = document.getElementById("main");
 const health = document.getElementById("health");
-let visit = { page: null };
+const sources = document.getElementById("sources");
+let visit = { page: null, params: {} };
 let choosingSince = null;
 
 function open() {
   const { hash } = location;
   const { page, params } = parse(hash);
   visit = { page, params, parts: {}, drawn: null, isNewPage: visit.page !== null && visit.page !== page };
-  for (const item of document.querySelectorAll(".pages a")) {
-    if (parse(item.hash).page === page) item.setAttribute("aria-current", "page");
-    else item.removeAttribute("aria-current");
-  }
+  markPlace();
   document.title = `${VIEWS[page].title(params)} · Tapline`;
   load(visit);
+}
+
+/** Marks the page in the navigation, and the processor when the page is about one. */
+function markPlace() {
+  const mark = (item, isHere) => (isHere ? item.setAttribute("aria-current", "page") : item.removeAttribute("aria-current"));
+  const source = visit.page === "tasks" ? visit.params.processor : null;
+  for (const item of document.querySelectorAll(".pages a")) mark(item, !source && parse(item.hash).page === visit.page);
+  for (const item of sources.querySelectorAll("a")) mark(item, parse(item.hash).params.processor === source);
 }
 
 function load(target) {
@@ -68,6 +75,7 @@ function draw(target) {
     main.replaceChildren(...nodes);
     main.querySelector("h1").focus({ preventScroll: true });
     scrollTo(0, 0);
+    main.scrollTo(0, 0);
   } else {
     replaceInPlace(nodes);
   }
@@ -129,9 +137,27 @@ function summarize(services) {
 function refresh() {
   if (document.visibilityState !== "visible") return;
   showHealth();
+  loadStreams();
   // Replacing an open list of options would close it under the reader's hand.
   const isChoosing = choosingSince !== null && Date.now() - choosingSince < CHOOSING_MS;
   if (!isChoosing) load(visit);
+}
+
+/** Colours follow the configured order. The page does not wait for it longer than for anything else. */
+async function start() {
+  await Promise.race([loadStreams(), new Promise((resolve) => setTimeout(resolve, PATIENCE_MS * 5))]);
+  open();
+}
+
+async function loadStreams() {
+  const { ok, data } = await get("pipeline/names");
+  if (!ok || !setStreams(data.names)) return;
+  sources.replaceChildren(
+    h("h2", null, "Processors"),
+    ...data.names.map((name) => h("a", { href: address("tasks", { processor: name }), title: name }, processor(name))),
+  );
+  markPlace();
+  if (visit.drawn) visit.drawn = ""; // Drawn without colours. The next answer draws again.
 }
 
 const startChoosing = ({ target }) => target.matches("select") && (choosingSince = Date.now());
@@ -149,8 +175,5 @@ document.getElementById("skip").addEventListener("click", (event) => {
 addEventListener("hashchange", open);
 setInterval(refresh, REFRESH_MS);
 
-get("pipeline/processors").then(({ data }) => {
-  setStreams((data?.processors ?? []).map(({ name }) => name));
-  open();
-});
+start();
 showHealth();

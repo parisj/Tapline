@@ -4,7 +4,7 @@ import { failure, get } from "../api.js";
 import { bars, heatmap, line, scatter, sparkline } from "../charts.js";
 import { h } from "../dom.js";
 import { UNKNOWN, axis, count, number, percent } from "../format.js";
-import { INCOMPLETE, breakable, choice, empty, figures, heading, link, loading, notice, panel, processor as key, select, table } from "../parts.js";
+import { INCOMPLETE, block, breakable, choice, empty, figures, heading, link, loading, notice, processor as key, select, table } from "../parts.js";
 import { address } from "../router.js";
 import { streamOf } from "../streams.js";
 
@@ -28,21 +28,17 @@ const ranges = (params) =>
   choice("Time range", RANGES, params.range ?? "", (range) => address("metrics", { ...params, range }));
 
 function list(result, params) {
-  const head = heading("Metrics", ranges(params));
+  const names = [...new Set((result?.data?.metrics ?? []).map((metric) => metric.processor_name))].sort();
+  const filter = select("processor", "Processor", [["", "All processors"], ...names.map((name) => [name, name])], params.processor ?? "", (processor) => {
+    location.hash = address("metrics", { ...params, processor });
+  });
+  const head = heading("Metrics", [filter, ranges(params)]);
   if (!result) return [head, loading()];
   if (!result.ok) return [head, notice(failure(result, "The metrics are"))];
   const { data } = result;
-  const names = [...new Set(data.metrics.map((metric) => metric.processor_name))].sort();
   const rows = data.metrics
     .filter((metric) => !params.processor || metric.processor_name === params.processor)
     .sort((a, b) => a.processor_name.localeCompare(b.processor_name) || a.metric_name.localeCompare(b.metric_name));
-  const filters = h(
-    "div",
-    { class: "filters" },
-    select("processor", "Processor", [["", "All processors"], ...names.map((name) => [name, name])], params.processor ?? "", (processor) => {
-      location.hash = address("metrics", { ...params, processor });
-    }),
-  );
   const open = (metric) => ({
     metric: metric.metric_name,
     processor: metric.processor_name,
@@ -52,9 +48,8 @@ function list(result, params) {
   return [
     head,
     !data.complete && notice(INCOMPLETE),
-    filters,
     rows.length
-      ? panel(
+      ? block(
           null,
           table(
             "Metrics",
@@ -75,8 +70,9 @@ function list(result, params) {
 }
 
 function detail(result, params) {
-  const back = h("a", { class: "back", href: address("metrics", { range: params.range }) }, "All metrics");
-  const head = [back, heading(breakable(params.metric), ranges(params)), h("p", null, key(params.processor ?? "", " ", h("span", { class: "muted" }, params.version)))];
+  const parent = h("a", { href: address("metrics", { range: params.range }) }, "Metrics");
+  const source = params.processor && key(params.processor, " ", h("span", { class: "muted" }, params.version));
+  const head = heading(breakable(params.metric), [source, ranges(params)], parent);
   if (!result) return [head, loading()];
   if (!result.ok) return [head, notice(failure(result, "The values are"))];
   const { data } = result;
@@ -90,9 +86,8 @@ function detail(result, params) {
         // Positions and categories have no mean, and yes or no has no median. Nothing is unknown there.
         ...spread(data).filter(([, value]) => value !== UNKNOWN),
       ],
-      "compact",
     ),
-    h("div", { class: `views ${streamOf(params.processor)}` }, charts(data.artifacts).map(([name, chart]) => panel(name, chart))),
+    h("div", { class: `views ${streamOf(params.processor)}` }, charts(data.artifacts).map(([name, chart]) => block(name, chart))),
   ];
 }
 
@@ -117,7 +112,6 @@ function charts({ rate, categories, histogram, ellipse, contour, values = [] }) 
           ["95 % confidence", `${percent(rate.ci_lower)} to ${percent(rate.ci_upper)}`],
           ["Of", count(rate.n)],
         ],
-        "compact",
       ),
     ]);
   }
