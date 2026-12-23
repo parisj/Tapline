@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 340" role="img" aria-label="Directories, Kafka, Workers, MinIO and Dashboard on one line. Aggregation branches off between Workers and MinIO, Prometheus between Workers and Dashboard.">
+  <style>path { fill: none; stroke-linecap: round } text { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif } .n { font-size: 19px; font-weight: 700; fill: #e9f1f5 } .d { font-size: 14px; fill: #a5b8c7 }</style>
+  <rect width="1200" height="340" rx="20" fill="#14283a"/>
+  <path d="M0 40C52 40 26 141 80 141H1085" stroke="#5b8def" stroke-width="6.3"/>
+  <path d="M0 104C52 104 26 147 80 147H1085" stroke="#12a59b" stroke-width="6.3"/>
+  <path d="M0 186C52 186 26 153 80 153H1085" stroke="#c98d14" stroke-width="6.3"/>
+  <path d="M0 262C52 262 26 159 80 159H1085" stroke="#d96aa8" stroke-width="6.3"/>
+  <path d="M580 150H626C682 150 654 258 706 258H734C786 258 758 150 814 150H860" stroke="#8f72e0" stroke-width="6"/>
+  <path d="M580 150H606C662 150 634 44 690 44H980C1036 44 1006 150 1062 150H1085" stroke="#74a92a" stroke-width="6"/>
+  <circle cx="135" cy="150" r="17" fill="#14283a" stroke="#e9f1f5" stroke-width="5"/>
+  <circle cx="352" cy="150" r="17" fill="#14283a" stroke="#e9f1f5" stroke-width="5"/>
+  <circle cx="580" cy="150" r="17" fill="#14283a" stroke="#e9f1f5" stroke-width="5"/>
+  <circle cx="860" cy="150" r="17" fill="#14283a" stroke="#e9f1f5" stroke-width="5"/>
+  <circle cx="1085" cy="150" r="17" fill="#14283a" stroke="#e9f1f5" stroke-width="5"/>
+  <circle cx="720" cy="258" r="12" fill="#14283a" stroke="#e9f1f5" stroke-width="5"/>
+  <circle cx="845" cy="44" r="12" fill="#14283a" stroke="#e9f1f5" stroke-width="5"/>
+  <text x="135" y="198" text-anchor="middle" class="n">Directories</text><text x="135" y="219" text-anchor="middle" class="d">a new file</text><text x="135" y="237" text-anchor="middle" class="d">becomes a task</text>
+  <text x="352" y="198" text-anchor="middle" class="n">Kafka</text><text x="352" y="219" text-anchor="middle" class="d">tasks and events</text><text x="352" y="237" text-anchor="middle" class="d">wait their turn</text>
+  <text x="580" y="198" text-anchor="middle" class="n">Workers</text><text x="580" y="219" text-anchor="middle" class="d">run your</text><text x="580" y="237" text-anchor="middle" class="d">processor</text>
+  <text x="860" y="198" text-anchor="middle" class="n">MinIO</text><text x="860" y="219" text-anchor="middle" class="d">files, by the hash</text><text x="860" y="237" text-anchor="middle" class="d">of their content</text>
+  <text x="1085" y="198" text-anchor="middle" class="n">Dashboard</text><text x="1085" y="219" text-anchor="middle" class="d">what happened,</text><text x="1085" y="237" text-anchor="middle" class="d">and how well</text>
+  <text x="720" y="296" text-anchor="middle" class="n">Aggregation</text><text x="720" y="317" text-anchor="middle" class="d">one summary per metric and minute</text>
+  <text x="845" y="82" text-anchor="middle" class="n">Prometheus</text><text x="845" y="103" text-anchor="middle" class="d">counts and durations</text>
+</svg>

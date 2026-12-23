@@ -15,7 +15,7 @@ table. How to write one: [process/planner.md](process/planner.md).
 
 - **AC-DEV-2.1** CI runs the integration and end-to-end tests against real Kafka and MinIO, and fails when one is skipped. *(open: ci-services)*
 - **AC-DEV-2.2** The compose file in the repository starts every service the quick start names. *(open: compose-stack)*
-- **AC-DEV-2.3** The processor example in the README runs as written. *(open: compose-stack)*
+- **AC-DEV-2.3** The processor example in the README runs as written.
 
 ## Ingest
 

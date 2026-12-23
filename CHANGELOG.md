@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Rulebook for people and coding agents (`AGENTS.md`), with a brief for each role: orchestrator, planner, worker, reviewer, ask
 - Requirements with acceptance criteria, a decision log, and `pixi run trace`, which fails when a criterion has neither a test nor an open task
 - Browser and JavaScript tests for the interface (`pixi run -e ui test-ui`, `test-js`)
+- New README with an animated banner and a line map of the architecture. Its example processor, commands and links are tested
 - `pixi run check` runs every check CI runs; CI also runs on stacked pull requests
 
 ## [0.1.0] - 2026-05-04
