@@ -2,17 +2,18 @@
 
 from __future__ import annotations
 
-import os
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from confluent_kafka import Consumer, KafkaException, TopicPartition
 from confluent_kafka.admin import AdminClient
 from flask import Blueprint, Response, jsonify
 
+from src.streaming.config import build_security_config
 from src.utils.logging import get_logger
 from src.visualization.constants import MAX_TOPICS_DISPLAY
 
 if TYPE_CHECKING:
+    from src.streaming.config import KafkaConfig
     from src.visualization.services import PrometheusService
 
 logger = get_logger(__name__)
@@ -24,17 +25,26 @@ kafka_bp = Blueprint("kafka", __name__, url_prefix="/api/kafka")
 
 # Service injected via init_blueprint
 _prometheus_service: PrometheusService | None = None
+_kafka_config: KafkaConfig | None = None
 
 
-def init_blueprint(prometheus_service: PrometheusService | None) -> None:
+def init_blueprint(prometheus_service: PrometheusService | None, kafka_config: KafkaConfig | None = None) -> None:
     """Initialize the blueprint with required services.
 
     Args:
         prometheus_service: Prometheus service instance for metrics queries
+        kafka_config: Address and security settings of the broker
 
     """
-    global _prometheus_service
+    global _prometheus_service, _kafka_config
     _prometheus_service = prometheus_service
+    _kafka_config = kafka_config
+
+
+def _connection() -> dict[str, Any]:
+    if _kafka_config is None:
+        return {"bootstrap.servers": "localhost:9092"}
+    return {**build_security_config(_kafka_config), "bootstrap.servers": _kafka_config.bootstrap_servers}
 
 
 @kafka_bp.route("/health", methods=["GET"])
@@ -43,12 +53,12 @@ def kafka_health() -> FlaskResponse:
 
     Returns broker status, topic count, and message statistics.
     """
-    bootstrap_servers = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
+    bootstrap_servers = _connection()["bootstrap.servers"]
 
     try:
         # Create admin client with short timeout for health check
         admin_conf: dict[str, str | int | float | bool] = {
-            "bootstrap.servers": bootstrap_servers,
+            **_connection(),
             "socket.timeout.ms": 5000,
             "request.timeout.ms": 5000,
         }
@@ -111,13 +121,12 @@ def kafka_audit_log_count() -> FlaskResponse:
 
     Returns the total message count across all partitions.
     """
-    bootstrap_servers = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
     audit_topic = "tapline.audit"
 
     try:
         # Create consumer to query offsets
         consumer_conf: dict[str, str | int | float | bool | None] = {
-            "bootstrap.servers": bootstrap_servers,
+            **_connection(),
             "group.id": "dashboard-audit-check",
             "socket.timeout.ms": 5000,
             "session.timeout.ms": 6000,

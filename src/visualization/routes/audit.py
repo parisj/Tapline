@@ -95,7 +95,7 @@ def audit_stats() -> FlaskResponse:
 
         # Count audit objects in storage
         try:
-            audit_objects = list(_storage.list_objects("aggregates", prefix="audit/", limit=1000))
+            audit_objects = list(_storage.list_objects(_bucket(_storage), prefix="audit/", limit=1000))
             stats["audit_objects"] = len(audit_objects)
 
             # Get latest event info if available
@@ -110,6 +110,10 @@ def audit_stats() -> FlaskResponse:
     except Exception as e:
         logger.exception("Failed to get audit stats")
         return jsonify({"error": str(e)}), 500
+
+
+def _bucket(storage: MinioStorageService) -> str:
+    return storage.buckets["aggregates"]
 
 
 def _get_kafka_audit_count() -> int:
@@ -145,13 +149,13 @@ def _load_audit_events_from_storage(events: list[EventEnvelope], errors: list[st
     if _storage is None:
         return
 
-    audit_objects = list(_storage.list_objects("aggregates", prefix="audit/", limit=MINIO_MAX_OBJECTS))
+    audit_objects = list(_storage.list_objects(_bucket(_storage), prefix="audit/", limit=MINIO_MAX_OBJECTS))
     if len(audit_objects) >= MINIO_MAX_OBJECTS:
         errors.append("Too many audit objects to verify them all")
     for obj in audit_objects:
         if isinstance(obj, dict) and obj.get("key"):
             try:
-                data = _storage.retrieve_by_key("aggregates", obj["key"])
+                data = _storage.retrieve_by_key(_bucket(_storage), obj["key"])
                 if data:
                     doc = json.loads(data.decode("utf-8"))
                     if "events" in doc:

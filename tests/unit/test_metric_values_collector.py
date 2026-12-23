@@ -623,6 +623,7 @@ class TestDelivery:
         assert document["count"] == 1
         assert document["non_finite_count"] == 3
 
+    @pytest.mark.req("AC-STORE-1.2")
     def test_values_go_to_the_configured_bucket(self, collector: Collector) -> None:
         collector.run([(0, 1.0)])
 

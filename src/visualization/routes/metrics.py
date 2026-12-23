@@ -247,12 +247,11 @@ def get_buckets() -> FlaskResponse:
         return jsonify({"error": "Storage service not initialized"}), 503
 
     try:
-        buckets = ["artifacts", "inputs", "aggregates", "metric-values"]
         result = []
 
-        for bucket_name in buckets:
+        for bucket_name in sorted(ALLOWED_BUCKETS):
             try:
-                objects = _storage.list_objects(bucket_name, limit=MINIO_MAX_OBJECTS)
+                objects = _storage.list_objects(_storage.buckets[bucket_name], limit=MINIO_MAX_OBJECTS)
                 total_size = sum(obj.get("size", 0) for obj in objects)
                 result.append(
                     {
@@ -319,7 +318,7 @@ def list_artifacts() -> FlaskResponse:
         except ValueError:
             limit = DEFAULT_ARTIFACT_LIMIT
 
-        objects = list(_storage.list_objects(bucket, prefix=prefix, limit=limit))
+        objects = list(_storage.list_objects(_storage.buckets[bucket], prefix=prefix, limit=limit))
 
         return jsonify(
             {

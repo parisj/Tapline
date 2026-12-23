@@ -212,7 +212,7 @@ class DiscoveryService:
 
     def _documents(self, bucket: str, time_range_minutes: int | None) -> list[tuple[str, dict[str, Any]]]:
         """Read the JSON documents of a bucket, oldest window first. Unreadable documents are skipped."""
-        bucket_name = self._storage.buckets.get(bucket, bucket)
+        bucket_name = self._storage.buckets[bucket]
         cutoff = None if time_range_minutes is None else time_module.time() - time_range_minutes * 60
         documents: list[tuple[str, dict[str, Any]]] = []
         for obj in self._storage.list_objects(bucket_name, prefix="", limit=MINIO_MAX_OBJECTS):
@@ -281,9 +281,12 @@ class DiscoveryService:
         Listing a bucket does not return metadata, so each object costs one more request. An object never changes
         under its key, so that request is made once per object.
         """
-        bucket = self._storage.buckets.get("artifacts", "artifacts")
+        bucket = "artifacts"
         with self._artifact_lock:  # Requests that arrive together must not all read everything.
-            keys = [obj["key"] for obj in self._storage.list_objects(bucket, prefix="", limit=MINIO_MAX_OBJECTS)]
+            keys = [
+                obj["key"]
+                for obj in self._storage.list_objects(self._storage.buckets[bucket], prefix="", limit=MINIO_MAX_OBJECTS)
+            ]
             known = self._artifact_cache
             self._artifact_cache = {key: known.get(key) or self._describe_artifact(bucket, key) for key in keys}
             return [artifact for artifact in self._artifact_cache.values() if artifact.get("task_id")]
@@ -295,7 +298,7 @@ class DiscoveryService:
 
     def _describe_artifact(self, bucket: str, key: str) -> dict[str, Any]:
         try:
-            stat = self._storage._client.stat_object(bucket, key)
+            stat = self._storage._client.stat_object(self._storage.buckets[bucket], key)
         except S3Error as error:
             if error.code != "NoSuchKey":  # Deleted since the listing. Anything else is a real failure.
                 raise

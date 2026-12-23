@@ -44,3 +44,8 @@ builder.
 New development dependencies, both permissive: Playwright (Apache 2.0) and Node.js (MIT) for its built-in test runner.
 They live in the pixi environment `ui`, so the application does not carry them. `pixi run demo` serves the same made-up
 data the tests use. Logged by the builder.
+
+### D-2026-12-23-09: A process that cannot do its work stops
+
+A dead worker thread, a dead collector thread or a delivery that failed for good ends the process with exit code 1. A
+supervisor can restart a process that ended, and nobody notices one that is half alive. Logged by the builder.

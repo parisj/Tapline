@@ -153,7 +153,7 @@ def configure() -> None:
         http_client=urllib3.PoolManager(timeout=_STATUS_TIMEOUT_SECONDS, retries=False),
     )
     init_prometheus_bp(prometheus, JaegerService())
-    init_kafka_bp(prometheus)
+    init_kafka_bp(prometheus, kafka)
     app.extensions[EXTENSION_KEY] = PipelineServices(
         stats=PipelineStats(prometheus),
         status=StatusService(build_checks(prometheus, probe, kafka, links)),

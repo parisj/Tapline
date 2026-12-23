@@ -83,7 +83,7 @@ def get_artifact(bucket: str, key: str) -> FlaskResponse:
         # Get object info for mime type
         obj_ref = ObjectRef.from_hash(
             content_hash=key.split("/")[-1],
-            bucket=bucket,
+            bucket=_storage.buckets[bucket],
             size=0,
         )
         obj_info = _storage.get_object_info(obj_ref)
@@ -91,7 +91,7 @@ def get_artifact(bucket: str, key: str) -> FlaskResponse:
         metadata = obj_info.get("metadata", {}) if obj_info else {}
 
         # Get object data
-        data = _storage.retrieve_by_key(bucket, key)
+        data = _storage.retrieve_by_key(_storage.buckets[bucket], key)
         if data is None:
             return jsonify({"error": "Artifact not found"}), 404
 
@@ -212,7 +212,7 @@ def view_artifact(bucket: str, key: str) -> FlaskResponse:
 
     try:
         # Get artifact data
-        data = _storage.retrieve_by_key(bucket, key)
+        data = _storage.retrieve_by_key(_storage.buckets[bucket], key)
         if data is None:
             return jsonify({"error": "Artifact not found"}), 404
 
@@ -344,7 +344,7 @@ def _get_artifact_metadata_for_view(bucket: str, key: str) -> tuple[dict[str, An
         return metadata, stored_mime
 
     try:
-        stat = _storage._client.stat_object(bucket, key)
+        stat = _storage._client.stat_object(_storage.buckets[bucket], key)
         obj_metadata = stat.metadata or {}
         metadata["task_id"] = obj_metadata.get("x-amz-meta-task_id", "")
         metadata["artifact_name"] = obj_metadata.get("x-amz-meta-name", key.split("/")[-1])

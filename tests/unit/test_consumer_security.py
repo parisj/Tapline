@@ -9,13 +9,23 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+from flask import Flask
 
 import src.streaming.consumer as streaming_consumer
 from src.app import aggregate_consumer, metric_values_collector
 from src.streaming.config import KafkaConfig, load_kafka_config
 from src.streaming.consumer import BatchEventConsumer, EventConsumer
+from src.visualization.routes import kafka as kafka_route
 
 
+def _dashboard_consumer(config: KafkaConfig) -> None:
+    kafka_route.init_blueprint(None, config)
+    with Flask(__name__).app_context():
+        kafka_route.kafka_audit_log_count()
+    kafka_route.init_blueprint(None)
+
+
+@pytest.mark.req("AC-CONF-1.2")
 @pytest.mark.parametrize(
     ("module", "create"),
     [
@@ -26,8 +36,9 @@ from src.streaming.consumer import BatchEventConsumer, EventConsumer
             metric_values_collector,
             lambda config: metric_values_collector._create_consumer(config, "group", "topic", MagicMock()),
         ),
+        (kafka_route, _dashboard_consumer),
     ],
-    ids=["EventConsumer", "BatchEventConsumer", "aggregate_consumer", "metric_values_collector"],
+    ids=["EventConsumer", "BatchEventConsumer", "aggregate_consumer", "metric_values_collector", "dashboard"],
 )
 def test_consumer_uses_tls_and_sasl(
     module: Any,

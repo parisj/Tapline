@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import re
 
-# Allowed buckets for artifact access (security: prevent bucket enumeration)
+# Buckets the API may read (security: prevent bucket enumeration). These are the names used in the code; the names in
+# MinIO come from the configuration, through MinioStorageService.buckets.
 ALLOWED_BUCKETS = frozenset({"artifacts", "inputs", "aggregates", "metric-values"})
 
 # Rate limiting
