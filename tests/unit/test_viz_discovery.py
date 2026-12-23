@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -333,8 +335,6 @@ class TestDiscoverMetricsFromMinio:
         assert metrics == []
 
     def test_time_range_filter_excludes_old_windows(self) -> None:
-        import time
-
         runtime = _make_runtime_config({})
         now = time.time()
         objects = [{"key": "old"}, {"key": "new"}]
@@ -504,8 +504,6 @@ class TestGetMetricValuesWithMeta:
         assert result == {"values": [], "aggregation_mask": 0, "meta": None}
 
     def test_time_range_filter_excludes_old(self) -> None:
-        import time
-
         runtime = _make_runtime_config({})
         now = time.time()
         objects = [{"key": "old"}, {"key": "new"}]
@@ -724,6 +722,32 @@ class TestListTaskArtifacts:
 
         with pytest.raises(S3Error):
             DiscoveryService(_make_runtime_config({}), {}, storage).list_recent_tasks()
+
+    def test_requests_that_arrive_together_read_the_metadata_once(self) -> None:
+        storage = _make_storage(objects_by_bucket={"artifacts": [{"key": str(i)} for i in range(20)]})
+        stat = storage._client.stat_object.side_effect
+        storage._client.stat_object.side_effect = lambda *args: (time.sleep(0.002), stat(*args))[1]
+        svc = DiscoveryService(_make_runtime_config({}), {}, storage)
+
+        with ThreadPoolExecutor(4) as pool:
+            list(pool.map(lambda _: svc.list_recent_tasks(), range(4)))
+
+        assert storage._client.stat_object.call_count == 20
+
+    @pytest.mark.req("AC-UI-1.1")
+    def test_reading_that_stops_at_the_limit_is_not_complete(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("src.visualization.discovery.MINIO_MAX_OBJECTS", 2)
+        storage = _make_storage(
+            objects_by_bucket={"artifacts": [{"key": "a"}], "aggregates": [{"key": "a"}, {"key": "b"}]}
+        )
+        svc = DiscoveryService(_make_runtime_config({}), {}, storage)
+        storage.retrieve_by_key.side_effect = lambda *_: b"{}"
+
+        svc.list_recent_tasks()
+        svc.discover_metrics_from_minio()
+
+        assert svc.is_complete("artifacts") is True
+        assert svc.is_complete("aggregates") is False
 
     def test_metadata_is_read_once_per_artifact(self) -> None:
         storage = _make_storage(objects_by_bucket={"artifacts": [{"key": "a"}, {"key": "b"}]})

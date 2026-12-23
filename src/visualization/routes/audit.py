@@ -190,15 +190,13 @@ def _verify_chain_status(
         Tuple of (status string, event count)
 
     """
+    if errors:  # Something could not be read. The rest proves neither that the history is intact nor that it is not.
+        return "unknown", len(events)
     if events:
         verifier = HashChainVerifier()
         result = verifier.verify_chain(events)
         errors.extend(result.errors)
-        if not result.valid:
-            return "invalid", len(events)
-        return ("unknown" if errors else "valid"), len(events)
-    if errors:
-        return "unknown", 0
+        return ("valid" if result.valid else "invalid"), len(events)
     if kafka_audit_count > 0:
         return ("kafka_only", kafka_audit_count)
     return ("no_events", 0)

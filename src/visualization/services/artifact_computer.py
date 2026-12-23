@@ -254,7 +254,7 @@ class ArtifactComputer:
                     pts.append((float(v[0]), float(v[1])))
                 except (TypeError, ValueError):
                     continue
-        return pts
+        return [point for point in pts if all(map(math.isfinite, point))]
 
     def _z_score_for_confidence(self, confidence: float) -> float:
         """Get z-score for confidence level.

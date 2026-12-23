@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import threading
 import time
-from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -68,7 +67,6 @@ STATIC_DIR = Path(__file__).parent / "static"
 CONFIG_ROOT = Path("src/config")
 PORT = 5007
 _RETRY_SECONDS = 10.0
-_STATUS_TIMEOUT_SECONDS = 3.0
 
 app = Flask(__name__, static_folder=str(STATIC_DIR))
 app.json = DashboardJson(app)
@@ -112,9 +110,14 @@ def load_links(path: Path) -> dict[str, str]:
     return links
 
 
+def impatient_client(read_timeout: float) -> urllib3.PoolManager:
+    """Someone waits for the page: ask once and give up long before the page does (20 s, see api.js)."""
+    return urllib3.PoolManager(timeout=urllib3.Timeout(connect=2.0, read=read_timeout), retries=False)
+
+
 def connect_storage(minio: MinioConfig, runtime: RuntimeConfig, routes: dict[str, LoadedRoute]) -> None:
     """Connect to MinIO and give the endpoints that read stored data what they need."""
-    storage = MinioStorageService(minio)
+    storage = MinioStorageService(minio, impatient_client(read_timeout=5.0))
     discovery = DiscoveryService(runtime, routes, storage)
     init_metrics_bp(storage, discovery, ArtifactComputer())
     init_artifacts_bp(storage, discovery, get_default_viewer_registry())
@@ -138,8 +141,7 @@ def configure() -> None:
     """Load the configuration and wire the services. Raises when the configuration is wrong."""
     runtime = load_runtime_config(CONFIG_ROOT / "pipeline.toml")
     routes = load_routes_toml(CONFIG_ROOT / "routes.toml", config_root=CONFIG_ROOT)
-    # A reader waits for the answer, so give up sooner than the pipeline does.
-    minio = replace(load_minio_config(CONFIG_ROOT / "minio.toml"), connect_timeout=2.0, read_timeout=5.0)
+    minio = load_minio_config(CONFIG_ROOT / "minio.toml")
     kafka = load_kafka_config(CONFIG_ROOT / "kafka.toml")
     links = load_links(CONFIG_ROOT / "dashboard.toml")
 
@@ -150,7 +152,7 @@ def configure() -> None:
         secret_key=minio.secret_key,
         secure=minio.secure,
         region=minio.region,
-        http_client=urllib3.PoolManager(timeout=_STATUS_TIMEOUT_SECONDS, retries=False),
+        http_client=impatient_client(read_timeout=3.0),
     )
     init_prometheus_bp(prometheus, JaegerService())
     init_kafka_bp(prometheus)

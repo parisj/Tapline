@@ -3,7 +3,7 @@
 import { artifactPath, failure, get } from "../api.js";
 import { h } from "../dom.js";
 import { bytes, plural, shortId } from "../format.js";
-import { choice, empty, heading, loading, notice, select, when } from "../parts.js";
+import { INCOMPLETE, choice, empty, heading, loading, notice, select, when } from "../parts.js";
 import { address } from "../router.js";
 
 const PAGE = 25;
@@ -63,7 +63,7 @@ function list(result, params) {
     );
   const more = tasks.length >= limit && limit < MAX;
   return [
-    !complete && notice("The storage holds more files than are read here, so some tasks are missing."),
+    !complete && notice(INCOMPLETE),
     h("ul", { class: "list" }, tasks.map(row)),
     more && h("a", { class: "button", href: address("tasks", { ...params, limit: Math.min(MAX, limit * 2) }) }, "Show more"),
   ];

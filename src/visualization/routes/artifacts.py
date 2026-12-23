@@ -158,7 +158,7 @@ def list_tasks() -> FlaskResponse:
             {
                 "tasks": tasks,
                 "count": len(tasks),
-                "complete": _discovery.tasks_are_complete,
+                "complete": _discovery.is_complete("artifacts"),
             },
         )
     except Exception as e:

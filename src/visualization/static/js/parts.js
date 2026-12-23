@@ -67,6 +67,8 @@ export function table(label, columns, rows) {
   );
 }
 
+export const INCOMPLETE = "The storage holds more files than are read here, so something is missing.";
+
 /** Why figures are missing. The keys come from the server. */
 export const MISSING = {
   prometheus_unreachable: "Prometheus does not answer, so the figures are unknown.",

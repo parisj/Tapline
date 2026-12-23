@@ -60,11 +60,18 @@ class MinioStorageService:
         exists = service.exists("artifacts", content_hash)
     """
 
-    def __init__(self, config: MinioConfig) -> None:
+    def __init__(self, config: MinioConfig, http_client: urllib3.PoolManager | None = None) -> None:
+        """Connect and create the missing buckets.
+
+        Args:
+            config: Address, credentials and bucket names
+            http_client: Replaces the client that waits and retries as configured
+
+        """
         self._config = config
 
         # Build HTTP client with custom timeouts
-        http_client = _build_http_client(
+        http_client = http_client or _build_http_client(
             connect_timeout=config.connect_timeout,
             read_timeout=config.read_timeout,
         )

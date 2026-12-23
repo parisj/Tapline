@@ -36,7 +36,7 @@ def sample(value: float, **labels: str) -> dict:
     return {"metric": labels, "value": [0, str(value)]}
 
 
-UP = {"count_over_time(tapline_pipeline_up": [sample(12)]}
+UP = {"(max(max_over_time(tapline_pipeline_up": [sample(1)]}
 
 
 @pytest.mark.req("AC-UI-1.1")

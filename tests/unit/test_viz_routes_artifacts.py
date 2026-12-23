@@ -183,7 +183,7 @@ class TestListTasks:
 
     def test_returns_task_list(self, client) -> None:
         discovery = MagicMock()
-        discovery.tasks_are_complete = True
+        discovery.is_complete.return_value = True
         discovery.list_recent_tasks.return_value = [
             {"task_id": "t1", "processor_name": "p"},
         ]
@@ -197,7 +197,7 @@ class TestListTasks:
 
     def test_passes_processor_filter(self, client) -> None:
         discovery = MagicMock()
-        discovery.tasks_are_complete = True
+        discovery.is_complete.return_value = True
         discovery.list_recent_tasks.return_value = []
         init_blueprint(None, discovery, None)
 
@@ -208,7 +208,7 @@ class TestListTasks:
 
     def test_clamps_limit_to_max(self, client) -> None:
         discovery = MagicMock()
-        discovery.tasks_are_complete = True
+        discovery.is_complete.return_value = True
         discovery.list_recent_tasks.return_value = []
         init_blueprint(None, discovery, None)
 
@@ -218,7 +218,7 @@ class TestListTasks:
 
     def test_invalid_limit_falls_back_to_default(self, client) -> None:
         discovery = MagicMock()
-        discovery.tasks_are_complete = True
+        discovery.is_complete.return_value = True
         discovery.list_recent_tasks.return_value = []
         init_blueprint(None, discovery, None)
 
@@ -228,7 +228,7 @@ class TestListTasks:
 
     def test_negative_limit_falls_back_to_default(self, client) -> None:
         discovery = MagicMock()
-        discovery.tasks_are_complete = True
+        discovery.is_complete.return_value = True
         discovery.list_recent_tasks.return_value = []
         init_blueprint(None, discovery, None)
 
@@ -238,7 +238,7 @@ class TestListTasks:
 
     def test_negative_offset_clamped_to_zero(self, client) -> None:
         discovery = MagicMock()
-        discovery.tasks_are_complete = True
+        discovery.is_complete.return_value = True
         discovery.list_recent_tasks.return_value = []
         init_blueprint(None, discovery, None)
 
@@ -375,7 +375,7 @@ class TestListProcessors:
 
     def test_collects_unique_processors(self, client) -> None:
         discovery = MagicMock()
-        discovery.tasks_are_complete = True
+        discovery.is_complete.return_value = True
         discovery.list_recent_tasks.return_value = [
             {"processor_name": "p1", "processor_version": "1"},
             {"processor_name": "p1", "processor_version": "1"},

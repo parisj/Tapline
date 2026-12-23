@@ -62,6 +62,9 @@ const every = (items, width) => {
 
 const asTable = (label, columns, rows) => h("details", { id: `table-${label}` }, h("summary", null, "Show as table"), table(label, columns, rows));
 
+/** Where the reader last read each chart, so that a refresh does not move them. */
+const lastRead = new Map();
+
 /**
  * Lines over one shared x axis.
  * series: [{ name, style, values }], x: numbers, formatX: value -> text
@@ -87,9 +90,11 @@ export function lines({ label, x: positions, xName, series, formatX }) {
       values.map((value, i) => (value === null ? "" : `${(values[i - 1] ?? null) === null ? "M" : "L"}${x(positions[i])} ${y(value)}h0`)).join("");
     const cursor = svg("line", { class: "cursor", y1: MARGIN.top, y2: rise[0], visibility: "hidden" });
 
-    let index = positions.length - 1;
+    const before = lastRead.has(label) ? positions.findLastIndex((position) => position <= lastRead.get(label)) : -1;
+    let index = before < 0 ? positions.length - 1 : before;
     const point = (next) => {
       index = Math.min(positions.length - 1, Math.max(0, next));
+      lastRead.set(label, positions[index]);
       const at = x(positions[index]);
       cursor.setAttribute("x1", at);
       cursor.setAttribute("x2", at);

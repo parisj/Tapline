@@ -77,6 +77,7 @@ class DiscoveryService:
         self._metrics_cache: dict[str, list[MetricInfo]] = {}
         self._artifact_cache: dict[str, dict[str, Any]] = {}
         self._artifact_lock = threading.Lock()
+        self._complete: dict[str, bool] = {}
 
     def list_directories(self) -> list[DirectoryInfo]:
         """Return all configured directories from pipeline.toml."""
@@ -215,7 +216,9 @@ class DiscoveryService:
         bucket_name = self._storage.buckets.get(bucket, bucket)
         cutoff = None if time_range_minutes is None else time_module.time() - time_range_minutes * 60
         documents: list[tuple[str, dict[str, Any]]] = []
-        for obj in self._storage.list_objects(bucket_name, prefix="", limit=MINIO_MAX_OBJECTS):
+        objects = self._storage.list_objects(bucket_name, prefix="", limit=MINIO_MAX_OBJECTS)
+        self._complete[bucket] = len(objects) < MINIO_MAX_OBJECTS
+        for obj in objects:
             try:
                 doc = json.loads(self._storage.retrieve_by_key(bucket_name, obj["key"]))
             except (ValueError, FileNotFoundError) as error:
@@ -284,14 +287,14 @@ class DiscoveryService:
         bucket = self._storage.buckets.get("artifacts", "artifacts")
         with self._artifact_lock:  # Requests that arrive together must not all read everything.
             keys = [obj["key"] for obj in self._storage.list_objects(bucket, prefix="", limit=MINIO_MAX_OBJECTS)]
+            self._complete["artifacts"] = len(keys) < MINIO_MAX_OBJECTS
             known = self._artifact_cache
             self._artifact_cache = {key: known.get(key) or self._describe_artifact(bucket, key) for key in keys}
             return [artifact for artifact in self._artifact_cache.values() if artifact.get("task_id")]
 
-    @property
-    def tasks_are_complete(self) -> bool:
-        """False when there are more artifacts than are read, so that some tasks are missing."""
-        return len(self._artifact_cache) < MINIO_MAX_OBJECTS
+    def is_complete(self, bucket: str) -> bool:
+        """False when the last reading of a bucket stopped at the limit, so that something is missing."""
+        return self._complete.get(bucket, True)
 
     def _describe_artifact(self, bucket: str, key: str) -> dict[str, Any]:
         try:

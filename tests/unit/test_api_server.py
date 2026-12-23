@@ -1,9 +1,12 @@
 """Unit tests for Flask API server."""
 
 import json
+import socket
+import time
 from unittest.mock import MagicMock, patch
 
 import pytest
+from urllib3.exceptions import HTTPError
 
 from src.domain.evaluation import mask_to_kind_names
 from src.visualization import api_server
@@ -112,6 +115,30 @@ class TestChecks:
                 checks = api_server.build_checks(MagicMock(), MagicMock(), MagicMock(security_protocol="PLAINTEXT"), {})
                 assert {check.name: check for check in checks}[name].ask() == ("up", function)
                 asked.assert_called_once()
+
+
+class TestImpatientClient:
+    def test_a_storage_that_hangs_is_given_up_before_the_page_gives_up(self) -> None:
+        with socket.create_server(("127.0.0.1", 0)) as silent:
+            client = api_server.impatient_client(read_timeout=0.1)
+            started = time.perf_counter()
+
+            with pytest.raises(HTTPError):
+                client.request("GET", f"http://127.0.0.1:{silent.getsockname()[1]}/")
+
+        assert time.perf_counter() - started < 1
+
+    def test_storage_uses_it(self) -> None:
+        with (
+            patch.object(api_server, "MinioStorageService") as storage,
+            patch.multiple(
+                api_server, init_metrics_bp=MagicMock(), init_artifacts_bp=MagicMock(), init_audit_bp=MagicMock()
+            ),
+        ):
+            api_server.connect_storage(MagicMock(), MagicMock(), {})
+
+        timeout = storage.call_args.args[1].connection_pool_kw["timeout"]
+        assert (timeout.connect_timeout, timeout.read_timeout) == (2.0, 5.0)
 
 
 class TestLinks:
@@ -292,6 +319,7 @@ class TestMetricsEndpoint:
         mock_metric.aggregation_types = ["STATS"]
         mock_metric.summary = {"count": 10, "mean": 0.95}
         mock_metric.artifact_key = "aggregates/ab/cd/hash123"
+        mock_discovery.is_complete.return_value = True
         mock_discovery.discover_metrics_from_minio.return_value = [mock_metric]
 
         response = client.get("/api/metrics")
@@ -303,6 +331,7 @@ class TestMetricsEndpoint:
 
     @patch("src.visualization.routes.metrics._discovery")
     def test_metrics_with_time_range_filter(self, mock_discovery, client) -> None:
+        mock_discovery.is_complete.return_value = True
         mock_discovery.discover_metrics_from_minio.return_value = []
 
         response = client.get("/api/metrics?time_range=60")
@@ -313,6 +342,7 @@ class TestMetricsEndpoint:
 
     @patch("src.visualization.routes.metrics._discovery")
     def test_metrics_with_invalid_time_range(self, mock_discovery, client) -> None:
+        mock_discovery.is_complete.return_value = True
         mock_discovery.discover_metrics_from_minio.return_value = []
 
         response = client.get("/api/metrics?time_range=-1")
@@ -323,6 +353,7 @@ class TestMetricsEndpoint:
 
     @patch("src.visualization.routes.metrics._discovery")
     def test_metrics_with_excessive_time_range(self, mock_discovery, client) -> None:
+        mock_discovery.is_complete.return_value = True
         mock_discovery.discover_metrics_from_minio.return_value = []
 
         response = client.get(f"/api/metrics?time_range={MAX_TIME_RANGE_MINUTES + 100}")
@@ -342,6 +373,7 @@ class TestMetricDataEndpoint:
     @patch("src.visualization.routes.metrics._artifact_computer")
     @patch("src.visualization.routes.metrics._discovery")
     def test_metric_data_not_found(self, mock_discovery, mock_computer, client) -> None:
+        mock_discovery.is_complete.return_value = True
         mock_discovery.discover_metrics_from_minio.return_value = []
 
         response = client.get("/api/metrics/nonexistent/data")

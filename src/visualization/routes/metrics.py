@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from flask import Blueprint, Response, jsonify, request
+from urllib3.exceptions import HTTPError
 
 from src.domain.evaluation import mask_to_kind_names
 from src.utils.logging import get_logger
@@ -184,6 +185,7 @@ def get_metrics() -> FlaskResponse:
             {
                 "metrics": result,
                 "count": len(result),
+                "complete": _discovery.is_complete("aggregates"),
                 "time_range_minutes": time_range_minutes,
             },
         )
@@ -263,6 +265,8 @@ def get_buckets() -> FlaskResponse:
                         "truncated": len(objects) >= MINIO_MAX_OBJECTS,
                     },
                 )
+            except (HTTPError, ConnectionError):
+                raise  # The storage is away. The other buckets would only make the reader wait longer.
             except Exception as e:
                 logger.warning("Failed to get stats for bucket %s: %s", bucket_name, e)
                 result.append(

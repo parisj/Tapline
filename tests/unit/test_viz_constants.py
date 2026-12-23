@@ -112,54 +112,16 @@ class TestValidateMetricName:
         assert constants.validate_metric_name(name) is False
 
 
-class TestValidateAlgorithmName:
-    def test_accepts_simple_name(self) -> None:
-        assert constants.validate_algorithm_name("analysis") is True
+class TestProcessorNamesAndVersions:
+    @pytest.mark.parametrize("text", ["blob_detection", "my.processor", "1algo", "1.0+b", "v1/2"])
+    def test_accepts_what_processors_choose(self, text: str) -> None:
+        assert constants.validate_algorithm_name(text) is True
+        assert constants.validate_version(text) is True
 
-    def test_accepts_hyphen(self) -> None:
-        assert constants.validate_algorithm_name("my-algo") is True
-
-    def test_accepts_underscore(self) -> None:
-        assert constants.validate_algorithm_name("my_algo") is True
-
-    def test_rejects_leading_digit(self) -> None:
-        assert constants.validate_algorithm_name("1algo") is False
-
-    def test_rejects_empty_string(self) -> None:
-        assert constants.validate_algorithm_name("") is False
-
-    def test_rejects_period(self) -> None:
-        assert constants.validate_algorithm_name("algo.v1") is False
-
-    def test_rejects_too_long(self) -> None:
-        assert constants.validate_algorithm_name("a" * 65) is False
-
-
-class TestValidateVersion:
-    def test_accepts_semver(self) -> None:
-        assert constants.validate_version("1.0.0") is True
-
-    def test_accepts_with_hyphen(self) -> None:
-        assert constants.validate_version("1.0.0-rc1") is True
-
-    def test_accepts_with_underscore(self) -> None:
-        assert constants.validate_version("1_0_0") is True
-
-    def test_accepts_alpha_start(self) -> None:
-        assert constants.validate_version("v1") is True
-
-    def test_rejects_empty(self) -> None:
-        assert constants.validate_version("") is False
-
-    def test_rejects_leading_special(self) -> None:
-        assert constants.validate_version(".1.0") is False
-        assert constants.validate_version("-1.0") is False
-
-    def test_rejects_too_long(self) -> None:
-        assert constants.validate_version("1" * 33) is False
-
-    def test_rejects_slash(self) -> None:
-        assert constants.validate_version("1/0") is False
+    @pytest.mark.parametrize("text", ["", "a" * 201, "a\nb"])
+    def test_rejects_empty_long_and_control_characters(self, text: str) -> None:
+        assert constants.validate_algorithm_name(text) is False
+        assert constants.validate_version(text) is False
 
 
 class TestValidateTaskId:

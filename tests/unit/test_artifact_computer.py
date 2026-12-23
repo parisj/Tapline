@@ -406,3 +406,12 @@ class TestHistogramOfWholeNumbers:
 
         assert histogram is not None
         assert histogram["bins"] == 10
+
+
+def test_points_that_are_not_finite_are_left_out() -> None:
+    points = [{"x": 100.0, "y": 200.0}, {"x": float("nan"), "y": 1.0}, (102.0, float("inf")), (102.0, 198.0)]
+
+    ellipse = ArtifactComputer().compute_ellipse(points)
+
+    assert ellipse is not None
+    assert ellipse["points"] == [[100.0, 200.0], [102.0, 198.0]]

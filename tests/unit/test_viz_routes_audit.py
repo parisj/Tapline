@@ -173,9 +173,10 @@ class TestWhatCannotBeVerified:
     @pytest.mark.req("AC-UI-1.1")
     def test_partly_read_history_is_not_called_complete(self) -> None:
         with patch("src.visualization.routes.audit.HashChainVerifier") as verifier:
-            verifier.return_value.verify_chain.return_value = MagicMock(valid=True, errors=[])
+            for valid in (True, False):  # a missing event also breaks the chain of the others
+                verifier.return_value.verify_chain.return_value = MagicMock(valid=valid, errors=[])
 
-            assert _verify_chain_status([MagicMock()], ["one object could not be read"], 0) == ("unknown", 1)
+                assert _verify_chain_status([MagicMock()], ["one object could not be read"], 0) == ("unknown", 1)
 
 
 class TestAuditStats:

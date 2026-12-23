@@ -30,10 +30,10 @@ MAX_TIME_RANGE_MINUTES = 43200  # 30 days
 PROMETHEUS_URL = "http://localhost:9091"
 
 # Input validation patterns
-# Processors choose their metric names freely. A name is only compared with stored names, never used as a path.
+# Processors choose names and versions freely. A name is only compared with stored names, never used as a path.
 METRIC_NAME_PATTERN = re.compile(r"^[^\x00-\x1f\x7f]{1,200}$")
-ALGORITHM_NAME_PATTERN = re.compile(r"^[a-zA-Z][a-zA-Z0-9_-]{0,63}$")
-VERSION_PATTERN = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,31}$")
+ALGORITHM_NAME_PATTERN = METRIC_NAME_PATTERN
+VERSION_PATTERN = METRIC_NAME_PATTERN
 TASK_ID_PATTERN = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 
 # MIME type mapping

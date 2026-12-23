@@ -7,6 +7,7 @@ from urllib.parse import quote
 
 import pytest
 from flask import Flask
+from urllib3.exceptions import MaxRetryError
 
 from src.visualization.constants import MINIO_MAX_OBJECTS
 from src.visualization.discovery import MetricInfo
@@ -152,6 +153,7 @@ class TestGetMetrics:
         metric.summary = {"count": 10, "mean": 0.5, "min": 0, "max": 1, "sum": 5, "std": 0.1}
         metric.artifact_key = "k"
         discovery = MagicMock()
+        discovery.is_complete.return_value = True
         discovery.discover_metrics_from_minio.return_value = [metric]
         init_blueprint(None, discovery, None)
 
@@ -163,16 +165,17 @@ class TestGetMetrics:
 
     def test_invalid_algorithm_name(self, client) -> None:
         init_blueprint(None, MagicMock(), None)
-        resp = client.get("/api/metrics?algorithm=1bad")
+        resp = client.get("/api/metrics?algorithm=%00")
         assert resp.status_code == 400
 
     def test_invalid_version(self, client) -> None:
         init_blueprint(None, MagicMock(), None)
-        resp = client.get("/api/metrics?version=.bad.")
+        resp = client.get("/api/metrics?version=%00")
         assert resp.status_code == 400
 
     def test_time_range_passed_through(self, client) -> None:
         discovery = MagicMock()
+        discovery.is_complete.return_value = True
         discovery.discover_metrics_from_minio.return_value = []
         init_blueprint(None, discovery, None)
 
@@ -200,6 +203,7 @@ class TestGetMetricData:
 
     def test_no_match_returns_no_data_response(self, client) -> None:
         discovery = MagicMock()
+        discovery.is_complete.return_value = True
         discovery.discover_metrics_from_minio.return_value = []
         init_blueprint(None, discovery, None)
 
@@ -217,6 +221,7 @@ class TestGetMetricData:
         metric.summary = {"count": 1, "sum": 1, "mean": 1.0, "min": 1, "max": 1}
         metric.artifact_key = "k"
         discovery = MagicMock()
+        discovery.is_complete.return_value = True
         discovery.discover_metrics_from_minio.return_value = [metric]
         discovery.get_metric_artifact.return_value = {"histogram": {"counts": [1]}}
         discovery.get_metric_values_with_meta.return_value = {
@@ -232,7 +237,7 @@ class TestGetMetricData:
 
     def test_invalid_algorithm_filter(self, client) -> None:
         init_blueprint(None, MagicMock(), None)
-        resp = client.get("/api/metrics/accuracy/data?algorithm=1bad")
+        resp = client.get("/api/metrics/accuracy/data?algorithm=%00")
         assert resp.status_code == 400
 
 
@@ -264,6 +269,14 @@ class TestBuckets:
             assert bucket["total_size_bytes"] is None
             assert "error" in bucket
 
+    def test_storage_that_is_away_is_asked_only_once(self, client) -> None:
+        storage = MagicMock()
+        storage.list_objects.side_effect = MaxRetryError(None, "/")
+        init_blueprint(storage, None, None)
+
+        assert client.get("/api/buckets").status_code == 503
+        assert storage.list_objects.call_count == 1
+
     @pytest.mark.req("AC-UI-1.1")
     def test_count_that_hits_the_listing_limit_is_marked(self, client) -> None:
         storage = MagicMock()
@@ -280,6 +293,7 @@ class TestStatisticsFromValues:
     def _get(self, client, values: list, summary: dict | None = None) -> dict:
         metric = MetricInfo("m", "p", "1", 1, summary=summary or {})
         discovery = MagicMock()
+        discovery.is_complete.return_value = True
         discovery.discover_metrics_from_minio.return_value = [metric]
         discovery.get_metric_artifact.return_value = None
         discovery.get_metric_values_with_meta.return_value = {"values": values, "aggregation_mask": 1, "meta": None}
@@ -308,6 +322,7 @@ class TestStatisticsFromValues:
     @pytest.mark.parametrize("name", ["f1-score", "map/50", "größe"])
     def test_any_stored_name_can_be_opened(self, client, name: str) -> None:
         discovery = MagicMock()
+        discovery.is_complete.return_value = True
         discovery.discover_metrics_from_minio.return_value = []
         init_blueprint(None, discovery, None)
 

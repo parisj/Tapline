@@ -3,8 +3,8 @@
 import { failure, get } from "../api.js";
 import { bars, heatmap, lines, scatter } from "../charts.js";
 import { h } from "../dom.js";
-import { UNKNOWN, count, number, percent } from "../format.js";
-import { choice, empty, figures, heading, link, loading, notice, select, table } from "../parts.js";
+import { UNKNOWN, axis, count, number, percent } from "../format.js";
+import { INCOMPLETE, choice, empty, figures, heading, link, loading, notice, select, table } from "../parts.js";
 import { address } from "../router.js";
 
 const RANGES = [["60", "1 hour"], ["1440", "24 hours"], ["", "All"]];
@@ -50,6 +50,7 @@ function list(result, params) {
   });
   return [
     head,
+    !data.complete && notice(INCOMPLETE),
     filters,
     rows.length
       ? h(
@@ -124,7 +125,7 @@ function charts({ rate, categories, histogram, ellipse, contour, values = [] }) 
   }
   if (histogram) {
     const middles = histogram.counts.map((_, i) => (histogram.bin_edges[i] + histogram.bin_edges[i + 1]) / 2);
-    found.push(["Distribution", bars({ label: "Distribution", xName: "Value", labels: middles, values: histogram.counts, formatX: number })]);
+    found.push(["Distribution", bars({ label: "Distribution", xName: "Value", labels: middles, values: histogram.counts, formatX: middles.length > 1 ? axis(middles) : number })]);
   }
   if (ellipse) {
     const points = ellipse.points.slice(-POINTS);

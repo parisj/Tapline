@@ -50,18 +50,25 @@ def count_in_window(metric: str, seconds: int) -> str:
 
     ``increase`` ignores the value a series is born with. A counter with an ``error_type`` label is born with its
     first failure, so that failure would never be seen. The first value is therefore added for series born in the
-    window. A series only counts as born when the pipeline was already seen without it, or started in the window.
-    Otherwise Prometheus missed the beginning, and the first value holds an unknown amount of history.
+    window. A series is born in the window when it has fewer samples there than the heartbeat of the same process, or
+    when that process started in the window. A series that is as old as the heartbeat was only missed by Prometheus,
+    and its first value holds an unknown amount of history.
     """
     grown = f"increase({metric}[{seconds}s])"
-    seen_before = f"{_HEARTBEAT} offset {seconds}s"
-    started_in_window = f"process_start_time_seconds > time() - {seconds}"
-    born = (
-        f"((min_over_time({metric}[{seconds}s]) unless {metric} offset {seconds}s)"
-        f" and on (instance, job) ({seen_before} or {started_in_window}))"
+    first = f"(min_over_time({metric}[{seconds}s]) unless {metric} offset {seconds}s)"
+    younger = (
+        f"count_over_time({metric}[{seconds}s])"
+        f" < on (instance, job) group_left () count_over_time({_HEARTBEAT}[{seconds}s])"
     )
+    started = f"on (instance, job) (process_start_time_seconds > time() - {seconds})"
+    born = f"(({first} and {younger}) or ({first} and {started}))"
     # With a single sample in the window there is no increase yet, only the first value.
     return f"(({grown} + {born}) or {born} or {grown})"
+
+
+def _was_up(seconds: int) -> str:
+    """PromQL with a result only if the pipeline ran in the window. The aggregator exports the heartbeat too, as 0."""
+    return f"(max(max_over_time({_HEARTBEAT}[{seconds}s])) > 0)"
 
 
 class PipelineStats:
@@ -107,7 +114,7 @@ class PipelineStats:
         }
 
     def _reason_for_no_data(self, seconds: int) -> str | None:
-        rows = self._rows(self._prometheus.query(f"count_over_time({_HEARTBEAT}[{seconds}s])"))
+        rows = self._rows(self._prometheus.query(_was_up(seconds)))
         if rows is None:
             return "prometheus_unreachable"
         return None if rows else "no_pipeline_data"
@@ -144,8 +151,7 @@ class PipelineStats:
         ]
 
     def _per_minute(self, metric: str, seconds: int, step: int, now: int) -> dict[float, float]:
-        reporting = f"0 * max(present_over_time({_HEARTBEAT}[{step}s]))"
-        promql = f"sum({count_in_window(metric, step)}) or {reporting}"
+        promql = f"sum({count_in_window(metric, step)}) or 0 * {_was_up(step)}"
         rows = self._rows(self._prometheus.query_range(promql, str(now - seconds), str(now), str(step)))
         if not rows:
             return {}

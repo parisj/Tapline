@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import time
 
 import pytest
 
@@ -28,12 +29,14 @@ def test_unreachable_services_show_unknown_figures(open_page) -> None:
 
 @pytest.mark.req("AC-UI-1.1")
 def test_no_page_shows_a_figure_it_cannot_know(open_page) -> None:
-    for address in ("#/processors", "#/system"):
-        numbers = open_page(address, state="down").locator("td.num").all_inner_texts()
-        assert numbers
-        assert set(numbers) == {UNKNOWN}
+    numbers = open_page("#/processors", state="down").locator("td.num").all_inner_texts()
+    assert numbers
+    assert set(numbers) == {UNKNOWN}
     expect(open_page("#/metrics", state="down").locator(".notice")).to_contain_text("storage does not answer")
-    expect(open_page("#/system", state="down").get_by_text("The event history is unknown")).to_be_visible()
+    system = open_page("#/system", state="down")
+    expect(system.get_by_text("The buckets are unknown: the storage does not answer.")).to_be_visible()
+    expect(system.get_by_text("The event history is unknown: the storage does not answer.")).to_be_visible()
+    expect(system.locator("td .warning")).to_have_text("Unknown")
 
 
 @pytest.mark.req("AC-UI-1.1")
@@ -159,19 +162,29 @@ class Clock:
         self.page.clock.run_for(500)
 
 
+def minute_before(time_of_day: str) -> str:
+    hour, minute = map(int, time_of_day.split(":"))
+    return "{:02}:{:02}".format(*divmod((hour * 60 + minute - 1) % 1440, 60))
+
+
 @pytest.mark.req("AC-UI-2.4")
 def test_refresh_keeps_the_place_of_the_reader(open_page) -> None:
     clock = Clock()
     page = open_page("#/overview", prepare=clock.install)
     chart = page.locator(".chart [tabindex]")
-    chart.focus()
     page.locator("summary").click()
     chart.focus()
+    for _ in range(10):
+        page.keyboard.press("ArrowLeft")
+    read = page.locator(".tip").inner_text().split("\n")[-1]
+    page.evaluate("document.querySelector('.figures').dataset.old = 'yes'")
+    time.sleep(1.1)  # The series starts at the current second, so the next answer differs.
 
     clock.next_refresh()
 
-    assert any("/api/overview" in url for url in clock.requests)
+    expect(page.locator(".figures[data-old]")).to_have_count(0)  # drawn again
     expect(chart).to_be_focused()
+    expect(page.locator(".tip")).to_contain_text(re.compile(rf"{read}|{minute_before(read)}"))
     expect(page.locator("details")).to_have_attribute("open", "")
 
 
@@ -185,6 +198,82 @@ def test_page_stays_current_after_a_filter_was_chosen(open_page) -> None:
 
     assert any("/api/tasks" in url for url in clock.requests)
     expect(page.locator("#processor")).to_have_value("edge_detection")
+
+
+def test_an_open_list_of_options_is_left_alone(open_page) -> None:
+    clock = Clock()
+    page = open_page("#/tasks", prepare=clock.install)
+    page.locator("#processor").focus()
+    page.keyboard.press("ArrowDown")
+    page.locator("#processor").dispatch_event("pointerdown")
+
+    clock.next_refresh()
+
+    assert not any("/api/tasks" in url for url in clock.requests)
+
+
+def answer_with(page: Page, path: str, change) -> None:
+    """Change the JSON the server answers with."""
+
+    def handle(route) -> None:
+        response = route.fetch()
+        body = response.json()
+        change(body)
+        route.fulfill(response=response, json=body)
+
+    page.route(path, handle)
+
+
+@pytest.mark.req("AC-UI-1.1")
+def test_a_partial_answer_is_marked(open_page) -> None:
+    def prepare(page: Page) -> None:
+        for path in ("**/api/tasks?*", "**/api/metrics?*"):
+            answer_with(page, path, lambda body: body.update(complete=False))
+
+    for address in ("#/overview", "#/tasks", "#/metrics"):
+        expect(open_page(address, prepare=prepare).get_by_text("something is missing")).to_be_visible()
+
+
+@pytest.mark.req("AC-UI-1.1")
+def test_the_line_breaks_where_nothing_was_recorded(open_page) -> None:
+    def forget(body: dict) -> None:
+        body["failed"] = None
+        for point in body["series"][20:30]:
+            point["completed"] = point["failed"] = None
+
+    page = open_page("#/overview", prepare=lambda page: answer_with(page, "**/api/overview?*", forget))
+
+    path = page.locator(".chart path.first").get_attribute("d")
+    assert path.count("M") == 2
+    assert path.count("L") == 61 - 10 - 2
+    expect(page.get_by_text("Some figures could not be read")).to_be_visible()
+
+
+@pytest.mark.req("AC-UI-2.3")
+def test_long_names_wrap_on_a_phone(open_page) -> None:
+    def rename(body: dict) -> None:
+        body["artifacts"][0]["name"] = "n" * 90
+
+    page = open_page(TASK, width=390, prepare=lambda page: answer_with(page, "**/artifacts", rename))
+    assert page.evaluate("document.documentElement.scrollWidth") <= 390
+
+    page = open_page(f"#/metrics?metric={'m' * 90}&processor={'p' * 90}&version=1", width=390)
+    assert page.evaluate("document.documentElement.scrollWidth") <= 390
+
+
+def test_another_file_opens_at_its_top(open_page) -> None:
+    def lengthen(body: dict) -> None:
+        body["data"] = {"lines": list(range(500))}
+        body["render_type"] = "json"
+
+    page = open_page(TASK, prepare=lambda page: answer_with(page, "**/api/artifacts/view/**", lengthen))
+    page.locator("pre").evaluate("(area) => area.scrollTo(0, 900)")
+
+    page.get_by_role("link", name="overlay.png").click()
+
+    page.wait_for_url("**file=*")
+    expect(page.locator(".choice [aria-current]")).to_have_text("overlay.png")
+    assert page.locator("pre").evaluate("(area) => area.scrollTop") == 0
 
 
 def test_times_stay_current_when_nothing_else_changes(open_page) -> None:

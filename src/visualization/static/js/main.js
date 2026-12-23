@@ -19,6 +19,7 @@ const VIEWS = { overview, tasks, metrics, processors, system };
 const REFRESH_MS = 30_000;
 const PATIENCE_MS = 200;
 const CHOOSING_MS = 60_000;
+const SCROLLED = ".scroll, pre";
 
 const main = document.getElementById("main");
 const health = document.getElementById("health");
@@ -61,6 +62,7 @@ function draw(target) {
   const isFirst = target.drawn === null;
   target.drawn = data;
   const nodes = VIEWS[target.page].render(target.parts, target.params).flat(Infinity).filter(Boolean);
+  if (isFirst) for (const area of main.querySelectorAll(SCROLLED)) area.scrollTo(0, 0); // Other content starts at its top.
   if (isFirst && target.isNewPage) {
     main.replaceChildren(...nodes);
     main.querySelector("h1").focus({ preventScroll: true });
@@ -75,12 +77,12 @@ function replaceInPlace(nodes) {
   const focused = main.contains(document.activeElement) && document.activeElement !== main ? document.activeElement : null;
   const trail = focused && trailTo(focused);
   const opened = [...main.querySelectorAll("details[open]")].map((details) => details.id);
-  const scrolled = [...main.querySelectorAll(".scroll, pre")].map((area) => [area.scrollLeft, area.scrollTop]);
+  const scrolled = [...main.querySelectorAll(SCROLLED)].map((area) => [area.scrollLeft, area.scrollTop]);
 
   main.replaceChildren(...nodes);
 
   for (const details of main.querySelectorAll("details")) details.open = opened.includes(details.id);
-  main.querySelectorAll(".scroll, pre").forEach((area, i) => scrolled[i] && area.scrollTo(...scrolled[i]));
+  main.querySelectorAll(SCROLLED).forEach((area, i) => scrolled[i] && area.scrollTo(...scrolled[i]));
   if (trail) restoreFocus(trail, visit);
 }
 

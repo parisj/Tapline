@@ -7,7 +7,7 @@ const answer = (status, body) => async () => new Response(JSON.stringify(body), 
 
 test("a failure keeps its status, and the reason follows from it [AC-UI-1.1]", async () => {
   const reasons = [];
-  for (const fetcher of [answer(503, {}), answer(500, {}), answer(400, {}), async () => Promise.reject(new TypeError())]) {
+  for (const fetcher of [answer(503, {}), answer(500, {}), answer(400, {}), async () => Promise.reject(new TypeError()), async () => Promise.reject(new DOMException("", "TimeoutError")), answer(429, {})]) {
     globalThis.fetch = fetcher;
     const result = await get("tasks");
     assert.equal(result.ok, false);
@@ -19,6 +19,8 @@ test("a failure keeps its status, and the reason follows from it [AC-UI-1.1]", a
     "The tasks are unknown: the server reported an error, see its log.",
     "The tasks are unknown: this address is not valid.",
     "The tasks are unknown: the dashboard server does not answer.",
+    "The tasks are unknown: the answer takes too long.",
+    "The tasks are unknown: too many requests, try again in a moment.",
   ]);
 });
 

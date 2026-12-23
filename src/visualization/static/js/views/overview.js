@@ -4,7 +4,7 @@ import { failure, get } from "../api.js";
 import { lines } from "../charts.js";
 import { h } from "../dom.js";
 import { clock, count, duration, percent, plural, shortId } from "../format.js";
-import { MISSING, choice, empty, figures, heading, link, loading, notice, table, when } from "../parts.js";
+import { INCOMPLETE, MISSING, choice, empty, figures, heading, link, loading, notice, table, when } from "../parts.js";
 import { address } from "../router.js";
 
 const RANGES = [["1h", "1 hour"], ["6h", "6 hours"], ["24h", "24 hours"]];
@@ -30,6 +30,7 @@ function pipeline(result) {
   const reason = result.ok ? MISSING[stats.reason] : failure(result, "The figures are");
   return [
     reason && notice(reason),
+    stats.available && [stats.completed, stats.failed].includes(null) && notice("Some figures could not be read from Prometheus."),
     figures([
       ["Completed", count(stats.completed)],
       ["Failed", count(stats.failed), stats.failed > 0 && "danger"],
@@ -50,9 +51,13 @@ function throughput(series) {
 
 function recent(result) {
   if (!result.ok) return notice(failure(result, "The latest results are"));
-  const { tasks } = result.data;
+  const { tasks, complete } = result.data;
   if (!tasks.length) return empty("No results yet. Put a file into one of the watched directories.");
-  return table(
+  return [!complete && notice(INCOMPLETE), latest(tasks)];
+}
+
+const latest = (tasks) =>
+  table(
     "Latest results",
     [
       { name: "Task", cell: (task) => link("tasks", { task: task.task_id }, h("span", { class: "mono", title: task.task_id }, shortId(task.task_id))) },
@@ -62,4 +67,3 @@ function recent(result) {
     ],
     tasks,
   );
-}

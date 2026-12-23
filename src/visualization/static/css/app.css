@@ -20,7 +20,7 @@ h2 { font-size: var(--body); font-weight: 600; margin-bottom: var(--s3); }
 section { margin-top: var(--s5); }
 .muted { color: var(--muted); }
 .small { font-size: var(--small); }
-.id { overflow-wrap: anywhere; }
+.id, p, .choice a { overflow-wrap: anywhere; }
 .mono { font-family: var(--mono); font-size: 0.875em; }
 .danger { color: var(--danger); }
 .warning { color: var(--warning); }
@@ -56,7 +56,7 @@ main { padding-block: var(--s5) var(--s6); }
 
 /* Controls */
 
-.choice { display: flex; gap: var(--s3); font-size: var(--small); }
+.choice { display: flex; flex-wrap: wrap; min-width: 0; gap: var(--s3); font-size: var(--small); }
 .choice a { color: var(--muted); padding-block: var(--s1); border-bottom: 2px solid transparent; }
 .choice a:hover { color: var(--text); text-decoration: none; }
 .choice a[aria-current] { color: var(--text); border-bottom-color: var(--accent); }
