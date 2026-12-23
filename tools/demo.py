@@ -3,6 +3,7 @@
 pixi run demo                    a pipeline with results
 pixi run demo --state empty      a new installation
 pixi run demo --state down       every service unreachable
+pixi run demo --host 192.0.2.7   reachable for other devices at this address of the machine
 """
 
 from __future__ import annotations
@@ -241,13 +242,14 @@ def create_demo(state: str) -> Flask:
     return api_server.app
 
 
-def main() -> None:
-    """Serve the demo on the local machine only."""
+def main(argv: list[str] | None = None) -> None:
+    """Serve the demo, on the local machine unless told otherwise."""
     parser = argparse.ArgumentParser(description="Run the dashboard with made-up data.")
     parser.add_argument("--state", choices=STATES, default="data")
+    parser.add_argument("--host", default="127.0.0.1", help="address to listen on, for example to open it on a phone")
     parser.add_argument("--port", type=int, default=api_server.PORT)
-    args = parser.parse_args()
-    create_demo(args.state).run(host="127.0.0.1", port=args.port)
+    args = parser.parse_args(argv)
+    create_demo(args.state).run(host=args.host, port=args.port)
 
 
 if __name__ == "__main__":

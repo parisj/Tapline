@@ -34,6 +34,8 @@ cd Tapline
 pixi run demo          # http://localhost:5007
 ```
 
+To open it on another device, name an address of the machine: `pixi run demo --host 192.168.1.20`.
+
 ## How it works
 
 <p>
