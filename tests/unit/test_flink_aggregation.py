@@ -1,7 +1,12 @@
 """Unit tests for Python-based metric aggregation."""
 
+import json
 import threading
+from typing import Any
 from unittest.mock import MagicMock
+
+import numpy as np
+import pytest
 
 from src.app.flink_aggregation import MetricAggregate, TumblingWindowAggregator
 
@@ -99,7 +104,7 @@ class TestMetricAggregate:
             aggregation_mask=1,
         )
 
-        assert agg.sum == 0.0
+        assert agg.to_summary()["sum"] == 0.0
 
     def test_sum_with_values(self) -> None:
         agg = MetricAggregate(
@@ -110,7 +115,7 @@ class TestMetricAggregate:
             values=[1.0, 2.0, 3.0],
         )
 
-        assert agg.sum == 6.0
+        assert agg.to_summary()["sum"] == 6.0
 
     def test_mean_empty(self) -> None:
         agg = MetricAggregate(
@@ -120,7 +125,7 @@ class TestMetricAggregate:
             aggregation_mask=1,
         )
 
-        assert agg.mean == 0.0
+        assert agg.to_summary()["mean"] == 0.0
 
     def test_mean_with_values(self) -> None:
         agg = MetricAggregate(
@@ -131,7 +136,7 @@ class TestMetricAggregate:
             values=[1.0, 2.0, 3.0],
         )
 
-        assert agg.mean == 2.0
+        assert agg.to_summary()["mean"] == 2.0
 
     def test_min_empty(self) -> None:
         agg = MetricAggregate(
@@ -141,7 +146,7 @@ class TestMetricAggregate:
             aggregation_mask=1,
         )
 
-        assert agg.min is None
+        assert agg.to_summary()["min"] is None
 
     def test_min_with_values(self) -> None:
         agg = MetricAggregate(
@@ -152,7 +157,7 @@ class TestMetricAggregate:
             values=[3.0, 1.0, 2.0],
         )
 
-        assert agg.min == 1.0
+        assert agg.to_summary()["min"] == 1.0
 
     def test_max_empty(self) -> None:
         agg = MetricAggregate(
@@ -162,7 +167,7 @@ class TestMetricAggregate:
             aggregation_mask=1,
         )
 
-        assert agg.max is None
+        assert agg.to_summary()["max"] is None
 
     def test_max_with_values(self) -> None:
         agg = MetricAggregate(
@@ -173,7 +178,7 @@ class TestMetricAggregate:
             values=[3.0, 1.0, 2.0],
         )
 
-        assert agg.max == 3.0
+        assert agg.to_summary()["max"] == 3.0
 
     def test_std_insufficient_values(self) -> None:
         agg = MetricAggregate(
@@ -184,7 +189,7 @@ class TestMetricAggregate:
             values=[1.0],  # Only one value
         )
 
-        assert agg.std == 0.0
+        assert agg.to_summary()["std"] == 0.0
 
     def test_std_with_values(self) -> None:
         agg = MetricAggregate(
@@ -195,8 +200,8 @@ class TestMetricAggregate:
             values=[2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0],
         )
 
-        # Standard deviation should be close to 2.0
-        assert abs(agg.std - 2.0) < 0.01
+        # Mean 5, squared differences add up to 32, sample variance 32 / 7
+        assert agg.to_summary()["std"] == pytest.approx(2.138089935)
 
     def test_to_summary_empty(self) -> None:
         agg = MetricAggregate(
@@ -294,8 +299,40 @@ class TestMetricAggregate:
         )
 
         summary = agg.to_summary()
-        assert summary["p95"] == 95 or summary["p95"] == 96  # Allow for rounding
-        assert summary["p99"] == 99 or summary["p99"] == 100
+        # Linear interpolation at index 0.95 * 99 = 94.05 and 0.99 * 99 = 98.01
+        assert summary["p95"] == pytest.approx(95.05)
+        assert summary["p99"] == pytest.approx(99.01)
+
+    def test_statistics_match_numpy(self) -> None:
+        values = [3.2, -1.5, 8.25, 0.0, 7.75, 2.5, 2.5]
+        agg = MetricAggregate(
+            processor_name="test_processor",
+            processor_version="1.0.0",
+            metric_name="accuracy",
+            aggregation_mask=1,
+            values=values,
+        )
+
+        summary = agg.to_summary()
+
+        assert summary["std"] == pytest.approx(np.std(values, ddof=1))
+        assert summary["median"] == pytest.approx(np.percentile(values, 50))
+        assert summary["p95"] == pytest.approx(np.percentile(values, 95))
+        assert summary["p99"] == pytest.approx(np.percentile(values, 99))
+
+    def test_statistic_beyond_the_float_range_is_unknown(self) -> None:
+        agg = MetricAggregate(
+            processor_name="test_processor",
+            processor_version="1.0.0",
+            metric_name="accuracy",
+            aggregation_mask=1,
+            values=[1.5e308, 1.5e308],
+        )
+
+        summary = agg.to_summary()
+
+        assert summary["sum"] is None
+        assert summary["max"] == 1.5e308
 
     def test_meta_field(self) -> None:
         agg = MetricAggregate(
@@ -654,3 +691,74 @@ class TestTumblingWindowAggregator:
 
         # aggregate_produced should not increment on error
         assert aggregator.aggregates_produced == 0
+
+
+def _reject_constant(name: str) -> None:
+    pytest.fail(f"{name} is not valid JSON")
+
+
+class TestNonFiniteValues:
+    """Values as they arrive from Kafka: Python's JSON encoder writes and reads NaN and Infinity."""
+
+    def _stored_document(self, values: str, meta: str = "null") -> dict[str, Any]:
+        """Aggregate the values of one metric and return the document written to storage."""
+        storage = MagicMock()
+        aggregator = TumblingWindowAggregator(window_size_sec=60, storage=storage, producer=MagicMock())
+        for value in json.loads(values):
+            aggregator.add_metric(
+                {
+                    "processor_name": "probe",
+                    "processor_version": "1.0.0",
+                    "metric_name": "score",
+                    "value": value,
+                    "aggregation_mask": 1,
+                    "meta": json.loads(meta),
+                },
+            )
+        aggregator.flush()
+        document: dict[str, Any] = json.loads(
+            storage.store.call_args.kwargs["data"],
+            parse_constant=_reject_constant,
+        )
+        return document
+
+    def test_non_finite_numbers_are_left_out_and_counted(self) -> None:
+        document = self._stored_document("[1.0, NaN, 2.0, Infinity, -Infinity, 6.0]")
+
+        assert document["values"] == [1.0, 2.0, 6.0]
+        assert document["summary"]["count"] == 3
+        assert document["summary"]["non_finite_count"] == 3
+        assert document["summary"]["sum"] == 9.0
+        assert document["summary"]["mean"] == 3.0
+        assert document["summary"]["max"] == 6.0
+
+    def test_points_and_lists_with_a_non_finite_number_are_left_out(self) -> None:
+        document = self._stored_document('[{"x": 1.0, "y": NaN}, {"x": 2.0, "y": 4.0}, [1.0, Infinity]]')
+
+        assert document["values"] == [{"x": 2.0, "y": 4.0}]
+        assert document["summary"]["non_finite_count"] == 2
+        assert document["summary"]["x_mean"] == 2.0
+
+    def test_window_with_only_non_finite_numbers_is_recorded(self) -> None:
+        document = self._stored_document("[NaN]")
+
+        assert document["values"] == []
+        assert document["summary"]["count"] == 0
+        assert document["summary"]["non_finite_count"] == 1
+        assert document["summary"]["min"] is None
+
+    def test_number_too_large_for_a_float_counts_as_non_finite(self) -> None:
+        document = self._stored_document(f"[1.0, 1{'0' * 400}]")
+
+        assert document["values"] == [1.0]
+        assert document["summary"]["non_finite_count"] == 1
+
+    def test_non_finite_number_in_meta_becomes_null(self) -> None:
+        document = self._stored_document("[1.0]", meta='{"scale": NaN, "bounds": [0, Infinity], "unit": "mm"}')
+
+        assert document["meta"] == {"scale": None, "bounds": [0, None], "unit": "mm"}
+
+    def test_point_with_text_coordinates_does_not_block_the_window(self) -> None:
+        document = self._stored_document('[{"x": "a", "y": 1}, {"x": 2.0, "y": 4.0}]')
+
+        assert document["summary"]["point_count"] == 1

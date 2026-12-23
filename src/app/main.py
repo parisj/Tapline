@@ -13,7 +13,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from src.algorithms.registry import build_default_registry
-from src.app.signals import install_signal_handlers
+from src.app.signals import install_signal_handlers, limit_stop_time
 from src.config.loader import RuntimeConfig, load_runtime_config
 from src.dispatch.dispatcher import Dispatcher
 from src.dispatch.routes import RoutesConfigError, build_dispatch_plans, load_routes_toml
@@ -94,40 +94,51 @@ def run(cfg: RuntimeConfig, obs_config: ObservabilityConfig) -> None:
     """Run the streaming pipeline (ingest + workers).
 
     For full pipeline with aggregation, use pipeline_runner.py.
+
+    Raises:
+        WorkerDiedError: A worker thread died. Everything is shut down first, so the process ends with an error.
+
     """
     observer, worker_pool, producer, _storage = build_app(cfg=cfg)
 
     stop = threading.Event()
     install_signal_handlers(stop)
 
-    PIPELINE_UP.set(1)
-    WORKER_POOL_SIZE.set(cfg.workers_max)
+    try:
+        PIPELINE_UP.set(1)
+        WORKER_POOL_SIZE.set(cfg.workers_max)
 
-    worker_pool.start()
-    time.sleep(0.5)  # Allow consumer group stabilization
-    observer.start()
+        worker_pool.start()
+        time.sleep(0.5)  # Allow consumer group stabilization
+        observer.start()
 
-    logger.info("Pipeline started. Ctrl+C to stop.")
-    logger.info(
-        "Workers: %d, Directories: %d",
-        cfg.workers_max,
-        len(cfg.directories),
-    )
-    logger.info(
-        "Observability: tracing=%s, metrics=%s",
-        obs_config.tracing_enabled,
-        obs_config.metrics_enabled,
-    )
+        logger.info("Pipeline started. Ctrl+C to stop.")
+        logger.info(
+            "Workers: %d, Directories: %d",
+            cfg.workers_max,
+            len(cfg.directories),
+        )
+        logger.info(
+            "Observability: tracing=%s, metrics=%s",
+            obs_config.tracing_enabled,
+            obs_config.metrics_enabled,
+        )
 
-    while not stop.is_set():
-        time.sleep(1.0)
-        producer.poll(0)
+        while not stop.is_set():
+            time.sleep(1.0)
+            producer.poll(0)
+            worker_pool.raise_if_worker_died()
+            observer.raise_if_died()
+    finally:
+        logger.info("Stopping pipeline...")
+        limit_stop_time()  # also after an error, when no signal has done it
+        PIPELINE_UP.set(0)
+        observer.stop()
+        worker_pool.stop()
+        producer.close()
 
-    logger.info("Stopping pipeline...")
-    PIPELINE_UP.set(0)
-    observer.stop()
-    worker_pool.stop()
-    producer.close()
+    # A worker can also die while it finishes its last task
+    worker_pool.raise_if_worker_died()
     logger.info("Pipeline stopped.")
 
 

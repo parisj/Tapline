@@ -25,6 +25,11 @@ class DedupCache:
             self._q.append((now, key))
             return False
 
+    def forget(self, key: str) -> None:
+        """Take a key back whose work did not succeed, so that it is not skipped the next time."""
+        with self._lock:
+            self._seen.pop(key, None)
+
     def _evict_locked(self, now: float) -> None:
         cutoff = now - self._ttl_sec
         while self._q and self._q[0][0] < cutoff:

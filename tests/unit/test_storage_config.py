@@ -56,6 +56,7 @@ class TestMinioConfig:
             read_timeout=30.0,
         )
 
+        assert "secret_key" not in repr(config)
         assert config.endpoint == "localhost:9000"
         assert config.access_key == test_key
         assert config.secret_key == test_key

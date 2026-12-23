@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from src.streaming.config import KafkaConfig, load_kafka_config
+from src.streaming.config import KafkaConfig, build_security_config, load_kafka_config
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -25,6 +25,13 @@ def _write_toml(tmp_path: Path, text: str) -> Path:
     p = tmp_path / "kafka.toml"
     p.write_text(text, encoding="utf-8")
     return p
+
+
+@pytest.fixture(autouse=True)
+def _no_kafka_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The file is under test; settings of the machine running the tests must not override it."""
+    for name in ("KAFKA_BOOTSTRAP_SERVERS", "KAFKA_SASL_USERNAME", "KAFKA_SASL_PASSWORD"):
+        monkeypatch.delenv(name, raising=False)
 
 
 class TestKafkaConfig:
@@ -312,3 +319,51 @@ class TestLoadKafkaConfig:
         # Should use all defaults
         assert config.bootstrap_servers == "localhost:9092"
         assert config.topic_jobs == "tapline.tasks"
+
+
+_SASL_TOML = """
+[broker]
+bootstrap_servers = "file-broker:9092"
+
+[security]
+protocol = "SASL_SSL"
+sasl_mechanism = "SCRAM-SHA-256"
+sasl_username = "file-user"
+sasl_password = "file-password"
+ssl_key_password = "file-key-password"
+"""
+
+
+class TestEnvironmentOverrides:
+    def test_environment_wins_over_the_file(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("KAFKA_BOOTSTRAP_SERVERS", "env-broker:9093")
+        monkeypatch.setenv("KAFKA_SASL_USERNAME", "env-user")
+        monkeypatch.setenv("KAFKA_SASL_PASSWORD", "env-password")
+
+        config = load_kafka_config(_write_toml(tmp_path, _SASL_TOML))
+
+        assert config.bootstrap_servers == "env-broker:9093"
+        client_settings = build_security_config(config)
+        assert client_settings["sasl.username"] == "env-user"
+        assert client_settings["sasl.password"] == "env-password"
+
+    def test_file_is_used_when_the_variables_are_unset_or_empty(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setenv("KAFKA_SASL_PASSWORD", "")
+
+        config = load_kafka_config(_write_toml(tmp_path, _SASL_TOML))
+
+        assert config.bootstrap_servers == "file-broker:9092"
+        client_settings = build_security_config(config)
+        assert client_settings["sasl.username"] == "file-user"
+        assert client_settings["sasl.password"] == "file-password"
+
+    def test_secrets_are_not_part_of_the_repr(self, tmp_path: Path) -> None:
+        text = repr(load_kafka_config(_write_toml(tmp_path, _SASL_TOML)))
+
+        assert "file-password" not in text
+        assert "file-key-password" not in text
+        assert "file-broker:9092" in text

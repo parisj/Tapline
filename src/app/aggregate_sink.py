@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import atexit
 import os
-import signal
+import sys
 import threading
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -33,9 +33,11 @@ from typing import TYPE_CHECKING
 from dotenv import load_dotenv
 
 if TYPE_CHECKING:
-    from types import FrameType
+    from src.flink.config import FlinkConfig
+    from src.streaming.config import KafkaConfig
 
 from src.app.metric_values_collector import run_metric_values_collector
+from src.app.signals import install_signal_handlers
 from src.flink.config import load_flink_config
 from src.observability.config import load_observability_config
 from src.observability.tracing import configure_tracing, shutdown_tracing
@@ -45,6 +47,31 @@ from src.streaming.config import load_kafka_config
 from src.utils.logging import configure_logging, get_logger
 
 logger = get_logger("pipeline.app.aggregate_sink")
+
+# Time for the collector to store and commit its last window. Shorter than STOP_TIMEOUT_SEC in `src/app/signals.py`.
+_COLLECTOR_STOP_TIMEOUT_SEC = 25.0
+
+
+class _CollectorSupervisor:
+    """Runs the metric values collector and stops the process when it ends by itself."""
+
+    def __init__(self, stop_event: threading.Event) -> None:
+        self._stop_event = stop_event
+        self.failed = False
+
+    def run(self, flink_config: FlinkConfig, kafka_config: KafkaConfig, storage: MinioStorageService) -> None:
+        """Thread target."""
+        try:
+            run_metric_values_collector(flink_config, kafka_config, storage, self._stop_event)
+        except Exception:
+            # Nobody sees an exception that leaves a thread, so it is recorded here for the main thread.
+            logger.exception("Metric values collector failed")
+            self.failed = True
+        finally:
+            if not self._stop_event.is_set():
+                logger.error("Metric values collector ended without being asked to, stopping...")
+                self.failed = True
+                self._stop_event.set()
 
 
 def main() -> None:
@@ -73,18 +100,13 @@ def main() -> None:
 
     # Setup stop event and signal handlers
     stop_event = threading.Event()
-
-    def handle_signal(signum: int, _frame: FrameType | None) -> None:
-        logger.info("Received signal %d, stopping...", signum)
-        stop_event.set()
-
-    signal.signal(signal.SIGINT, handle_signal)
-    signal.signal(signal.SIGTERM, handle_signal)
+    install_signal_handlers(stop_event)
 
     # Start metric values collector in a separate thread
+    supervisor = _CollectorSupervisor(stop_event)
     values_thread = threading.Thread(
-        target=run_metric_values_collector,
-        args=(flink_config, kafka_config, storage, stop_event),
+        target=supervisor.run,
+        args=(flink_config, kafka_config, storage),
         name="metric-values-collector",
         daemon=True,
     )
@@ -110,7 +132,11 @@ def main() -> None:
             stop_event.wait(timeout=1.0)
 
     # Wait for values collector to finish
-    values_thread.join(timeout=5.0)
+    values_thread.join(timeout=_COLLECTOR_STOP_TIMEOUT_SEC)
+    if values_thread.is_alive():
+        logger.error("Metric values collector did not stop in time; its last window is read again after the next start")
+    if supervisor.failed or values_thread.is_alive():
+        sys.exit(1)
 
     logger.info("Aggregate sink stopped.")
 

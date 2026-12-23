@@ -8,8 +8,10 @@ upload, and the JOB_CREATED handler are exercised against the real code.
 
 from __future__ import annotations
 
+import asyncio
+import os
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -22,6 +24,7 @@ from src.domain.evaluation import AggregationType
 from src.domain.events import EventEnvelope, EventType
 from src.domain.results import Artifact, Measurement, ProcessorResult
 from src.workers.kafka_pool import KafkaWorkerPool
+from tests.unit.kafka_doubles import FakeConsumerClient, FakeMessage, event_consumer
 
 
 @dataclass
@@ -159,7 +162,6 @@ class TestKafkaWorkerPoolInit:
         )
         try:
             assert pool._consumers == []
-            assert pool._uncommitted_counts == {}
             assert not pool._stop.is_set()
             assert not pool._ready.is_set()
             assert pool._ready_count == 0
@@ -184,21 +186,20 @@ class TestStartAndStop:
             io_workers=0,
         )
 
-        # Make EventConsumer iterators stop immediately by setting stop event
-        # before workers begin iterating. We patch the imported class inside start().
+        # We patch the imported class inside start().
         with patch("src.streaming.consumer.EventConsumer") as mock_event_consumer_cls:
             instances: list[MagicMock] = []
 
             def factory(*args: Any, **kwargs: Any) -> MagicMock:
                 inst = MagicMock()
-                inst.__iter__ = MagicMock(return_value=iter([]))  # empty iterator
+                inst.poll.return_value = None
                 instances.append(inst)
                 return inst
 
             mock_event_consumer_cls.side_effect = factory
 
             pool.start(wait_for_ready=False)
-            # Give worker threads a moment to drain the empty iterator
+            # Give worker threads a moment to poll
             time.sleep(0.05)
             pool.stop()
 
@@ -236,7 +237,7 @@ class TestStartAndStop:
 
         with patch("src.streaming.consumer.EventConsumer") as mock_event_consumer_cls:
             inst = MagicMock()
-            inst.__iter__ = MagicMock(return_value=iter([]))
+            inst.poll.return_value = None
             mock_event_consumer_cls.return_value = inst
 
             pool.start(wait_for_ready=False)
@@ -416,72 +417,47 @@ class TestStoreArtifacts:
         finally:
             pool._executor.shutdown(wait=True, cancel_futures=True)
 
-    def test_parallel_store_continues_on_individual_failure(self) -> None:
+    @pytest.mark.parametrize("artifact_upload_workers", [0, 2])
+    def test_one_failed_upload_fails_the_call_and_announces_nothing(self, artifact_upload_workers: int) -> None:
+        pool = self._make_pool(artifact_upload_workers=artifact_upload_workers)
+        store = pool._storage.store.side_effect  # type: ignore[attr-defined]
+
+        def store_all_but_y(data: bytes, **kwargs: Any) -> MagicMock:
+            if data == b"y":
+                msg = "bucket is gone"
+                raise ConnectionError(msg)
+            return store(data=data, **kwargs)
+
+        pool._storage.store.side_effect = store_all_but_y  # type: ignore[attr-defined]
+        try:
+            artifacts = [Artifact(name=n, mime="image/png", data=n.encode()) for n in ("x", "y", "z")]
+            with pytest.raises(ConnectionError, match="bucket is gone"):
+                pool._store_artifacts_parallel(artifacts, "t", "s", "p", "1.0")
+            pool._producer.publish_artifact_stored.assert_not_called()  # type: ignore[attr-defined]
+        finally:
+            pool._executor.shutdown(wait=True, cancel_futures=True)
+
+    def test_uploads_that_have_not_begun_are_not_tried_after_a_failure(self) -> None:
+        """With a storage that stays silent, each round would cost another minute."""
         pool = self._make_pool(artifact_upload_workers=2)
+        pool._storage.store.side_effect = ConnectionError  # type: ignore[attr-defined]
         try:
-            call_count = {"n": 0}
-
-            def store(data: bytes, bucket: str, mime: str, metadata: dict) -> MagicMock:
-                call_count["n"] += 1
-                if call_count["n"] == 1:
-                    msg = "first store fails"
-                    raise RuntimeError(msg)
-                ref = MagicMock()
-                ref.content_hash = "hash-ok"
-                ref.bucket = bucket
-                ref.key = "k"
-                ref.size = len(data)
-                return ref
-
-            pool._storage.store.side_effect = store  # type: ignore[attr-defined]
-
-            artifacts = [
-                Artifact(name="a", mime="image/png", data=b"x"),
-                Artifact(name="b", mime="image/png", data=b"y"),
-            ]
-            refs = pool._store_artifacts_parallel(artifacts, "t", "s", "p", "1.0")
-            # At least one survivor — the order isn't deterministic, but exactly
-            # one upload should succeed.
-            assert refs == ["hash-ok"]
+            artifacts = [Artifact(name=str(n), mime="image/png", data=b"x") for n in range(200)]
+            with pytest.raises(ConnectionError):
+                pool._store_artifacts_parallel(artifacts, "t", "s", "p", "1.0")
         finally:
             pool._executor.shutdown(wait=True, cancel_futures=True)
 
-    def test_sequential_store_continues_on_individual_failure(self) -> None:
-        pool = self._make_pool(artifact_upload_workers=0)
-        try:
-            results = [RuntimeError("nope"), MagicMock(content_hash="ok", bucket="b", key="k", size=2)]
+        assert pool._storage.store.call_count < 100  # type: ignore[attr-defined]
 
-            def store(data: bytes, bucket: str, mime: str, metadata: dict) -> MagicMock:
-                outcome = results.pop(0)
-                if isinstance(outcome, BaseException):
-                    raise outcome
-                return outcome
-
-            pool._storage.store.side_effect = store  # type: ignore[attr-defined]
-
-            artifacts = [
-                Artifact(name="a", mime="image/png", data=b"x"),
-                Artifact(name="b", mime="image/png", data=b"y"),
-            ]
-            refs = pool._store_artifacts_parallel(artifacts, "t", "s", "p", "1.0")
-            assert refs == ["ok"]
-        finally:
-            pool._executor.shutdown(wait=True, cancel_futures=True)
-
-    def test_store_single_artifact_publishes_artifact_stored_event(self) -> None:
-        pool = self._make_pool()
+    @pytest.mark.parametrize("artifact_upload_workers", [0, 2])
+    def test_every_stored_artifact_is_announced(self, artifact_upload_workers: int) -> None:
+        pool = self._make_pool(artifact_upload_workers=artifact_upload_workers)
         try:
             artifact = Artifact(name="a", mime="image/png", data=b"data")
-            result = pool._store_single_artifact(
-                artifact=artifact,
-                data=b"data",
-                task_id="t-1",
-                source_id="src",
-                processor_name="proc",
-                processor_version="1.0",
-            )
+            refs = pool._store_artifacts_parallel([artifact], "t-1", "src", "proc", "1.0")
 
-            assert result == "hash-4"
+            assert refs == ["hash-4"]
             pool._producer.publish_artifact_stored.assert_called_once()  # type: ignore[attr-defined]
             kwargs = pool._producer.publish_artifact_stored.call_args.kwargs  # type: ignore[attr-defined]
             assert kwargs["content_hash"] == "hash-4"
@@ -582,6 +558,86 @@ class TestProcessJobEvent:
             assert kwargs["error_type"] == "RuntimeError"
             assert "algo died" in kwargs["error"]
             pool._producer.publish_job_completed.assert_not_called()  # type: ignore[attr-defined]
+        finally:
+            pool._executor.shutdown(wait=True, cancel_futures=True)
+
+    @pytest.mark.parametrize(
+        ("raised", "error_type"),
+        [
+            (AssertionError(), "AssertionError"),
+            (MemoryError(), "MemoryError"),
+            (SystemExit(1), "SystemExit"),
+            (asyncio.CancelledError(), "CancelledError"),
+            (ZeroDivisionError("division by zero"), "ZeroDivisionError"),
+        ],
+    )
+    def test_any_exception_fails_the_task_with_its_own_type(
+        self,
+        tmp_path: Path,
+        raised: BaseException,
+        error_type: str,
+    ) -> None:
+        f = tmp_path / "i.png"
+        f.write_bytes(b"img")
+        pool, _proc = self._build_pool(algo_error=raised)
+        try:
+            pool._process_job_event(MagicMock(), _make_job_event(path=str(f)), worker_id=0)
+
+            pool._producer.publish_job_completed.assert_not_called()  # type: ignore[attr-defined]
+            kwargs = pool._producer.publish_job_failed.call_args.kwargs  # type: ignore[attr-defined]
+            assert kwargs["error_type"] == error_type
+            assert kwargs["error"], "a failure without a message still has to say what happened"
+        finally:
+            pool._executor.shutdown(wait=True, cancel_futures=True)
+
+    def test_a_huge_error_text_is_cut_so_that_kafka_takes_the_event(self, tmp_path: Path) -> None:
+        f = tmp_path / "i.png"
+        f.write_bytes(b"img")
+        pool, _proc = self._build_pool(algo_error=ValueError("x" * 1_200_000))
+        try:
+            pool._process_job_event(MagicMock(), _make_job_event(path=str(f)), worker_id=0)
+
+            error = pool._producer.publish_job_failed.call_args.kwargs["error"]  # type: ignore[attr-defined]
+            assert error == "x" * 10_000 + "... (1200000 characters)"
+        finally:
+            pool._executor.shutdown(wait=True, cancel_futures=True)
+
+    def test_an_exception_that_cannot_be_printed_fails_only_its_task(self, tmp_path: Path) -> None:
+        class UnprintableError(Exception):
+            def __str__(self) -> str:
+                raise RuntimeError
+
+        f = tmp_path / "i.png"
+        f.write_bytes(b"img")
+        pool, _proc = self._build_pool(algo_error=UnprintableError())
+        try:
+            pool._process_job_event(MagicMock(), _make_job_event(path=str(f)), worker_id=0)
+
+            error = pool._producer.publish_job_failed.call_args.kwargs["error"]  # type: ignore[attr-defined]
+            assert error == "UnprintableError without a readable message (RuntimeError)"
+        finally:
+            pool._executor.shutdown(wait=True, cancel_futures=True)
+
+    @pytest.mark.parametrize("artifact_upload_workers", [0, 2])
+    def test_task_fails_when_an_artifact_cannot_be_stored(
+        self,
+        tmp_path: Path,
+        artifact_upload_workers: int,
+    ) -> None:
+        f = tmp_path / "i.png"
+        f.write_bytes(b"img")
+        artifact = Artifact(name="overlay", mime="image/png", data=b"png-bytes")
+        pool, _proc = self._build_pool(algo_result=ProcessorResult(artifacts=(artifact,)))
+        pool._artifact_upload_workers = artifact_upload_workers
+        pool._storage.store.side_effect = ConnectionError("storage is down")  # type: ignore[attr-defined]
+        try:
+            pool._process_job_event(MagicMock(), _make_job_event(path=str(f)), worker_id=0)
+
+            pool._producer.publish_result_produced.assert_not_called()  # type: ignore[attr-defined]
+            pool._producer.publish_job_completed.assert_not_called()  # type: ignore[attr-defined]
+            kwargs = pool._producer.publish_job_failed.call_args.kwargs  # type: ignore[attr-defined]
+            assert kwargs["error_type"] == "ConnectionError"
+            assert kwargs["error"] == "storage is down"
         finally:
             pool._executor.shutdown(wait=True, cancel_futures=True)
 
@@ -699,153 +755,84 @@ class TestWorkerLoopBatchCommits:
         )
         return pool, proc
 
-    def _make_consumer_with_events(self, events: list[EventEnvelope]) -> MagicMock:
-        consumer = MagicMock()
-        consumer.__iter__ = MagicMock(return_value=iter(events))
-        return consumer
+    def _run_loop(self, pool: KafkaWorkerPool, events: list[EventEnvelope]) -> list[int]:
+        """Feed the events to one worker, stop it, and return the offsets it committed."""
+        script = [FakeMessage(e.to_json().encode(), offset=i) for i, e in enumerate(events)]
+        client = FakeConsumerClient([*script, pool._stop.set])
+        consumer = event_consumer(client)
+        pool._worker_loop(consumer, worker_id=0)
+        consumer.close()  # done by pool.stop()
+        return [offset for commit in client.commits for offset in commit.values()]
 
-    def test_commit_called_after_batch_size_messages(self, tmp_path: Path) -> None:
-        f = tmp_path / "i.png"
-        f.write_bytes(b"img")
-        pool, _proc = self._build_pool(commit_batch_size=3)
-        try:
-            events = [_make_job_event(task_id=f"t-{i}", path=str(f)) for i in range(6)]
-            consumer = self._make_consumer_with_events(events)
-
-            pool._worker_loop(consumer, worker_id=0)
-
-            # 6 messages / batch 3 = 2 commits during loop, plus a final
-            # commit-on-shutdown only if remaining > 0. Remaining = 0 after exact batches.
-            assert consumer.commit.call_count == 2
-            assert pool._uncommitted_counts[0] == 0
-        finally:
-            pool._executor.shutdown(wait=True, cancel_futures=True)
-
-    def test_final_commit_drains_remaining_uncommitted(self, tmp_path: Path) -> None:
-        f = tmp_path / "i.png"
-        f.write_bytes(b"img")
-        pool, _proc = self._build_pool(commit_batch_size=5)
-        try:
-            # 7 events / batch 5 -> 1 commit during loop + 1 final commit for the 2 remaining
-            events = [_make_job_event(task_id=f"t-{i}", path=str(f)) for i in range(7)]
-            consumer = self._make_consumer_with_events(events)
-
-            pool._worker_loop(consumer, worker_id=0)
-
-            assert consumer.commit.call_count == 2
-            assert pool._uncommitted_counts[0] == 0
-        finally:
-            pool._executor.shutdown(wait=True, cancel_futures=True)
-
-    def test_no_final_commit_when_no_uncommitted(self, tmp_path: Path) -> None:
-        f = tmp_path / "i.png"
-        f.write_bytes(b"img")
-        pool, _proc = self._build_pool(commit_batch_size=1)
-        try:
-            # Each event triggers commit immediately
-            events = [_make_job_event(task_id=f"t-{i}", path=str(f)) for i in range(3)]
-            consumer = self._make_consumer_with_events(events)
-
-            pool._worker_loop(consumer, worker_id=0)
-
-            # 3 commits during loop, 0 final commits
-            assert consumer.commit.call_count == 3
-        finally:
-            pool._executor.shutdown(wait=True, cancel_futures=True)
-
-    def test_worker_loop_initializes_uncommitted_counter(self) -> None:
-        pool, _proc = self._build_pool(commit_batch_size=10)
-        try:
-            consumer = self._make_consumer_with_events([])
-            pool._worker_loop(consumer, worker_id=7)
-
-            assert 7 in pool._uncommitted_counts
-            assert pool._uncommitted_counts[7] == 0
-        finally:
-            pool._executor.shutdown(wait=True, cancel_futures=True)
-
-    def test_non_job_created_events_increment_counter_but_not_processed(
+    @pytest.mark.parametrize(
+        ("batch_size", "events", "commits"),
+        [
+            pytest.param(3, 6, [3, 6], id="exact batches"),
+            pytest.param(5, 7, [5, 7], id="the stop commits the remainder"),
+            pytest.param(1, 3, [1, 2, 3], id="every message"),
+            pytest.param(10, 0, [], id="nothing processed"),
+        ],
+    )
+    def test_commits_after_every_batch_and_at_the_stop(
         self,
         tmp_path: Path,
+        batch_size: int,
+        events: int,
+        commits: list[int],
     ) -> None:
-        """Events of other types should still be counted toward batch commits."""
+        f = tmp_path / "i.png"
+        f.write_bytes(b"img")
+        pool, _proc = self._build_pool(commit_batch_size=batch_size)
+        try:
+            jobs = [_make_job_event(task_id=f"t-{i}", path=str(f)) for i in range(events)]
+            assert self._run_loop(pool, jobs) == commits
+        finally:
+            pool._executor.shutdown(wait=True, cancel_futures=True)
+
+    def test_non_job_created_events_count_toward_the_batch_but_are_not_processed(self) -> None:
         pool, _proc = self._build_pool(commit_batch_size=2)
         try:
-            other_event = EventEnvelope.create(
-                event_type=EventType.METRIC_EMITTED,
-                source_id="src",
-                payload={},
-            )
-            consumer = self._make_consumer_with_events([other_event, other_event])
-            pool._worker_loop(consumer, worker_id=0)
+            other_event = EventEnvelope.create(event_type=EventType.METRIC_EMITTED, source_id="src", payload={})
 
-            # Two non-job events -> exactly one batch commit, no final commit
-            assert consumer.commit.call_count == 1
+            assert self._run_loop(pool, [other_event, other_event]) == [2]
             pool._producer.publish_job_started.assert_not_called()  # type: ignore[attr-defined]
         finally:
             pool._executor.shutdown(wait=True, cancel_futures=True)
 
-    def test_worker_loop_exception_in_event_does_not_kill_loop(
-        self,
-        tmp_path: Path,
-    ) -> None:
-        """An exception inside _process_job_event must not break batch counting."""
+    def test_a_task_that_fails_does_not_kill_the_loop(self, tmp_path: Path) -> None:
         f = tmp_path / "i.png"
         f.write_bytes(b"img")
         pool, _proc = self._build_pool(commit_batch_size=2)
         try:
-            # First dispatch raises, second succeeds
-            dispatch_calls = [KeyError("no route"), pool._dispatcher.dispatch.return_value]  # type: ignore[attr-defined]
-
-            def dispatch_side_effect(job: Any) -> Any:
-                outcome = dispatch_calls.pop(0)
-                if isinstance(outcome, BaseException):
-                    raise outcome
-                return outcome
-
-            pool._dispatcher.dispatch.side_effect = dispatch_side_effect  # type: ignore[attr-defined]
+            plan = pool._dispatcher.dispatch.return_value  # type: ignore[attr-defined]
+            pool._dispatcher.dispatch.side_effect = [KeyError("no route"), plan]  # type: ignore[attr-defined]
 
             events = [_make_job_event(task_id=f"t-{i}", path=str(f)) for i in range(2)]
-            consumer = self._make_consumer_with_events(events)
+            assert self._run_loop(pool, events) == [2]
 
-            pool._worker_loop(consumer, worker_id=0)
-
-            # Two events processed; one batch commit triggered
-            assert consumer.commit.call_count == 1
+            pool._producer.publish_job_failed.assert_called_once()  # type: ignore[attr-defined]
+            pool._producer.publish_job_completed.assert_called_once()  # type: ignore[attr-defined]
         finally:
             pool._executor.shutdown(wait=True, cancel_futures=True)
 
-
-class TestStopBreaksLoop:
-    def test_stop_set_before_loop_starts_drains_only_one_event(
-        self,
-        tmp_path: Path,
-    ) -> None:
-        f = tmp_path / "i.png"
-        f.write_bytes(b"img")
-        proc = _make_processor(name="analysis_probe", version="1.0")
-        proc.run.return_value = ProcessorResult()
-        pool = KafkaWorkerPool(
-            kafka_config=MockKafkaConfig(),
-            dispatcher=_make_dispatcher(processor=proc),
-            storage=_make_storage(),
-            producer=_make_producer(),
-            max_workers=1,
-            io_workers=0,
-            artifact_upload_workers=0,
-            commit_batch_size=100,
-        )
+    def test_a_file_name_that_is_not_utf8_is_processed(self, tmp_path: Path) -> None:
+        path = os.fsdecode(os.fsencode(tmp_path) + b"/caf\xe9.png")
+        Path(path).write_bytes(b"img")
+        pool, proc = self._build_pool(commit_batch_size=1)
         try:
-            events = [_make_job_event(task_id=f"t-{i}", path=str(f)) for i in range(5)]
-            consumer = MagicMock()
-            consumer.__iter__ = MagicMock(return_value=iter(events))
+            assert self._run_loop(pool, [_make_job_event(path=path)]) == [1]
+            proc.run.assert_called_once()
+            pool._producer.publish_job_completed.assert_called_once()  # type: ignore[attr-defined]
+        finally:
+            pool._executor.shutdown(wait=True, cancel_futures=True)
 
-            # Set stop before loop runs -> the first iteration sees stop and breaks
-            pool._stop.set()
-            pool._worker_loop(consumer, worker_id=0)
-
-            # publish_job_started should not have been called for any event
-            pool._producer.publish_job_started.assert_not_called()  # type: ignore[attr-defined]
+    @pytest.mark.parametrize("payload", [{}, {"task_id": 7}, ["no", "mapping"], None])
+    def test_an_invalid_task_is_skipped(self, payload: Any) -> None:
+        pool, _proc = self._build_pool(commit_batch_size=1)
+        try:
+            event = replace(_make_job_event(), payload=payload)
+            assert self._run_loop(pool, [event]) == [1]
+            pool._producer.publish_job_failed.assert_not_called()  # type: ignore[attr-defined]
         finally:
             pool._executor.shutdown(wait=True, cancel_futures=True)
 
