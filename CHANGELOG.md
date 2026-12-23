@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Workers and ingest
 
 - Events written before the rename from job to task (`JOB_CREATED` and so on) are read again instead of raising
+- A processor that raises an exception without a message fails its task instead of completing it, and `TASK_FAILED` names the original exception type
+- A task whose artifact cannot be stored fails instead of completing without it
 - Two directories can use the same processor with different settings; the second one was never initialized
 - `tapline_tasks_created_total` counts every published task per directory
 

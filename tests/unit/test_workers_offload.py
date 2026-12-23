@@ -77,7 +77,7 @@ class TestExecutionResult:
             processor_name="p",
             processor_version="1.0",
             result=ProcessorResult(),
-            error="oh no",
+            error=ValueError("oh no"),
             duration_ms=1.0,
         )
 
@@ -156,7 +156,8 @@ class TestLocalWorkerStrategy:
 
         assert result.task_id == "t-2"
         assert result.result is None
-        assert result.error == "bad input"
+        assert isinstance(result.error, ValueError)
+        assert str(result.error) == "bad input"
         assert result.success is False
         assert result.duration_ms >= 0
 
@@ -178,7 +179,7 @@ class TestLocalWorkerStrategy:
         assert result.processor_name == "failing_proc"
         assert result.processor_version == "0.1"
         assert result.task_id == "task-x"
-        assert result.error == "kaboom"
+        assert str(result.error) == "kaboom"
 
     def test_execute_duration_is_positive_for_slow_run(self) -> None:
         import time
@@ -214,7 +215,25 @@ class TestLocalWorkerStrategy:
 
         # Should not raise
         result = LocalWorkerStrategy().execute(ctx)
-        assert result.error == "any error"
+        assert str(result.error) == "any error"
+
+    @pytest.mark.req("AC-TASK-2.1")
+    @pytest.mark.parametrize("raised", [AssertionError(), MemoryError(), SystemExit(1)])
+    def test_execute_fails_on_an_exception_without_a_message(self, raised: BaseException) -> None:
+        ctx = ExecutionContext(job=_make_task(), algo=_make_algo(run_side_effect=raised), settings={}, image_bytes=b"")
+
+        result = LocalWorkerStrategy().execute(ctx)
+
+        assert result.error is raised
+        assert result.success is False
+
+    def test_execute_fails_when_the_processor_returns_nothing(self) -> None:
+        ctx = ExecutionContext(job=_make_task(), algo=_make_algo(run_result=None), settings={}, image_bytes=b"")
+
+        result = LocalWorkerStrategy().execute(ctx)
+
+        assert isinstance(result.error, TypeError)
+        assert result.success is False
 
     def test_execute_does_not_catch_keyboard_interrupt(self) -> None:
         """BaseException (e.g., KeyboardInterrupt) is not caught by bare `except Exception`."""

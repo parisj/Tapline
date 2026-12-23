@@ -416,72 +416,34 @@ class TestStoreArtifacts:
         finally:
             pool._executor.shutdown(wait=True, cancel_futures=True)
 
-    def test_parallel_store_continues_on_individual_failure(self) -> None:
-        pool = self._make_pool(artifact_upload_workers=2)
+    @pytest.mark.parametrize("artifact_upload_workers", [0, 2])
+    def test_one_failed_upload_fails_the_call_and_announces_nothing(self, artifact_upload_workers: int) -> None:
+        pool = self._make_pool(artifact_upload_workers=artifact_upload_workers)
+        store = pool._storage.store.side_effect  # type: ignore[attr-defined]
+
+        def store_all_but_y(data: bytes, **kwargs: Any) -> MagicMock:
+            if data == b"y":
+                msg = "bucket is gone"
+                raise ConnectionError(msg)
+            return store(data=data, **kwargs)
+
+        pool._storage.store.side_effect = store_all_but_y  # type: ignore[attr-defined]
         try:
-            call_count = {"n": 0}
-
-            def store(data: bytes, bucket: str, mime: str, metadata: dict) -> MagicMock:
-                call_count["n"] += 1
-                if call_count["n"] == 1:
-                    msg = "first store fails"
-                    raise RuntimeError(msg)
-                ref = MagicMock()
-                ref.content_hash = "hash-ok"
-                ref.bucket = bucket
-                ref.key = "k"
-                ref.size = len(data)
-                return ref
-
-            pool._storage.store.side_effect = store  # type: ignore[attr-defined]
-
-            artifacts = [
-                Artifact(name="a", mime="image/png", data=b"x"),
-                Artifact(name="b", mime="image/png", data=b"y"),
-            ]
-            refs = pool._store_artifacts_parallel(artifacts, "t", "s", "p", "1.0")
-            # At least one survivor — the order isn't deterministic, but exactly
-            # one upload should succeed.
-            assert refs == ["hash-ok"]
+            artifacts = [Artifact(name=n, mime="image/png", data=n.encode()) for n in ("x", "y", "z")]
+            with pytest.raises(ConnectionError, match="bucket is gone"):
+                pool._store_artifacts_parallel(artifacts, "t", "s", "p", "1.0")
+            pool._producer.publish_artifact_stored.assert_not_called()  # type: ignore[attr-defined]
         finally:
             pool._executor.shutdown(wait=True, cancel_futures=True)
 
-    def test_sequential_store_continues_on_individual_failure(self) -> None:
-        pool = self._make_pool(artifact_upload_workers=0)
-        try:
-            results = [RuntimeError("nope"), MagicMock(content_hash="ok", bucket="b", key="k", size=2)]
-
-            def store(data: bytes, bucket: str, mime: str, metadata: dict) -> MagicMock:
-                outcome = results.pop(0)
-                if isinstance(outcome, BaseException):
-                    raise outcome
-                return outcome
-
-            pool._storage.store.side_effect = store  # type: ignore[attr-defined]
-
-            artifacts = [
-                Artifact(name="a", mime="image/png", data=b"x"),
-                Artifact(name="b", mime="image/png", data=b"y"),
-            ]
-            refs = pool._store_artifacts_parallel(artifacts, "t", "s", "p", "1.0")
-            assert refs == ["ok"]
-        finally:
-            pool._executor.shutdown(wait=True, cancel_futures=True)
-
-    def test_store_single_artifact_publishes_artifact_stored_event(self) -> None:
-        pool = self._make_pool()
+    @pytest.mark.parametrize("artifact_upload_workers", [0, 2])
+    def test_every_stored_artifact_is_announced(self, artifact_upload_workers: int) -> None:
+        pool = self._make_pool(artifact_upload_workers=artifact_upload_workers)
         try:
             artifact = Artifact(name="a", mime="image/png", data=b"data")
-            result = pool._store_single_artifact(
-                artifact=artifact,
-                data=b"data",
-                task_id="t-1",
-                source_id="src",
-                processor_name="proc",
-                processor_version="1.0",
-            )
+            refs = pool._store_artifacts_parallel([artifact], "t-1", "src", "proc", "1.0")
 
-            assert result == "hash-4"
+            assert refs == ["hash-4"]
             pool._producer.publish_artifact_stored.assert_called_once()  # type: ignore[attr-defined]
             kwargs = pool._producer.publish_artifact_stored.call_args.kwargs  # type: ignore[attr-defined]
             assert kwargs["content_hash"] == "hash-4"
@@ -582,6 +544,59 @@ class TestProcessJobEvent:
             assert kwargs["error_type"] == "RuntimeError"
             assert "algo died" in kwargs["error"]
             pool._producer.publish_job_completed.assert_not_called()  # type: ignore[attr-defined]
+        finally:
+            pool._executor.shutdown(wait=True, cancel_futures=True)
+
+    @pytest.mark.req("AC-TASK-2.1")
+    @pytest.mark.parametrize(
+        ("raised", "error_type"),
+        [
+            (AssertionError(), "AssertionError"),
+            (MemoryError(), "MemoryError"),
+            (SystemExit(1), "SystemExit"),
+            (ZeroDivisionError("division by zero"), "ZeroDivisionError"),
+        ],
+    )
+    def test_any_exception_fails_the_task_with_its_own_type(
+        self,
+        tmp_path: Path,
+        raised: BaseException,
+        error_type: str,
+    ) -> None:
+        f = tmp_path / "i.png"
+        f.write_bytes(b"img")
+        pool, _proc = self._build_pool(algo_error=raised)
+        try:
+            pool._process_job_event(MagicMock(), _make_job_event(path=str(f)), worker_id=0)
+
+            pool._producer.publish_job_completed.assert_not_called()  # type: ignore[attr-defined]
+            kwargs = pool._producer.publish_job_failed.call_args.kwargs  # type: ignore[attr-defined]
+            assert kwargs["error_type"] == error_type
+            assert kwargs["error"], "a failure without a message still has to say what happened"
+        finally:
+            pool._executor.shutdown(wait=True, cancel_futures=True)
+
+    @pytest.mark.req("AC-TASK-2.2")
+    @pytest.mark.parametrize("artifact_upload_workers", [0, 2])
+    def test_task_fails_when_an_artifact_cannot_be_stored(
+        self,
+        tmp_path: Path,
+        artifact_upload_workers: int,
+    ) -> None:
+        f = tmp_path / "i.png"
+        f.write_bytes(b"img")
+        artifact = Artifact(name="overlay", mime="image/png", data=b"png-bytes")
+        pool, _proc = self._build_pool(algo_result=ProcessorResult(artifacts=(artifact,)))
+        pool._artifact_upload_workers = artifact_upload_workers
+        pool._storage.store.side_effect = ConnectionError("storage is down")  # type: ignore[attr-defined]
+        try:
+            pool._process_job_event(MagicMock(), _make_job_event(path=str(f)), worker_id=0)
+
+            pool._producer.publish_result_produced.assert_not_called()  # type: ignore[attr-defined]
+            pool._producer.publish_job_completed.assert_not_called()  # type: ignore[attr-defined]
+            kwargs = pool._producer.publish_job_failed.call_args.kwargs  # type: ignore[attr-defined]
+            assert kwargs["error_type"] == "ConnectionError"
+            assert kwargs["error"] == "storage is down"
         finally:
             pool._executor.shutdown(wait=True, cancel_futures=True)
 

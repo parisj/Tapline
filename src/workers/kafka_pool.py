@@ -7,9 +7,9 @@ Performance tuning via batch commits, I/O executor, and parallel uploads.
 from __future__ import annotations
 
 import threading
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from src.domain.evaluation import AggregationType
 from src.domain.events import EventType
@@ -27,7 +27,9 @@ from src.workers.offload import ExecutionContext, LocalWorkerStrategy
 if TYPE_CHECKING:
     from src.dispatch.dispatcher import Dispatcher, DispatchPlan
     from src.domain.events import EventEnvelope
+    from src.domain.results import Artifact
     from src.storage.minio_service import MinioStorageService
+    from src.storage.models import ObjectRef
     from src.streaming.config import KafkaConfig
     from src.streaming.consumer import EventConsumer
     from src.streaming.producer import EventProducer
@@ -284,8 +286,8 @@ class KafkaWorkerPool:
                 if is_slow_job:
                     consumer.resume_current()
 
-            if exec_result.error:
-                raise RuntimeError(exec_result.error)
+            if exec_result.error is not None:
+                raise exec_result.error
 
             result = exec_result.result
 
@@ -362,7 +364,8 @@ class KafkaWorkerPool:
                 exec_result.duration_ms,
             )
 
-        except Exception as e:
+        # SystemExit comes from a processor that called sys.exit()
+        except (Exception, SystemExit) as e:
             logger.exception(
                 "Worker %d failed job %s: %s",
                 worker_id,
@@ -375,7 +378,7 @@ class KafkaWorkerPool:
             self._producer.publish_job_failed(
                 source_id=source_id,
                 task_id=job.task_id,
-                error=str(e),
+                error=str(e) or repr(e),
                 processor_name=processor_name,
                 processor_version=processor_version,
                 error_type=error_type,
@@ -414,13 +417,16 @@ class KafkaWorkerPool:
 
     def _store_artifacts_parallel(
         self,
-        artifacts: list[Any],
+        artifacts: list[Artifact],
         task_id: str,
         source_id: str,
         processor_name: str,
         processor_version: str,
     ) -> list[str]:
-        """Store artifacts to MinIO in parallel.
+        """Store artifacts to MinIO and announce each one, in the order given.
+
+        Uploads run in parallel unless the pool has no upload workers. If one of them fails, its exception is raised
+        and nothing is announced: a task without its artifacts is a failed task.
 
         Args:
             artifacts: List of Artifact objects to store
@@ -433,122 +439,39 @@ class KafkaWorkerPool:
             List of content hashes for stored artifacts
 
         """
-        if not artifacts:
-            return []
-
-        # Filter artifacts with data
         to_store = [(a, a.data) for a in artifacts if a.data]
         if not to_store:
             return []
 
-        # If no parallel workers configured, use sequential storage
-        if self._artifact_upload_workers == 0:
-            return self._store_artifacts_sequential(
-                to_store,
-                task_id,
-                source_id,
-                processor_name,
-                processor_version,
+        def upload(item: tuple[Artifact, bytes]) -> ObjectRef:
+            artifact, data = item
+            return self._storage.store(
+                data=data,
+                bucket=self._storage.buckets["artifacts"],
+                mime=artifact.mime,
+                metadata={
+                    "task_id": task_id,
+                    "name": artifact.name,
+                    "processor_name": processor_name,
+                    "processor_version": processor_version,
+                },
             )
 
-        artifact_refs: list[str] = []
-        with ThreadPoolExecutor(max_workers=self._artifact_upload_workers) as executor:
-            futures = {}
-            for artifact, data in to_store:
-                future = executor.submit(
-                    self._store_single_artifact,
-                    artifact,
-                    data,
-                    task_id,
-                    source_id,
-                    processor_name,
-                    processor_version,
-                )
-                futures[future] = artifact
+        if self._artifact_upload_workers == 0:
+            stored = [upload(item) for item in to_store]
+        else:
+            with ThreadPoolExecutor(max_workers=self._artifact_upload_workers) as executor:
+                stored = list(executor.map(upload, to_store))
 
-            for future in as_completed(futures):
-                try:
-                    content_hash = future.result()
-                    if content_hash:
-                        artifact_refs.append(content_hash)
-                except Exception as e:
-                    artifact = futures[future]
-                    logger.warning(
-                        "Failed to store artifact %s for job %s: %s",
-                        artifact.name,
-                        task_id,
-                        e,
-                    )
+        for (artifact, _), obj_ref in zip(to_store, stored, strict=True):
+            self._producer.publish_artifact_stored(
+                source_id=source_id,
+                content_hash=obj_ref.content_hash,
+                bucket=obj_ref.bucket,
+                key=obj_ref.key,
+                size=obj_ref.size,
+                mime=artifact.mime,
+                source_task_id=task_id,
+            )
 
-        return artifact_refs
-
-    def _store_artifacts_sequential(
-        self,
-        to_store: list[tuple[Any, bytes]],
-        task_id: str,
-        source_id: str,
-        processor_name: str,
-        processor_version: str,
-    ) -> list[str]:
-        """Store artifacts sequentially (fallback when parallel disabled)."""
-        artifact_refs: list[str] = []
-        for artifact, data in to_store:
-            try:
-                content_hash = self._store_single_artifact(
-                    artifact,
-                    data,
-                    task_id,
-                    source_id,
-                    processor_name,
-                    processor_version,
-                )
-                if content_hash:
-                    artifact_refs.append(content_hash)
-            except Exception as e:
-                logger.warning(
-                    "Failed to store artifact %s for job %s: %s",
-                    artifact.name,
-                    task_id,
-                    e,
-                )
-        return artifact_refs
-
-    def _store_single_artifact(
-        self,
-        artifact: Any,
-        data: bytes,
-        task_id: str,
-        source_id: str,
-        processor_name: str,
-        processor_version: str,
-    ) -> str | None:
-        """Store a single artifact to MinIO and publish event.
-
-        Returns:
-            Content hash if successful, None otherwise
-
-        """
-        obj_ref = self._storage.store(
-            data=data,
-            bucket=self._storage.buckets["artifacts"],
-            mime=artifact.mime,
-            metadata={
-                "task_id": task_id,
-                "name": artifact.name,
-                "processor_name": processor_name,
-                "processor_version": processor_version,
-            },
-        )
-
-        # Publish ARTIFACT_STORED event
-        self._producer.publish_artifact_stored(
-            source_id=source_id,
-            content_hash=obj_ref.content_hash,
-            bucket=obj_ref.bucket,
-            key=obj_ref.key,
-            size=obj_ref.size,
-            mime=artifact.mime,
-            source_task_id=task_id,
-        )
-
-        return obj_ref.content_hash
+        return [obj_ref.content_hash for obj_ref in stored]
