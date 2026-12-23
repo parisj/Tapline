@@ -19,7 +19,7 @@ dashboard.
 <p>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png">
-  <img src="docs/screenshots/overview.png" alt="The overview: figures of the last hour, and the pipeline as a graph from directory to processor to latest result" width="100%">
+  <img src="docs/screenshots/overview.png" alt="The overview: figures of the last hour, and one line per folder with its processor, its files over time and its latest result" width="100%">
 </picture>
 </p>
 
@@ -107,7 +107,7 @@ settings = "algorithms/brightness.toml"
 dark_below = 60
 ```
 
-That is all. The processor is a node in the graph, `dark.png` can be seen for every task, and `brightness` has a
+That is all. The folder and the processor have a line on the overview, `dark.png` can be seen for every task, and `brightness` has a
 distribution. The flags say how a measurement is summed up:
 
 | Flag | For | Shown as |

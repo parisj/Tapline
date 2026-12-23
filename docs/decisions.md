@@ -49,6 +49,5 @@ data the tests use. Logged by the builder.
 
 Supersedes the look of D-2026-12-23-05, not its goals. The owner rejected two designs: the first as monotone, the
 second, colourful with rounded cards and a decorated river, as unprofessional. The direction is that of tools for
-engineers, with Flow Engineering as the owner's reference: a navigation at the side, panes divided by hairlines, the
-pipeline as an exact graph, small type, and colour only as a marker. The logo is the symbol of a tee fitting, the way
-a tap on a line is drawn in piping diagrams.
+engineers, with Flow Engineering as the owner's reference: a navigation at the side, panes divided by hairlines, one
+aligned line per folder and processor, and colour only as a marker. The logo is not decided yet.

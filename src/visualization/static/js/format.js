@@ -58,4 +58,7 @@ export const clock = (seconds) =>
 /** The start of a long id. The full id stays in the title of the element. */
 export const shortId = (id) => id.slice(0, 10);
 
+/** All files that were worked on, or null when one part is unknown. */
+export const worked = ({ completed, failed }) => (typeof completed === "number" && typeof failed === "number" ? completed + failed : null);
+
 export const plural = (value, noun) => `${count(value)} ${noun}${value === 1 ? "" : "s"}`;

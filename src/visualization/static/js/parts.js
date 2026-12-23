@@ -65,7 +65,7 @@ export const figures = (items) =>
 
 /** columns: [{ name, cell(row), num?, wide? }]. A wide column is left out on narrow screens. */
 export function table(label, columns, rows) {
-  const style = ({ num, wide }) => [num && "num", wide && "wide"].filter(Boolean).join(" ") || null;
+  const style = ({ num, wide, style: own }) => [num && "num", wide && "wide", own].filter(Boolean).join(" ") || null;
   return h(
     "div",
     { class: "scroll", role: "region", "aria-label": label, tabindex: "0" },

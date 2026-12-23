@@ -30,10 +30,10 @@
 
   --sans: Geist, system-ui, sans-serif;
   --mono: "Geist Mono", ui-monospace, monospace;
-  --label: 0.75rem;
-  --body: 0.8125rem;
-  --title: 0.9375rem;
-  --figure: 1.75rem;
+  --label: 0.8125rem;
+  --body: 0.9375rem;
+  --title: 1.125rem;
+  --figure: 2.125rem;
 
   --s1: 0.25rem;
   --s2: 0.5rem;

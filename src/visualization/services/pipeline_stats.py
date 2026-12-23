@@ -24,6 +24,7 @@ _MIN_STEP_SECONDS = 60
 
 
 Point = dict[str, float | None]
+Streams = dict[str, list[float | None]]
 
 
 class Prometheus(Protocol):
@@ -86,12 +87,14 @@ class PipelineStats:
         reason = self._reason_for_no_data(seconds)
         stats = ProcessorStats(None, None, None)
         series: list[Point] = []
-        streams: dict[str, list[float | None]] = {}
+        step = max(_MIN_STEP_SECONDS, seconds // _SERIES_STEPS)
+        streams: Streams = {}
+        failures: Streams = {}
         processors = None
         if reason is None:
             stats = self._total(seconds)
             processors = self._by_processor(seconds)
-            series, streams = self._series(seconds, time.time() if now is None else now)
+            series, streams, failures = self._series(seconds, step, time.time() if now is None else now)
         return {
             "available": reason is None,
             "reason": reason,
@@ -100,7 +103,9 @@ class PipelineStats:
             "success_rate": stats.success_rate,
             "duration_ms": stats.duration_ms,
             "series": series,
+            "step": step,
             "streams": streams,
+            "failures": failures,
             "processors": processors,
         }
 
@@ -149,22 +154,26 @@ class PipelineStats:
             return None
         return {row["metric"].get("processor_name", "unknown"): _number(row["value"][1]) for row in rows}
 
-    def _series(self, seconds: int, now: float) -> tuple[list[Point], dict[str, list[float | None]]]:
-        """Return tasks per minute for every step, in total and completed per processor.
+    def _series(self, seconds: int, step: int, now: float) -> tuple[list[Point], Streams, Streams]:
+        """Return tasks per minute for every step: in total, and completed and failed per processor.
 
         A step nobody reported on is None and not zero.
         """
-        step = max(_MIN_STEP_SECONDS, seconds // _SERIES_STEPS)
-        times = range(int(now) - seconds, int(now) + 1, step)
+        # Each point stands for the step that ends there, so the points cover exactly the range of the figures.
+        times = range(int(now) - seconds + step, int(now) + 1, step)
         reporting = f"0 * {_was_up(step)}"
         completed = self._per_minute(f"sum({count_in_window(_COMPLETED, step)}) or {reporting}", times).get("", {})
         failed = self._per_minute(f"sum({count_in_window(_FAILED, step)}) or {reporting}", times).get("", {})
-        streams = self._per_minute(f"sum by (processor_name) ({count_in_window(_COMPLETED, step)})", times)
         points: list[Point] = [{"time": at, "completed": completed.get(at), "failed": failed.get(at)} for at in times]
-        # A processor without a series at a step did nothing there, provided the pipeline reported at all.
-        return points, {
-            name: [values.get(at, 0.0 if at in completed else None) for at in times] for name, values in streams.items()
-        }
+
+        def by_processor(metric: str, reported: dict[float, float]) -> Streams:
+            rows = self._per_minute(f"sum by (processor_name) ({count_in_window(metric, step)})", times)
+            # A processor without a value at a step did nothing there, provided the pipeline reported at all.
+            return {
+                name: [values.get(at, 0.0 if at in reported else None) for at in times] for name, values in rows.items()
+            }
+
+        return points, by_processor(_COMPLETED, completed), by_processor(_FAILED, failed)
 
     def _per_minute(self, promql: str, times: range) -> dict[str, dict[float, float]]:
         """Evaluate the query at every step and return the results by processor name."""

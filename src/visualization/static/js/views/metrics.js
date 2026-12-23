@@ -56,7 +56,7 @@ function list(result, params) {
             [
               { name: "Metric", cell: (metric) => link("metrics", open(metric), breakable(metric.metric_name)) },
               { name: "Processor", cell: (metric) => key(metric.processor_name) },
-              { name: "Mean per minute", wide: true, cell: (metric) => h("span", { class: streamOf(metric.processor_name) }, sparkline(metric.trend, `Course of ${metric.metric_name}`)) },
+              { name: "Mean over time", wide: true, cell: (metric) => h("span", { class: streamOf(metric.processor_name) }, sparkline(metric.trend, `Course of ${metric.metric_name}`)) },
               { name: "Values", num: true, wide: true, cell: (metric) => count(metric.count) },
               { name: "Mean", num: true, cell: (metric) => number(metric.avg) },
               { name: "Min", num: true, wide: true, cell: (metric) => number(metric.min) },

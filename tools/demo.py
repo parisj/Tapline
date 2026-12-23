@@ -11,10 +11,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import math
+import random
 import time
 from datetime import UTC, datetime
-from functools import partial
+from functools import lru_cache, partial
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
@@ -40,7 +40,7 @@ if TYPE_CHECKING:
 
 STATES = ("data", "empty", "down")
 PROCESSORS = ("blob_detection", "edge_detection", "image_quality", "histogram_analysis", "contour_analysis")
-_FAILED = {"edge_detection": 3}
+_SECONDS_PER_FILE = dict(zip(PROCESSORS, (0.018, 0.043, 0.007, 0.061, 0.24), strict=True))
 _MINUTE = 60
 
 
@@ -89,17 +89,34 @@ class DemoStorage:
         return {"content_type": item.content_type, "metadata": {}} if item else None
 
 
+@lru_cache(maxsize=20_000)
+def _files(name: str, minute: int) -> tuple[int, int]:
+    """How many files a processor completed and failed in a minute. Each folder has a habit of its own."""
+    chance = random.Random(f"{name} {minute}")  # nosec B311
+    of_hour = minute % 60
+    completed = {
+        "blob_detection": chance.choice((0, 1, 1, 2, 2, 3)),  # a camera that never stops
+        "edge_detection": chance.choice((0, 0, 1, 1, 2)),
+        "image_quality": chance.randint(6, 9) if of_hour % 15 < 2 else 0,  # a batch every quarter of an hour
+        "histogram_analysis": chance.choice((2, 3, 4)) if of_hour < 25 else 0,  # half an hour of work
+        "contour_analysis": chance.choice((0, 0, 0, 0, 0, 0, 1)),  # now and then
+    }[name]
+    failed = chance.choice((1, 2)) if name == "edge_detection" and 38 <= of_hour < 41 else 0
+    return completed, failed
+
+
 class DemoPrometheus:
-    """Answers the queries of PipelineStats with a steady load and one short burst of failures."""
+    """Answers the queries of PipelineStats from the habits of the demo folders."""
 
     def __init__(self, state: str) -> None:
         self._state = state
 
     def query(self, promql: str) -> PrometheusQueryResult:
-        if promql.startswith("count_over_time"):
+        if promql.startswith("(max("):
             return self._answer([{"metric": {}, "value": [0, "1"]}])
         window = int(promql.rsplit("[", 1)[1].split("s]")[0])
-        amounts = {name: self._amount(promql, name, window) for name in PROCESSORS}
+        now = int(time.time())
+        amounts = {name: self._amount(promql, name, now - window, now) for name in PROCESSORS}
         if "by (processor_name)" in promql:
             rows = [{"metric": {"processor_name": name}, "value": [0, str(value)]} for name, value in amounts.items()]
         else:
@@ -108,33 +125,25 @@ class DemoPrometheus:
 
     def query_range(self, promql: str, start: str, end: str, step: str = "60") -> PrometheusQueryResult:
         width = int(step)
-        if "by (processor_name)" in promql:
-            return self._answer([self._stream(name, range(int(start), int(end) + 1, width)) for name in PROCESSORS])
         times = range(int(start), int(end) + 1, width)
-        values = []
-        for i, at in enumerate(times):
-            load = 6 + 3 * math.sin(i / 7) + 1.5 * math.sin(i / 2.3)
-            burst = 1.5 if len(times) * 0.6 < i < len(times) * 0.6 + 4 else 0
-            value = burst if "failed" in promql else load
-            values.append([at, str(value * width / _MINUTE)])
-        return self._answer([{"metric": {}, "values": values}])
+
+        def values(names: tuple[str, ...]) -> list[list[Any]]:
+            return [[at, str(sum(self._amount(promql, name, at - width, at) for name in names))] for at in times]
+
+        if "by (processor_name)" in promql:
+            return self._answer(
+                [{"metric": {"processor_name": name}, "values": values((name,))} for name in PROCESSORS]
+            )
+        return self._answer([{"metric": {}, "values": values(PROCESSORS)}])
 
     @staticmethod
-    def _stream(name: str, times: range) -> dict[str, Any]:
-        """Each processor has its own rhythm. Together they are about the total."""
-        place = PROCESSORS.index(name)
-        share = (place + 3) / sum(range(3, 3 + len(PROCESSORS)))
-        rhythm = [1 + 0.45 * math.sin(i / (3 + place) + place * 2) for i in range(len(times))]
-        values = [[at, str(7 * share * beat * times.step / _MINUTE)] for at, beat in zip(times, rhythm, strict=True)]
-        return {"metric": {"processor_name": name}, "values": values}
-
-    @staticmethod
-    def _amount(promql: str, name: str, window: int) -> float:
-        completed = (PROCESSORS.index(name) + 3) * window / _MINUTE / 4
+    def _amount(promql: str, name: str, start: int, end: int) -> float:
+        done = [_files(name, minute) for minute in range(start // _MINUTE, end // _MINUTE)]
+        completed, failed = (sum(column) for column in zip(*done, strict=True)) if done else (0, 0)
         if "failed" in promql:
-            return _FAILED.get(name, 0)
+            return failed
         if "seconds_sum" in promql:
-            return completed * 0.02 * (PROCESSORS.index(name) + 1)
+            return completed * _SECONDS_PER_FILE[name]
         return completed
 
     def _answer(self, rows: list[dict[str, Any]]) -> PrometheusQueryResult:

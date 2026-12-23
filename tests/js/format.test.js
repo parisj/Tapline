@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { UNKNOWN, ago, axis, bytes, count, duration, number, percent } from "../../src/visualization/static/js/format.js";
+import { UNKNOWN, ago, axis, bytes, count, duration, number, percent, worked } from "../../src/visualization/static/js/format.js";
 
 test("a missing value is a dash and never zero [AC-UI-1.1]", () => {
   for (const format of [ago, bytes, count, duration, number, percent]) {
@@ -64,4 +64,10 @@ test("axis labels tell neighbouring ticks apart", () => {
   assert.deepEqual([1000.1, 1000.2].map(axis([1000.1, 1000.2])), ["1,000.1", "1,000.2"]);
   assert.deepEqual([0, 50].map(axis([0, 50])), ["0", "50"]);
   assert.deepEqual([0, 0.02].map(axis([0, 0.02])), ["0.00", "0.02"]);
+});
+
+test("files include the failed ones, and are unknown when a part is [AC-UI-1.1]", () => {
+  assert.equal(worked({ completed: 41, failed: 4 }), 45);
+  assert.equal(worked({ completed: 41, failed: null }), null);
+  assert.equal(worked({}), null);
 });

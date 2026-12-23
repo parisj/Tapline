@@ -100,23 +100,23 @@ def ranges(completed: list | None, failed: list | None) -> dict[str, list]:
 
 
 def test_series_is_tasks_per_minute() -> None:
-    prometheus = FakePrometheus(ranges([[0, "4"], [120, "8"]], [[0, "0"], [120, "2"]]))
+    prometheus = FakePrometheus(ranges([[120, "4"], [240, "8"]], [[120, "0"], [240, "2"]]))
 
     series = PipelineStats(prometheus).overview(7200, now=7200)["series"]
 
     # 7200 s in 60 steps: 120 s per step, so 4 tasks in a step are 2 per minute.
-    assert len(series) == 61
+    assert len(series) == 60
     assert series[:2] == [
-        {"time": 0, "completed": 2.0, "failed": 0.0},
-        {"time": 120, "completed": 4.0, "failed": 1.0},
+        {"time": 120, "completed": 2.0, "failed": 0.0},
+        {"time": 240, "completed": 4.0, "failed": 1.0},
     ]
 
 
 def test_streams_share_the_time_axis_and_tell_idle_from_unknown() -> None:
     prometheus = FakePrometheus(
         {
-            "range sum by (processor_name)": [{"metric": {"processor_name": "blob"}, "values": [[120, "8"]]}],
-            **ranges([[0, "0"], [120, "8"]], [[0, "0"], [120, "0"]]),
+            "range sum by (processor_name)": [{"metric": {"processor_name": "blob"}, "values": [[240, "8"]]}],
+            **ranges([[120, "0"], [240, "8"]], [[120, "0"], [240, "0"]]),
         },
     )
 
@@ -125,9 +125,20 @@ def test_streams_share_the_time_axis_and_tell_idle_from_unknown() -> None:
     assert streams["blob"][:3] == [0.0, 4.0, None]  # idle, 8 tasks in 2 minutes, nobody reported
 
 
+def test_failures_are_kept_per_processor() -> None:
+    failed = [{"metric": {"processor_name": "edge"}, "values": [[240, "2"]]}]
+    by_processor = "range sum by (processor_name) (((increase(tapline_tasks_failed_total"
+    prometheus = FakePrometheus({by_processor: failed, **ranges([[120, "0"], [240, "8"]], [[120, "0"], [240, "2"]])})
+
+    overview = PipelineStats(prometheus).overview(7200, now=7200)
+
+    assert overview["step"] == 120
+    assert overview["failures"]["edge"][:3] == [0.0, 1.0, None]
+
+
 @pytest.mark.req("AC-UI-1.1")
 def test_steps_without_a_report_are_unknown_in_the_series() -> None:
-    prometheus = FakePrometheus(ranges([[0, "4"], [240, "4"]], None))
+    prometheus = FakePrometheus(ranges([[120, "4"], [360, "4"]], None))
 
     series = PipelineStats(prometheus).overview(7200, now=7200)["series"]
 

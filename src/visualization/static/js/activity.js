@@ -1,0 +1,53 @@
+/** What a processor did over time: one bar per step, as high as the number of files, failures in red on top. */
+
+import { h, svg } from "./dom.js";
+import { clock, count, plural } from "./format.js";
+
+const HEIGHT = 40;
+const LOWEST = 3; // a single file stays visible next to a hundred
+
+/** Files per step from rates per minute. rates: null where nothing was recorded. */
+export function filesPerStep(completed, failed, seconds) {
+  const files = (rate) => Math.round(((rate ?? 0) * seconds) / 60);
+  return completed.map((rate, i) => (rate === null ? null : { completed: files(rate), failed: files(failed?.[i]) }));
+}
+
+/** The highest bar of all processors. They share it, so that heights can be compared between rows. */
+export const highest = (rows) => Math.max(1, ...rows.flat().map((step) => (step ? step.completed + step.failed : 0)));
+
+export function activity(steps, { times, seconds, top, label }) {
+  const width = steps.length * 4;
+  const tall = (files) => (files === 0 ? 0 : Math.max(LOWEST, (files / top) * (HEIGHT - 1)));
+  const total = steps.reduce((sum, step) => sum + (step ? step.completed + step.failed : 0), 0);
+  return svg(
+    "svg",
+    { class: "activity", viewBox: `0 0 ${width} ${HEIGHT}`, preserveAspectRatio: "none", role: "img", "aria-label": `${label}: ${plural(total, "file")}` },
+    steps.map((step, i) => {
+      if (!step) return null;
+      const x = i * 4;
+      const failed = tall(step.failed);
+      const completed = tall(step.completed);
+      const until = clock(times[i]);
+      const from = clock(times[i] - seconds);
+      return svg(
+        "g",
+        null,
+        svg("title", null, `${from} to ${until}: ${plural(step.completed, "file")}${step.failed ? `, ${count(step.failed)} failed` : ""}`),
+        svg("rect", { class: "touch", x, y: 0, width: 4, height: HEIGHT }),
+        svg("rect", { class: "base", x, y: HEIGHT - 1, width: 4, height: 1 }),
+        completed > 0 && svg("rect", { class: "done", x: x + 0.5, y: HEIGHT - completed, width: 3, height: completed }),
+        failed > 0 && svg("rect", { class: "failed", x: x + 0.5, y: HEIGHT - completed - failed, width: 3, height: failed }),
+      );
+    }),
+  );
+}
+
+/** Says what a column of bars shows: the time it covers, and what the highest bar stands for. */
+export const activityHeading = (times, seconds, top) =>
+  h(
+    "span",
+    { class: "scale" },
+    h("span", null, seconds === 60 ? "Files per minute" : `Files per ${seconds / 60} minutes`, `, highest bar ${count(top)}`),
+    h("span", null, clock(times[0] - seconds)),
+    h("span", null, clock(times.at(-1))),
+  );

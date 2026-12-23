@@ -3,8 +3,8 @@
 import { artifactPath, failure, get } from "../api.js";
 import { columns } from "../charts.js";
 import { h } from "../dom.js";
-import { clock, count, duration, percent, plural, shortId } from "../format.js";
-import { graph } from "../graph.js";
+import { clock, count, duration, percent, plural, shortId, worked } from "../format.js";
+import { folders } from "../folders.js";
 import { INCOMPLETE, MISSING, block, choice, empty, figures, heading, link, loading, notice, processor, table, when } from "../parts.js";
 import { address } from "../router.js";
 import { streamOf } from "../streams.js";
@@ -30,20 +30,20 @@ export function render({ stats, tasks }, { range = "1h" }) {
 
 function pipeline(result, tasks) {
   const stats = result.data ?? {};
-  const { series = [], streams = {}, processors = [] } = stats;
+  const { series = [], streams = {}, failures = {}, processors = [], step } = stats;
   const reason = result.ok ? MISSING[stats.reason] : failure(result, "The figures are");
   const partly = stats.available && ([stats.completed, stats.failed].includes(null) || series.some((point) => point.completed !== null && point.failed === null));
   return [
     reason && notice(reason),
     partly && notice("Some figures could not be read from Prometheus."),
     figures([
-      ["Completed", count(stats.completed)],
+      ["Files", count(worked(stats))],
       ["Failed", count(stats.failed), stats.failed > 0 && "danger"],
       ["Success rate", percent(stats.success_rate)],
-      ["Mean duration", duration(stats.duration_ms)],
+      ["Time per file", duration(stats.duration_ms)],
     ]),
-    processors.length > 0 && graph(processors, streams, latestOf(tasks)),
-    series.length > 0 && block("Tasks per minute", throughput(series, streams, processors)),
+    processors.length > 0 && folders({ processors, series, streams, failures, step }, latestOf(tasks)),
+    series.length > 0 && block("All files per minute", throughput(series, streams, processors)),
   ];
 }
 
@@ -56,7 +56,7 @@ function throughput(series, streams, processors) {
   // Unknown failures are said above the chart. They must not empty every column, and must not be drawn as 0 either.
   const known = failed.some((value) => value !== null) ? [{ name: "failed", stream: "lost", values: failed }] : [];
   return columns({
-    label: "Tasks per minute",
+    label: "All files per minute",
     x: series.map((point) => point.time),
     xName: "Time",
     series: [...completed, ...known],

@@ -23,8 +23,8 @@ def test_unreachable_services_show_unknown_figures(open_page) -> None:
     page = open_page("#/overview", state="down")
 
     assert page.locator(".figures dd").all_inner_texts() == [UNKNOWN] * 4
-    expect(page.locator(".facts")).to_have_text([f"{UNKNOWN} completed{UNKNOWN} failed{UNKNOWN}"] * 5)
-    expect(page.locator(".result")).to_have_text(["Unknown"] * 5)
+    expect(page.locator(".folders .when")).to_have_text(["Files over time", *[UNKNOWN] * 5])
+    expect(page.locator(".folders td.latest")).to_have_text(["Unknown"] * 5)
     expect(page.get_by_text("Prometheus does not answer")).to_be_visible()
     expect(page.locator("#health")).to_have_text("3 services are down")
 
@@ -53,25 +53,47 @@ def test_metric_without_numbers_shows_no_statistics(open_page) -> None:
     expect(page.locator(".figures dt")).to_have_text(["Values"])
 
 
-def test_graph_shows_each_processor_and_leads_to_its_tasks(open_page) -> None:
+def test_a_line_leads_from_the_folder_to_the_processor_and_what_it_did(open_page) -> None:
     page = open_page("#/overview")
-    expect(page.locator(".node.directory")).to_have_count(5)
-    expect(page.locator(".wires path")).to_have_count(10)
-    failing = page.locator(".node.processor").filter(has_text="edge_detection")
-    expect(failing).to_contain_text("60 completed")
-    expect(failing).to_contain_text("3 failed")
-    expect(failing).to_have_class(re.compile("stream-2"))  # the colour of its place in the configuration
+    lines = page.locator(".folders tbody tr")
+    expect(lines).to_have_count(5)
+    line = lines.filter(has_text="edge_detection")
+    expect(line.locator(".folder")).to_have_text("input/edge_detection")
+    expect(line).to_have_class(re.compile("stream-2"))  # the colour of its place in the configuration
 
-    failing.focus()
+    def number(name: str) -> int:
+        return int(re.sub(r"\D", "", line.locator(".num").filter(has_text=name).inner_text().split()[0]))
+
+    drawn = line.locator(".activity title").all_text_contents()
+    files = sum(int(re.search(r": (\d+) file", title)[1]) for title in drawn)
+    failed = sum(int(found[1]) for title in drawn if (found := re.search(r"(\d+) failed", title)))
+    assert failed == number("failed") > 0
+    assert files + failed == number("files")  # the bars add up to the figure
+
+    line.get_by_role("link", name="edge_detection").focus()
     page.keyboard.press("Enter")
 
     page.wait_for_url("**/#/tasks?processor=edge_detection")
     expect(page.locator("#sources [aria-current]")).to_have_text("edge_detection")
 
 
+def test_bars_share_one_scale(open_page) -> None:
+    page = open_page("#/overview")
+    top = int(re.search(r"highest bar (\d+)", page.locator(".scale").inner_text())[1])
+
+    heights = page.locator(".folders tbody tr").evaluate_all(
+        """(rows) => rows.map((row) =>
+             Math.max(...[...row.querySelectorAll('.done')].map((bar) => +bar.getAttribute('height'))))""",
+    )
+
+    assert top >= 6
+    assert max(heights) == 39  # the fullest minute of the busiest processor
+    assert min(heights) < 10
+
+
 def test_latest_result_is_shown_as_a_picture(open_page) -> None:
     page = open_page("#/overview")
-    first = page.locator(".result img").first
+    first = page.locator(".latest img").first
 
     expect(first).to_have_js_property("complete", value=True)
     assert first.evaluate("(image) => image.naturalWidth") == 360
@@ -299,8 +321,12 @@ def test_the_line_breaks_where_nothing_was_recorded(open_page) -> None:
 
     page = open_page("#/overview", prepare=lambda page: answer_with(page, "**/api/overview?*", forget))
 
-    # Five processors at 61 steps, of which 10 are unknown.
-    expect(page.locator(".chart .bar")).to_have_count(5 * (61 - 10))
+    # The chart has no column and a folder has no baseline where nothing was recorded.
+    expect(page.locator(".folders tbody tr").first.locator(".base")).to_have_count(60 - 10)
+    columns = page.locator(".chart .bar").evaluate_all(
+        "(bars) => new Set(bars.map((bar) => bar.getAttribute('x'))).size"
+    )
+    assert columns <= 60 - 10
     expect(page.get_by_text("Some figures could not be read")).to_be_visible()
 
 

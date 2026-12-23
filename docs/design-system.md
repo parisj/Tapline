@@ -6,16 +6,18 @@ them. See it with `pixi run demo`.
 
 ## Principles
 
-1. **Show the system.** The overview is the pipeline itself: directories, processors and results, connected the way
-   they are configured.
-2. **Colour is a marker.** A processor has a small square of its own colour, the same on every page, and its lines and
+1. **A line reads like a sentence.** From this folder, to this processor, this many files, then and then, with this
+   result. What belongs together is on one line, and what is compared is in one column.
+2. **Every mark means something.** A bar is a stretch of time, its height is a number of files, red is failures, and all
+   bars share one scale that is written above them. No curves without a unit.
+3. **Colour is a marker.** A processor has a small square of its own colour, the same on every page, and its lines and
    bars carry it. Nothing is filled with colour to look nice. Red is failure and nothing else.
-3. **Never invent a value.** What could not be read is a dash, with one sentence that says why. What does not exist
+4. **Never invent a value.** What could not be read is a dash, with one sentence that says why. What does not exist
    is left out: categories have no mean.
-4. **Divide with lines.** Panes and hairlines, no cards, no shadows, no gradients. Boxes are for things that are
-   objects: a node in the graph, a button, a field.
-5. **One weight does the work.** Regular type in one family. Medium marks a title or a name, bold does not occur.
-6. **Everything has an address.** A filter, a range or an open file is part of the URL.
+5. **Divide with lines.** Panes and hairlines, no cards, no shadows, no gradients. Boxes are for things that are
+   objects: a button, a field.
+6. **One weight does the work.** Regular type in one family. Medium marks a title or a name, bold does not occur.
+7. **Everything has an address.** A filter, a range or an open file is part of the URL.
 
 ## Pages
 
@@ -42,10 +44,10 @@ heavier stroke, which follows the theme.
 
 | Token | Light | Dark | Use |
 |---|---|---|---|
-| `surface` | `#ffffff` | `#171716` | Page, nodes, fields |
-| `ground` | `#fafaf8` | `#111110` | Navigation, canvas of the graph, row under the pointer |
+| `surface` | `#ffffff` | `#171716` | Page, fields |
+| `ground` | `#fafaf8` | `#111110` | Navigation, row under the pointer, ground behind pictures |
 | `selected` | `#eeeeea` | `#262624` | Selected row or page, as a plain fill |
-| `line`, `edge` | `#e4e4df`, `#cbcbc4` | `#2b2b29`, `#454541` | Hairlines; outlines of nodes, fields and connectors |
+| `line`, `edge` | `#e4e4df`, `#cbcbc4` | `#2b2b29`, `#454541` | Hairlines; outlines of fields, baselines, the elbow from folder to processor |
 | `text`, `muted` | `#161616`, `#666661` | `#ededea`, `#a1a19a` | Text; labels and secondary text |
 | `accent` | `#1d3fd1` | `#93aaff` | Keyboard focus |
 | `good`, `warning`, `danger` | `#17704a`, `#8f5f00`, `#bf2f1a` | `#4cc38a`, `#e2ad4a`, `#ff8f78` | States, always with a word |
@@ -62,15 +64,15 @@ tests check the tokens and every visible text in the browser.
 
 ## Type and space
 
-Geist for text, Geist Mono for ids, paths and file content. 13 px for everything, 12 px for secondary facts, 15 px for
-titles, 28 px for figures, 11 px on the axes of charts. Large figures are set tight.
+Geist for text, Geist Mono for ids, paths and file content. 15 px for everything, 13 px for labels, axes and code, 18 px
+for titles, 34 px for figures. On a phone text is 16 px and labels are 14 px. Large figures are set tight.
 
-Space comes in steps of 4, 8, 12, 16, 24 and 40 px. A row is 38 px high, a bar 48 px, a control 28 px. Corners are
-square, except for controls, nodes and the selected page with 4 px.
+Space comes in steps of 4, 8, 12, 16, 24 and 40 px. A row is 48 px high, a bar 64 px, a control 36 px, an entry of the
+navigation 40 px. Corners are square, except for controls and the selected page with 4 px.
 
 ## Charts
 
-`charts.js` draws lines, columns, histograms, points and heat maps in the colour of their processor. One axis per
+`activity.js` draws the bars of the overview, `charts.js` lines, columns, histograms, points and heat maps in the colour of their processor. One axis per
 chart, hairlines for the grid, square columns. A line breaks and a column stays empty where nothing was recorded.
 Every chart has a tooltip and a *Show as table* view. Charts over time can also be read with the arrow keys.
 
