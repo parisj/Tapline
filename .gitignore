@@ -68,9 +68,9 @@ cover/
 *.mo
 *.pot
 
-#claude
-CLAUDE.md
-.claude/
+# Agent tools: the briefing is shared, local settings and state are not
+.claude/*
+!.claude/agents/
 .omc/
 
 # Django stuff:

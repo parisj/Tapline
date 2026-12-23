@@ -1,105 +1,23 @@
-# Contributing to Tapline
+# Contributing
 
-## Getting Started
+[AGENTS.md](../AGENTS.md) is the rulebook for everyone, people and coding agents. This page is the short way in.
 
-1. Fork the repository
-2. Clone your fork
-3. Set up the development environment (see [development.md](development.md))
-4. Create a feature branch
+1. Set up the environment: [development.md](development.md).
+2. Agree on the task. Open an issue for anything larger than a small fix; name the acceptance criteria.
+3. Branch from `master`: `feature/`, `fix/`, `docs/`, `refactor/` or `test/` plus a short name.
+4. Write the failing test, then the code. Cite the criterion from [requirements.md](requirements.md).
+5. Run `pixi run check`.
+6. Open the pull request and fill in the template. CI must be green and someone else must review it.
 
-## Branch Naming
+Commit messages use the imperative, at most 72 characters in the first line, and explain why in the body.
 
-Use descriptive prefixes:
+## Good first contributions
 
-| Prefix | Purpose |
-|--------|---------|
-| `feature/` | New functionality |
-| `fix/` | Bug fixes |
-| `docs/` | Documentation only |
-| `refactor/` | Code restructuring |
-| `test/` | Test additions/fixes |
+New processors ([how](development.md#add-a-new-processor)), tests for edge cases, and any criterion marked *open* in
+the requirements.
 
-Example: `feature/add-outlier-analyzer`
+## Not accepted
 
-## Commit Messages
+Breaking changes nobody agreed to, dependencies without a reason, code without tests, and secrets of any kind.
 
-Write clear, descriptive commit messages:
-
-```
-Add outlier detection analyzer
-
-- Implement z-score based outlier detection
-- Add AggregationType.OUTLIERS flag
-- Register in ANALYSIS_PIPELINE
-```
-
-**Format:**
-- First line: imperative mood, max 72 chars
-- Blank line
-- Body: explain what and why (not how)
-
-## Pull Request Process
-
-1. **Before submitting:**
-   - Run `pixi run lint` - no errors
-   - Run `pixi run typecheck` - no errors
-   - Run `pixi run test` - all pass
-   - Run `pixi run precommit-run` - all pass
-
-2. **PR description should include:**
-   - What the change does
-   - Why it's needed
-   - How to test it
-   - Any breaking changes
-
-3. **Review process:**
-   - All CI checks must pass
-   - At least one maintainer approval
-   - Address all review comments
-
-## Code Review Checklist
-
-When reviewing, check for:
-
-- [ ] Tests cover new functionality
-- [ ] No new security risks introduced (Bandit + Gitleaks pass)
-- [ ] Documentation updated if needed
-- [ ] No unnecessary dependencies added
-
-## Good Contribution Areas
-
-### Processors
-
-New processor implementations conforming to the `Processor` interface.
-
-### Analyzers
-
-New analysis types for metrics. Follow the Analyzer protocol.
-
-### Testing
-
-Additional test coverage, especially edge cases.
-
-### Documentation
-
-Improvements to docs, examples, tutorials.
-
-### Performance
-
-Profiling, optimization, benchmarks.
-
-## What We Don't Accept
-
-- Breaking changes without discussion
-- Large refactors without prior approval
-- Dependencies without justification
-- Code without tests
-- Commits with secrets or credentials
-
-## Questions?
-
-Open an issue with the `question` label.
-
-## Code of Conduct
-
-Be respectful. We're all here to build something useful.
+Questions: open an issue with the label `question`. Be respectful.

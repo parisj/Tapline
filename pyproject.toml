@@ -160,4 +160,5 @@ filterwarnings = [
 markers = [
     "integration: marks tests as integration tests (require infrastructure)",
     "e2e: marks tests as end-to-end tests (require full pipeline)",
+    "req(*criteria): names the acceptance criteria from docs/requirements.md this test proves",
 ]

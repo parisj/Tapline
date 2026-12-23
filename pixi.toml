@@ -49,15 +49,20 @@ pipeline = "python -m src.app.pipeline_runner"
 run-flink-agg = "python -m src.app.flink_aggregation"
 
 test = "pytest -q --cov=src --cov-report=term-missing"
+test-unit = "pytest tests/unit -q"
 test-e2e = "pytest tests/e2e -v --timeout=300"
 test-all = "pytest tests/ -v"
 test-cov = "pytest -q --cov=src --cov-report=xml"
 
 lint = "ruff check ."
 format = "ruff format ."
-typecheck = "mypy src --ignore-missing-imports"
+typecheck = "mypy src tools --ignore-missing-imports"
+trace = "python -m tools.traceability"
 
 bandit-check = "bandit -r src -ll -q"
+format-check = "ruff format --check ."
+
+check = { depends-on = ["lint", "format-check", "typecheck", "trace", "test-unit", "bandit-check"] }
 
 precommit-install = "pre-commit install"
 precommit-run = "pre-commit run --all-files"

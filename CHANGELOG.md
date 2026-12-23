@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Dashboard
+
+### Workers and ingest
+
+### Aggregation, storage and configuration
+
+### Development
+
+- Rulebook for people and coding agents (`AGENTS.md`), with a brief for each role: orchestrator, planner, worker, reviewer, ask
+- Requirements with acceptance criteria, a decision log, and `pixi run trace`, which fails when a criterion has neither a test nor an open task
+- `pixi run check` runs every check CI runs; CI also runs on stacked pull requests
+
 ## [0.1.0] - 2026-05-04
 
 Initial public release under the **PolyForm Noncommercial 1.0.0** license.

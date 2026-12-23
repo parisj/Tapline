@@ -77,13 +77,7 @@ pixi run dashboard        # http://localhost:5007
 ### Before Committing
 
 ```bash
-# Run all checks
-pixi run precommit-run
-
-# Or individually
-pixi run lint
-pixi run typecheck
-pixi run test
+pixi run check          # lint, format, types, trace, unit tests, bandit
 ```
 
 ## Common Tasks
