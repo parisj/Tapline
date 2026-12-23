@@ -13,9 +13,11 @@ from threading import Timer
 from unittest.mock import MagicMock, patch
 
 import pytest
+from prometheus_client import REGISTRY
 
 import src.app.main as main_mod
 from src.ingest.kafka_observer import ObserverDiedError
+from src.setup.review import SetupError, fingerprint
 from src.workers.kafka_pool import KafkaWorkerPool, WorkerDiedError
 from tests.unit.kafka_doubles import (
     FakeConsumerClient,
@@ -404,6 +406,41 @@ class TestMain:
             main_mod.main()
 
         mock_run.assert_called_once_with(runtime_cfg, obs_cfg)
+
+    def test_a_wrong_setup_ends_the_start_with_the_reason(self) -> None:
+        with (
+            patch.object(main_mod, "load_dotenv"),
+            patch.object(main_mod, "load_observability_config", return_value=_make_obs_config()),
+            patch.object(main_mod, "configure_logging"),
+            patch.object(main_mod, "configure_tracing"),
+            patch.object(main_mod, "atexit"),
+            patch.object(main_mod, "configure_metrics"),
+            patch.object(main_mod, "set_build_info"),
+            patch.object(main_mod, "require_valid", side_effect=SetupError("routes.toml: wrong")),
+            patch.object(main_mod, "logger") as logger,
+            patch.object(main_mod, "run") as mock_run,
+            pytest.raises(SystemExit) as ended,
+        ):
+            main_mod.main()
+
+        assert ended.value.code == 1
+        assert "routes.toml: wrong" in str(logger.error.call_args.args[1])
+        mock_run.assert_not_called()
+
+    def test_the_settings_it_started_with_are_published(self) -> None:
+        with (
+            patch.object(main_mod, "load_dotenv"),
+            patch.object(main_mod, "load_observability_config", return_value=_make_obs_config()),
+            patch.object(main_mod, "configure_logging"),
+            patch.object(main_mod, "configure_tracing"),
+            patch.object(main_mod, "atexit"),
+            patch.object(main_mod, "configure_metrics"),
+            patch.object(main_mod, "run"),
+        ):
+            main_mod.main()
+
+        labels = {"fingerprint": fingerprint(Path("src/config"))}
+        assert REGISTRY.get_sample_value("tapline_config_info", labels) == 1.0
 
 
 class TestVersion:

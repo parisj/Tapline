@@ -13,6 +13,30 @@ Let Prometheus read the pipeline on port 8000 and the aggregation on port 8001. 
 own default number of partitions. Create the topics yourself when more than one worker should share the load; see
 "Limits".
 
+## Maintenance
+
+| Command | Does |
+|---|---|
+| `pixi run check-setup` | Reads all settings, prints every folder with its processor, and names everything that is wrong |
+| `pixi run watch-folder <folder> --processor <name>` | Lets a processor watch one more folder |
+| `pixi run new-processor <name> --folder <folder>` | Creates a processor and lets it watch a folder |
+
+After a change, restart the pipeline. It reads the files only when it starts, and refuses to start when something is
+wrong. The *Setup* page of the dashboard compares the files with what the pipeline started with:
+
+| It says | It means |
+|---|---|
+| The pipeline runs with these settings | The files are in use |
+| The files were changed after the pipeline started | Restart it to use them |
+| The pipeline does not start with these files | Fix what is listed. A pipeline that is running goes on with the old settings |
+| The pipeline does not say which settings it uses | It does not run, or Prometheus does not reach it |
+
+The comparison covers the files, without passwords. It does not cover environment variables. The page shows settings and
+does not change them, because the dashboard has no sign-in. Whoever can open it can read folders and addresses, but no
+passwords.
+
+To stop watching a folder, remove its line from `[directories]` and its `[route.…]` section. Results stay in the storage.
+
 ## Settings
 
 Addresses and secrets come from the environment or from `.env`, everything else from `src/config`.
@@ -28,11 +52,12 @@ Addresses and secrets come from the environment or from `.env`, everything else 
 
 | File | Setting | Meaning |
 |---|---|---|
-| `pipeline.toml` | `[directories]` | Watched directories |
+| `pipeline.toml` | `[directories]` | Watched folders |
 | | `[readiness] stable_window_sec` | How long a file must not change before it is used |
 | | `[workers] max_workers` | Number of workers, or `auto` |
 | | `[workers] commit_batch_size` | Tasks between two commits |
-| `routes.toml` | `[route.<directory>]` | Processor, version and settings of a directory |
+| `routes.toml` | `[route.<folder>]` | Processor, version and settings file of a folder |
+| `algorithms/*.toml` | | Settings of the processors. Their meaning is on the page of each processor |
 | `kafka.toml` | `[security]` | TLS and SASL |
 | `minio.toml` | `[connection] secure` | HTTPS to the storage |
 | | `[buckets]` | Names of the buckets |
@@ -74,6 +99,7 @@ work, and starts again where it left off.
 | "Prometheus does not answer, so the figures are unknown" | Figures cannot be read. Tasks may run normally | Check Prometheus |
 | "The storage does not answer" | MinIO is away. Aggregation waits, tasks with files fail | Start MinIO. The aggregation catches up; put failed files in again |
 | Pipeline is "Down", "Not reporting" | The process does not run, or Prometheus does not read port 8000 | Check the process, then the target in Prometheus |
+| The pipeline ends right after the start | The setup is wrong, and the log names what | `pixi run check-setup`, and fix what it lists |
 | Tasks fail for one processor only | The error type is in the metric and in `TASK_FAILED` | Look at the log of the pipeline for the task id |
 | Nothing happens for a file | Its ending is not in `allowed_image_exts`, or it was seen in the last hour | Check the ending, or change the file |
 

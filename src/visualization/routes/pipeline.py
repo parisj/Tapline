@@ -1,4 +1,4 @@
-"""Endpoints behind the overview, processor and system pages."""
+"""Endpoints behind the overview, processor, setup and system pages."""
 
 from __future__ import annotations
 
@@ -8,9 +8,8 @@ from typing import TYPE_CHECKING, Any, cast
 from flask import Blueprint, Response, current_app, jsonify, request
 
 if TYPE_CHECKING:
-    from src.config.loader import RuntimeConfig
-    from src.dispatch.routes import LoadedRoute
     from src.visualization.services.pipeline_stats import PipelineStats, ProcessorStats
+    from src.visualization.services.setup_service import SetupService
     from src.visualization.services.status_service import StatusService
 
 FlaskResponse = Response | tuple[Response, int]
@@ -27,8 +26,7 @@ class PipelineServices:
 
     stats: PipelineStats
     status: StatusService
-    runtime: RuntimeConfig
-    routes: dict[str, LoadedRoute]
+    setup: SetupService
 
 
 def _services() -> PipelineServices:
@@ -56,9 +54,13 @@ def overview() -> FlaskResponse:
 @pipeline_bp.get("/pipeline/names")
 def names() -> FlaskResponse:
     """Return the configured processors in order. Asks no other service, so the page can start with it."""
-    services = _services()
-    used = (services.routes[key].algorithm for key in services.runtime.directories if key in services.routes)
-    return jsonify({"names": list(dict.fromkeys(used))})
+    return jsonify({"names": list(dict.fromkeys(folder.processor for folder in _services().setup.folders()))})
+
+
+@pipeline_bp.get("/setup")
+def setup() -> FlaskResponse:
+    """Return folders, processors and settings as the files have them, and whether the pipeline uses them."""
+    return jsonify(_services().setup.describe())
 
 
 @pipeline_bp.get("/status")
@@ -82,19 +84,13 @@ def processors() -> FlaskResponse:
 
 def _processors(stats: dict[str, ProcessorStats] | None) -> list[dict[str, Any]]:
     """Join the configured processors with their results, and add those that worked but are no longer configured."""
-    services = _services()
     rows: dict[str, dict[str, Any]] = {}
-    for key, path in services.runtime.directories.items():
-        route = services.routes.get(key)
-        if route is None:
-            continue
-        row = rows.setdefault(
-            route.algorithm,
-            {"name": route.algorithm, "versions": [], "directories": [], **_figures(stats, route.algorithm)},
-        )
-        if route.version not in row["versions"]:
-            row["versions"].append(route.version)
-        row["directories"].append({"key": key, "path": str(path)})
+    for folder in _services().setup.folders():
+        name = str(folder.processor)
+        row = rows.setdefault(name, {"name": name, "versions": [], "directories": [], **_figures(stats, name)})
+        if folder.version not in row["versions"]:
+            row["versions"].append(folder.version)
+        row["directories"].append({"key": folder.key, "path": folder.path})
     for name in sorted((stats or {}).keys() - rows.keys()):
         rows[name] = {"name": name, "versions": [], "directories": [], **_figures(stats, name)}
     return list(rows.values())

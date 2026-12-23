@@ -17,6 +17,7 @@ import cv2
 import numpy as np
 
 from src.algorithms.base import Processor
+from src.algorithms.settings import Setting
 from src.domain.evaluation import AggregationType
 from src.domain.results import Artifact, Measurement, ProcessorResult
 from src.utils.logging import get_logger
@@ -34,6 +35,19 @@ class HistogramAnalysisProcessor(Processor):
     image content and detect distribution anomalies.
     """
 
+    description = "Measures how brightness and colour are distributed in an image."
+    settings = (
+        Setting("histogram.num_bins", 256, "Steps the brightness is divided into", low=2, high=256),
+        Setting("histogram.peak_threshold", 0.1, "Lower peaks are ignored. 1 is the highest peak", low=0, high=1),
+        Setting(
+            "histogram.bimodal_threshold",
+            0.3,
+            "How deep the valley between two peaks must be to count as two groups",
+            low=0,
+            high=1,
+        ),
+    )
+
     _num_bins: int
     _peak_threshold: float
     _bimodal_threshold: float
@@ -48,11 +62,11 @@ class HistogramAnalysisProcessor(Processor):
 
     def initialize(self, settings: Mapping[str, Any]) -> None:
         """Initialize with histogram parameters from settings."""
-        histogram_cfg = settings.get("histogram", {})
+        options = self.values(settings)
 
-        self._num_bins = int(histogram_cfg.get("num_bins", 256))
-        self._peak_threshold = float(histogram_cfg.get("peak_threshold", 0.1))
-        self._bimodal_threshold = float(histogram_cfg.get("bimodal_threshold", 0.3))
+        self._num_bins = options["histogram.num_bins"]
+        self._peak_threshold = options["histogram.peak_threshold"]
+        self._bimodal_threshold = options["histogram.bimodal_threshold"]
 
         logger.info(
             "HistogramAnalysisProcessor initialized: bins=%d, peak_thresh=%.2f, bimodal_thresh=%.2f",

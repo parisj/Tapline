@@ -17,6 +17,7 @@ import cv2
 import numpy as np
 
 from src.algorithms.base import Processor
+from src.algorithms.settings import Setting
 from src.domain.evaluation import AggregationType
 from src.domain.results import Artifact, Measurement, ProcessorResult
 from src.utils.logging import get_logger
@@ -34,6 +35,20 @@ class ContourAnalysisProcessor(Processor):
     object detection and spatial analysis.
     """
 
+    description = "Finds the outlines of objects and measures their number and shape."
+    settings = (
+        Setting("detector.min_contour_area", 100.0, "Smallest outline, in square pixels", low=0),
+        Setting("detector.max_contour_area", 1e7, "Largest outline, in square pixels", low=0),
+        Setting(
+            "detector.threshold_method",
+            "otsu",
+            "How dark and light are separated: one level found per image, a level per region, or a fixed level",
+            choices=("otsu", "adaptive", "simple"),
+        ),
+        Setting("detector.threshold_value", 127, "The fixed level, used by simple only", low=0, high=255),
+        Setting("algorithm.min_contour_count", 1, "Outlines an image needs to pass", low=0),
+    )
+
     _min_contour_area: float
     _max_contour_area: float
     _threshold_method: str
@@ -50,15 +65,14 @@ class ContourAnalysisProcessor(Processor):
 
     def initialize(self, settings: Mapping[str, Any]) -> None:
         """Initialize with contour detection parameters from settings."""
-        detector_cfg = settings.get("detector", {})
+        options = self.values(settings)
 
-        self._min_contour_area = float(detector_cfg.get("min_contour_area", 100))
-        self._max_contour_area = float(detector_cfg.get("max_contour_area", 1e7))
-        self._threshold_method = str(detector_cfg.get("threshold_method", "otsu")).lower()
-        self._threshold_value = int(detector_cfg.get("threshold_value", 127))
+        self._min_contour_area = options["detector.min_contour_area"]
+        self._max_contour_area = options["detector.max_contour_area"]
+        self._threshold_method = options["detector.threshold_method"].lower()
+        self._threshold_value = options["detector.threshold_value"]
 
-        algorithm_cfg = settings.get("algorithm", {})
-        self._min_contour_count = int(algorithm_cfg.get("min_contour_count", 1))
+        self._min_contour_count = options["algorithm.min_contour_count"]
 
         logger.info(
             "ContourAnalysisProcessor initialized: area=[%.1f,%.1f], thresh=%s, min_count=%d",

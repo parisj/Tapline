@@ -15,7 +15,8 @@ from playwright.sync_api import Page, expect
 BLOB_COUNT = "#/metrics?metric=blob_count&processor=blob_detection&version=1.0.0"
 UNKNOWN = "\N{EN DASH}"
 TASK = f"#/tasks?task={hashlib.sha256(b'demo 0').hexdigest()}"
-PAGES = ["#/overview", "#/tasks", TASK, "#/metrics", BLOB_COUNT, "#/processors", "#/system"]
+BLOB = "#/processors?processor=blob_detection"
+PAGES = ["#/overview", "#/tasks", TASK, "#/metrics", BLOB_COUNT, "#/processors", BLOB, "#/setup", "#/system"]
 
 
 def test_unreachable_services_show_unknown_figures(open_page) -> None:
@@ -44,7 +45,7 @@ def test_metric_without_numbers_shows_no_statistics(open_page) -> None:
     row = page.locator("tr").filter(has_text="centroid")
     assert row.locator("td.num").all_inner_texts() == ["240", UNKNOWN, UNKNOWN, UNKNOWN]
 
-    row.get_by_role("link").click()
+    row.get_by_role("link", name="centroid").click()
 
     expect(page.locator("h1")).to_have_text("centroid")
     expect(page.locator(".figures dt")).to_have_text(["Values"])
@@ -56,7 +57,6 @@ def test_a_line_leads_from_the_folder_to_the_processor_and_what_it_did(open_page
     expect(lines).to_have_count(5)
     line = lines.filter(has_text="edge_detection")
     expect(line.locator(".folder")).to_have_text("input/edge_detection")
-    expect(line).to_have_class(re.compile("stream-2"))  # the colour of its place in the configuration
 
     def number(name: str) -> int:
         return int(re.sub(r"\D", "", line.locator(".num").filter(has_text=name).inner_text().split()[0]))
@@ -70,7 +70,8 @@ def test_a_line_leads_from_the_folder_to_the_processor_and_what_it_did(open_page
     line.get_by_role("link", name="edge_detection").focus()
     page.keyboard.press("Enter")
 
-    page.wait_for_url("**/#/tasks?processor=edge_detection")
+    page.wait_for_url("**/#/processors?processor=edge_detection")
+    expect(page.locator("h1")).to_have_text("edge_detection")
     expect(page.locator("#sources [aria-current]")).to_have_text("edge_detection")
 
 
@@ -183,7 +184,7 @@ def test_failures_nobody_could_count_are_not_shown_as_none(open_page) -> None:
     assert "failures unknown" in page.locator(".activity title").first.text_content()
 
 
-def test_colours_arrive_later_when_the_names_do(open_page) -> None:
+def test_the_processors_in_the_navigation_arrive_later_when_the_first_answer_failed(open_page) -> None:
     clock = Clock()
 
     def fail_once(page: Page) -> None:
@@ -191,11 +192,10 @@ def test_colours_arrive_later_when_the_names_do(open_page) -> None:
         page.route("**/api/pipeline/names*", lambda route: route.fulfill(status=429, json={}), times=1)
 
     page = open_page("#/tasks", prepare=fail_once)
-    expect(page.locator(".list .key").first).to_have_class("key stream-other")
+    expect(page.locator("#sources a")).to_have_count(0)
 
     clock.next_refresh()
 
-    expect(page.locator(".list .key").first).to_have_class("key stream-1")
     expect(page.locator("#sources a")).to_have_count(5)
 
 
@@ -273,7 +273,7 @@ def test_chart_values_can_be_read_with_the_keyboard(open_page) -> None:
     page.keyboard.press("ArrowLeft")
 
     assert page.locator(".tip").inner_text() != last
-    assert "blob_detection" in last
+    assert "completed" in last
 
 
 def test_skip_link_goes_to_the_content_of_the_same_page(open_page) -> None:
@@ -482,3 +482,84 @@ def test_filter_is_part_of_the_address(open_page) -> None:
 @pytest.mark.parametrize("address", [*PAGES, "#/metrics?metric=centroid&processor=blob_detection&version=1.0.0"])
 def test_pages_render_without_errors(open_page, address: str, scheme: str) -> None:
     expect(open_page(address, scheme=scheme).locator("main .notice")).to_have_count(0)
+
+
+COLOURS_OF_DATA = """() => [...new Set([...document.querySelectorAll(".activity rect, .chart rect")]
+  .filter((mark) => !mark.matches(".touch, .hit, .base")).map((mark) => getComputedStyle(mark).fill))]"""
+
+
+def test_data_has_one_colour_and_failures_another(open_page) -> None:
+    assert len(open_page("#/overview").evaluate(COLOURS_OF_DATA)) == 2
+    assert len(open_page(BLOB).evaluate(COLOURS_OF_DATA)) == 1  # it had no failures
+
+
+def test_the_chart_still_says_what_each_processor_did(open_page) -> None:
+    page = open_page("#/overview")
+    page.locator(".chart [tabindex]").focus()
+
+    tip = page.locator(".tip")
+    totals = []
+    for _ in range(15):
+        totals.append(int(tip.locator(".reading").first.locator("strong").inner_text()))
+        assert totals[-1] == sum(int(text) for text in tip.locator(".reading.part strong").all_inner_texts())
+        page.keyboard.press("ArrowLeft")
+    assert sum(totals) > 0
+
+
+def test_a_processor_shows_its_settings_and_where_they_are(open_page) -> None:
+    page = open_page(BLOB)
+
+    setting = page.locator(".settings tr").filter(has_text="detector.min_area")
+    expect(setting).to_contain_text("Smallest blob, in square pixels")
+    expect(setting.locator(".value")).to_have_text(["100", "100"])
+    expect(page.get_by_text("src/config/algorithms/blob_detection.toml")).to_be_visible()
+
+    page.get_by_role("link", name="image_quality").click()
+
+    expect(page.locator(".value.is-changed")).to_have_text(["0"])  # min_saturation, 0.1 by default
+
+
+def test_a_processor_without_a_folder_shows_its_defaults(open_page) -> None:
+    page = open_page("#/setup")
+    page.get_by_role("link", name="model_yolo_segmentation").click()
+
+    expect(page.get_by_text("No folder uses this processor")).to_be_visible()
+    expect(page.locator(".settings")).to_contain_text("model.confidence_threshold")
+
+
+def test_setup_names_folders_processors_and_commands(open_page) -> None:
+    page = open_page("#/setup")
+
+    expect(page.get_by_text("The pipeline runs with these settings.")).to_be_visible()
+    expect(page.get_by_role("region", name="Folders").locator("tbody tr")).to_have_count(5)
+    assert [text.split()[2] for text in page.locator(".command").all_inner_texts()] == [
+        "check-setup",
+        "watch-folder",
+        "new-processor",
+    ]
+    expect(page.get_by_role("region", name="Pipeline and connections")).to_contain_text("broker.bootstrap_servers")
+
+
+@pytest.mark.parametrize("address", ["#/setup", BLOB])
+def test_a_change_the_pipeline_does_not_use_yet_is_said(open_page, address: str) -> None:
+    page = open_page(
+        address,
+        prepare=lambda page: answer_with(page, "**/api/setup*", lambda body: body.update(state="changed")),
+    )
+
+    expect(page.get_by_text("Restart the pipeline to use what is shown here")).to_be_visible()
+
+
+def test_what_is_wrong_is_shown_with_its_file(open_page) -> None:
+    problem = {"file": "routes.toml", "message": "[route.x]: there is no processor y 1.0.0"}
+
+    page = open_page(
+        "#/setup",
+        prepare=lambda page: answer_with(
+            page, "**/api/setup*", lambda body: body.update(state="invalid", problems=[problem])
+        ),
+    )
+
+    expect(page.get_by_text("The pipeline does not start with these files.")).to_be_visible()
+    expect(page.locator(".problems li")).to_contain_text("there is no processor y 1.0.0")
+    expect(page.locator(".problems li")).to_contain_text("src/config/routes.toml")

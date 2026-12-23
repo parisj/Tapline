@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 
 from src.algorithms.base import Processor
+from src.algorithms.settings import Setting
 from src.domain.evaluation import AggregationType
 from src.domain.results import Artifact, Measurement, ProcessorResult
 from src.utils.logging import get_logger
@@ -30,6 +31,15 @@ class EdgeDetectionProcessor(Processor):
     about edge characteristics.
     """
 
+    description = "Finds edges and measures how dense they are and where they point."
+    settings = (
+        Setting("detector.method", "canny", "How edges are found", choices=("canny", "sobel", "laplacian")),
+        Setting("detector.canny_threshold1", 100.0, "Canny: a weaker gradient is no edge", low=0),
+        Setting("detector.canny_threshold2", 200.0, "Canny: a stronger gradient is always an edge", low=0),
+        Setting("detector.sobel_ksize", 3, "Sobel: size of the filter, an odd number", low=1, high=31),
+        Setting("algorithm.min_edge_density", 0.01, "Share of edge pixels an image needs to pass", low=0, high=1),
+    )
+
     _method: str
     _canny_threshold1: float
     _canny_threshold2: float
@@ -46,15 +56,14 @@ class EdgeDetectionProcessor(Processor):
 
     def initialize(self, settings: Mapping[str, Any]) -> None:
         """Initialize with edge detection parameters from settings."""
-        detector_cfg = settings.get("detector", {})
+        options = self.values(settings)
 
-        self._method = str(detector_cfg.get("method", "canny")).lower()
-        self._canny_threshold1 = float(detector_cfg.get("canny_threshold1", 100))
-        self._canny_threshold2 = float(detector_cfg.get("canny_threshold2", 200))
-        self._sobel_ksize = int(detector_cfg.get("sobel_ksize", 3))
+        self._method = options["detector.method"].lower()
+        self._canny_threshold1 = options["detector.canny_threshold1"]
+        self._canny_threshold2 = options["detector.canny_threshold2"]
+        self._sobel_ksize = options["detector.sobel_ksize"]
 
-        algorithm_cfg = settings.get("algorithm", {})
-        self._min_edge_density = float(algorithm_cfg.get("min_edge_density", 0.01))
+        self._min_edge_density = options["algorithm.min_edge_density"]
 
         logger.info(
             "EdgeDetectionProcessor initialized: method=%s, canny=[%.1f,%.1f], sobel_k=%d",

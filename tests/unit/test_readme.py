@@ -39,7 +39,9 @@ def example() -> type[Processor]:
 def test_the_example_processor_runs_as_written(example: type[Processor], tmp_path: Path) -> None:
     (tmp_path / "algorithms").mkdir()
     (tmp_path / "algorithms/brightness.toml").write_text(block("toml", "dark_below"))
-    (tmp_path / "routes.toml").write_text(block("toml", "[route."))
+    (tmp_path / "routes.toml").write_text(
+        '[route.x]\nalgorithm = "brightness"\nversion = "1.0.0"\nsettings = "algorithms/brightness.toml"\n'
+    )
     registry = ProcessorRegistry()
     registry.register("brightness", "1.0.0", example)
     [plan] = build_dispatch_plans(

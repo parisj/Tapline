@@ -25,8 +25,10 @@ from src.observability.metrics import (
     WORKER_POOL_SIZE,
     configure_metrics,
     set_build_info,
+    set_config_info,
 )
 from src.observability.tracing import configure_tracing, shutdown_tracing
+from src.setup.review import SetupError, fingerprint, require_valid
 from src.storage.config import load_minio_config
 from src.storage.minio_service import MinioStorageService
 from src.streaming.config import load_kafka_config
@@ -159,6 +161,14 @@ def main() -> None:
         logger.info("Metrics server started on port %d", obs_config.metrics_port)
 
     set_build_info(version=__version__, mode="streaming")
+
+    config_root = Path("src/config")
+    try:
+        require_valid(config_root)
+    except SetupError as error:
+        logger.error("%s", error)  # noqa: TRY400  the message says what to fix, a stack trace would hide it
+        raise SystemExit(1) from error
+    set_config_info(fingerprint(config_root))
 
     cfg = load_runtime_config(Path("src/config/pipeline.toml"))
     run(cfg, obs_config)

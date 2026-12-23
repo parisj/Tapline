@@ -47,31 +47,29 @@ def load_routes_toml(
         msg = "routes.toml must contain non-empty [route.*] sections."
         raise RoutesConfigError(msg)
 
-    out: dict[str, LoadedRoute] = {}
-    for directory_key, entry in route_table.items():
-        if not isinstance(entry, dict):
-            msg = f"[route.{directory_key}] must be a table."
-            raise RoutesConfigError(msg)
-        algorithm = _require_str(entry, "algorithm", f"[route.{directory_key}]")
-        version = _require_str(entry, "version", f"[route.{directory_key}]")
-        settings_rel = _require_str(entry, "settings", f"[route.{directory_key}]")
+    return {key: load_route(key, entry, root) for key, entry in route_table.items()}
 
-        settings_path = (root / settings_rel).resolve()
-        if not settings_path.exists():
-            msg = f"Settings not found for {directory_key}: {settings_path}"
-            raise RoutesConfigError(msg)
 
-        settings_doc = _read_toml(settings_path, f"settings for {directory_key}")
-
-        out[directory_key] = LoadedRoute(
-            directory_key=directory_key,
-            algorithm=algorithm,
-            version=version,
-            settings_relpath=settings_rel,
-            settings=settings_doc,
-        )
-
-    return out
+def load_route(directory_key: str, entry: object, root: Path) -> LoadedRoute:
+    """Read one route and its settings file."""
+    where = f"[route.{directory_key}]"
+    if not isinstance(entry, dict):
+        msg = f"{where} must be a table."
+        raise RoutesConfigError(msg)
+    settings_rel = _require_str(entry, "settings", where)
+    algorithm = _require_str(entry, "algorithm", where)
+    version = _require_str(entry, "version", where)
+    settings_path = (root / settings_rel).resolve()
+    if not settings_path.exists():
+        msg = f"Settings not found for {directory_key}: {settings_path}"
+        raise RoutesConfigError(msg)
+    return LoadedRoute(
+        directory_key=directory_key,
+        algorithm=algorithm,
+        version=version,
+        settings_relpath=settings_rel,
+        settings=_read_toml(settings_path, f"settings for {directory_key}"),
+    )
 
 
 def build_dispatch_plans(

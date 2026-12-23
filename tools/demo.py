@@ -21,6 +21,9 @@ from typing import TYPE_CHECKING, Any
 import cv2
 import numpy as np
 
+from src.config.loader import load_runtime_config
+from src.dispatch.routes import load_routes_toml
+from src.setup.review import fingerprint
 from src.visualization import api_server
 from src.visualization.discovery import DiscoveryService
 from src.visualization.routes.artifacts import init_blueprint as init_artifacts_bp
@@ -30,6 +33,7 @@ from src.visualization.routes.pipeline import EXTENSION_KEY, PipelineServices
 from src.visualization.services import ArtifactComputer
 from src.visualization.services.pipeline_stats import PipelineStats
 from src.visualization.services.prometheus_service import PrometheusQueryResult
+from src.visualization.services.setup_service import SetupService
 from src.visualization.services.status_service import ServiceCheck, ServiceState, StatusService
 from src.visualization.viewers import get_default_viewer_registry
 
@@ -114,6 +118,9 @@ class DemoPrometheus:
     def query(self, promql: str) -> PrometheusQueryResult:
         if promql.startswith("(max("):
             return self._answer([{"metric": {}, "value": [0, "1"]}])
+        if promql == "tapline_config_info":
+            running = fingerprint(api_server.CONFIG_ROOT)
+            return self._answer([{"metric": {"fingerprint": running}, "value": [0, "1"]}])
         window = int(promql.rsplit("[", 1)[1].split("s]")[0])
         now = int(time.time())
         amounts = {name: self._amount(promql, name, now - window, now) for name in PROCESSORS}
@@ -215,11 +222,9 @@ def create_demo(state: str) -> Flask:
     storage: Any = DemoStorage(reachable=state != "down")
     if state == "data":
         _fill(storage, time.time())
-    runtime: Any = SimpleNamespace(directories={f"path{i}": f"input/{name}" for i, name in enumerate(PROCESSORS)})
-    routes: Any = {
-        f"path{i}": SimpleNamespace(algorithm=name, version="1.0.0", settings_relpath="")
-        for i, name in enumerate(PROCESSORS)
-    }
+    config = api_server.CONFIG_ROOT  # The demo shows the settings that are in the repository.
+    runtime = load_runtime_config(config / "pipeline.toml")
+    routes = load_routes_toml(config / "routes.toml", config_root=config)
     discovery = DiscoveryService(runtime, routes, storage)
     init_metrics_bp(storage, discovery, ArtifactComputer())
     init_artifacts_bp(storage, discovery, get_default_viewer_registry())
@@ -242,11 +247,11 @@ def create_demo(state: str) -> Flask:
         ServiceCheck(name, partial(answer, name, detail), "http://localhost:9001" if name == "MinIO" else None)
         for name, detail in services.items()
     ]
+    prometheus: Any = DemoPrometheus(state)
     api_server.app.extensions[EXTENSION_KEY] = PipelineServices(
-        stats=PipelineStats(DemoPrometheus(state)),
+        stats=PipelineStats(prometheus),
         status=StatusService(checks),
-        runtime=runtime,
-        routes=routes,
+        setup=SetupService(config, prometheus),
     )
     return api_server.app
 

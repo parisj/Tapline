@@ -6,7 +6,6 @@ import { h, svg } from "./dom.js";
 import { UNKNOWN, count, duration, worked } from "./format.js";
 import { breakable, when } from "./parts.js";
 import { address } from "./router.js";
-import { streamOf } from "./streams.js";
 
 const folderIcon = () => svg("svg", { class: "icon", viewBox: "0 0 18 18", "aria-hidden": "true" }, svg("path", { d: "M2 4.5h5l1.5 2H16v8H2z" }));
 
@@ -46,7 +45,7 @@ export function folders({ processors, series, streams, failures, step }, latest)
         processors.map((processor, i) =>
           h(
             "tr",
-            { class: streamOf(processor.name) },
+            null,
             h("th", { scope: "row", class: "route" }, route(processor)),
             h("td", { class: "when" }, hasTimes ? activity(steps[i], { times, seconds: step, top, label: processor.name }) : h("span", { class: "muted" }, UNKNOWN)),
             figure(count(worked(processor)), "files"),
@@ -68,7 +67,7 @@ function route({ name, directories }) {
     directories.length
       ? directories.map(({ path }) => h("span", { class: "folder", title: path }, folderIcon(), h("span", { class: "mono" }, breakable(path))))
       : h("span", { class: "folder muted" }, folderIcon(), "No folder uses it any more"),
-    h("a", { class: "runs", href: address("tasks", { processor: name }) }, h("i"), h("span", null, breakable(name))),
+    h("a", { class: "runs", href: address("processors", { processor: name }) }, h("span", null, breakable(name))),
   ];
 }
 

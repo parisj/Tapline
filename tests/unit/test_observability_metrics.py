@@ -336,3 +336,15 @@ class TestBackwardsCompatAliases:
         assert JOBS_FAILED is TASKS_FAILED
         assert JOB_DURATION is TASK_DURATION
         assert JOBS_IN_PROGRESS is TASKS_IN_PROGRESS
+
+
+def test_only_a_process_that_started_with_settings_publishes_them() -> None:
+    """The aggregation serves the same metrics and must not look like a pipeline with other settings."""
+    metrics_module.CONFIG_INFO.clear()
+    assert metrics_module.CONFIG_INFO.collect()[0].samples == []
+
+    metrics_module.set_config_info("abc")
+    metrics_module.set_config_info("def")
+
+    [sample] = metrics_module.CONFIG_INFO.collect()[0].samples
+    assert (sample.name, sample.labels, sample.value) == ("tapline_config_info", {"fingerprint": "def"}, 1.0)

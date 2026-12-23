@@ -4,9 +4,8 @@ import { failure, get } from "../api.js";
 import { bars, heatmap, line, scatter, sparkline } from "../charts.js";
 import { h } from "../dom.js";
 import { UNKNOWN, axis, count, number, percent } from "../format.js";
-import { INCOMPLETE, block, breakable, choice, empty, figures, heading, link, loading, notice, processor as key, select, table } from "../parts.js";
+import { INCOMPLETE, block, breakable, choice, empty, figures, heading, link, loading, notice, processorLink, select, table } from "../parts.js";
 import { address } from "../router.js";
-import { streamOf } from "../streams.js";
 
 const RANGES = [["60", "1 hour"], ["1440", "24 hours"], ["", "All"]];
 const LATEST = 500;
@@ -55,8 +54,8 @@ function list(result, params) {
             "Metrics",
             [
               { name: "Metric", cell: (metric) => link("metrics", open(metric), breakable(metric.metric_name)) },
-              { name: "Processor", cell: (metric) => key(metric.processor_name) },
-              { name: "Mean over time", wide: true, cell: (metric) => h("span", { class: streamOf(metric.processor_name) }, sparkline(metric.trend, `Course of ${metric.metric_name}`)) },
+              { name: "Processor", cell: (metric) => processorLink(metric.processor_name) },
+              { name: "Mean over time", wide: true, cell: (metric) => sparkline(metric.trend, `Course of ${metric.metric_name}`) },
               { name: "Values", num: true, wide: true, cell: (metric) => count(metric.count) },
               { name: "Mean", num: true, cell: (metric) => number(metric.avg) },
               { name: "Min", num: true, wide: true, cell: (metric) => number(metric.min) },
@@ -71,7 +70,7 @@ function list(result, params) {
 
 function detail(result, params) {
   const parent = h("a", { href: address("metrics", { range: params.range }) }, "Metrics");
-  const source = params.processor && key(params.processor, " ", h("span", { class: "muted" }, params.version));
+  const source = params.processor && h("span", { class: "key" }, processorLink(params.processor), " ", h("span", { class: "muted" }, params.version));
   const head = heading(breakable(params.metric), [source, ranges(params)], parent);
   if (!result) return [head, loading()];
   if (!result.ok) return [head, notice(failure(result, "The values are"))];
@@ -87,7 +86,7 @@ function detail(result, params) {
         ...spread(data).filter(([, value]) => value !== UNKNOWN),
       ],
     ),
-    h("div", { class: `views ${streamOf(params.processor)}` }, charts(data.artifacts).map(([name, chart]) => block(name, chart))),
+    h("div", { class: "views" }, charts(data.artifacts).map(([name, chart]) => block(name, chart))),
   ];
 }
 

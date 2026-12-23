@@ -53,6 +53,7 @@ class KafkaDirectoryObserver:
         self._allowed_exts = allowed_exts
         self._stop = threading.Event()
         self._seen_paths: dict[tuple[str, str], float] = {}
+        self._missing: set[str] = set()
         self._max_wait_sec = max_wait_sec
         self._stable_window_sec = stable_window_sec
 
@@ -117,8 +118,11 @@ class KafkaDirectoryObserver:
     def _scan_dir(self, directory_key: str, root: Path) -> None:
         """Scan a directory for new/modified files."""
         if not root.exists():
-            logger.error("Directory does not exist; skipping: %s", root)
+            if directory_key not in self._missing:  # Said once, and not with every look into the folders.
+                logger.error("The folder %s does not exist. Files are found as soon as it does", root)
+                self._missing.add(directory_key)
             return
+        self._missing.discard(directory_key)
 
         try:
             for path in root.rglob("*"):

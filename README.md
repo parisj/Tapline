@@ -7,7 +7,7 @@
 
 [![CI](https://github.com/parisj/Tapline/actions/workflows/tests.yml/badge.svg)](https://github.com/parisj/Tapline/actions/workflows/tests.yml)
 
-[See it in a minute](#see-it-in-a-minute) · [How it works](#how-it-works) · [Write a processor](#write-a-processor) · [Run the pipeline](#run-the-pipeline) · [Documentation](#documentation)
+[See it in a minute](#see-it-in-a-minute) · [How it works](#how-it-works) · [Run the pipeline](#run-the-pipeline) · [Set it up](#set-it-up) · [Write a processor](#write-a-processor) · [Documentation](#documentation)
 
 Tapline is a pipeline for work that never ends: images from a camera, scans from a machine, exports from another
 system. It watches directories, runs a processor of yours on every new file, keeps what the processor produced, and
@@ -56,16 +56,66 @@ To open it on another device, name an address of the machine: `pixi run demo --h
 
 More in [docs/architecture.md](docs/architecture.md).
 
+## Run the pipeline
+
+You need Kafka, MinIO and Prometheus. The repository does not include a compose file that starts them yet, so this
+assumes that they are running.
+
+```bash
+cp .env.example .env           # addresses and MinIO credentials
+mkdir -p input/{blob,edge}_detection input/{histogram,contour}_analysis input/image_quality
+pixi run check-setup           # is everything configured right?
+pixi run pipeline              # ingest, workers and aggregation
+pixi run dashboard             # in a second terminal: http://localhost:5007
+```
+
+Put an image into `input/blob_detection`, and it appears in the dashboard a few seconds later.
+
+The dashboard has no sign-in and serves only the machine it runs on. [Operations](docs/operations.md#security) says how
+to open it to others.
+
+## Set it up
+
+Everything is configured in text files. The *Setup* page of the dashboard shows what they say, and whether the running
+pipeline uses it already. Every processor has a page with its settings, their defaults and what they mean.
+
+| You want to | Do | Then restart |
+|---|---|---|
+| Change a setting of a processor | Edit its file in [`src/config/algorithms`](src/config/algorithms) | The pipeline |
+| Watch another folder | `pixi run watch-folder input/line2 --processor blob_detection` | The pipeline |
+| Add a processor | `pixi run new-processor part_size --folder input/parts` | The pipeline and the dashboard |
+| Know whether everything is right | `pixi run check-setup` | |
+
+The pipeline does not start with a wrong setup. It names the file and the setting instead:
+`detector.min_aera is not a setting. Did you mean detector.min_area?`
+
+| File in `src/config` | Decides |
+|---|---|
+| [`pipeline.toml`](src/config/pipeline.toml) | Watched folders, number of workers |
+| [`routes.toml`](src/config/routes.toml) | Which processor runs for which folder, with which settings file |
+| [`algorithms/`](src/config/algorithms) | Settings of each processor |
+| [`kafka.toml`](src/config/kafka.toml), [`minio.toml`](src/config/minio.toml) | Connections, TLS, buckets |
+| [`dashboard.toml`](src/config/dashboard.toml) | Links to other tools |
+
+Addresses and passwords come from `.env`. All settings: [docs/operations.md](docs/operations.md#settings).
+
 ## Write a processor
 
-A processor gets the bytes of a file and returns measurements and files. This one measures how bright an image is and
-marks the dark parts:
+One command creates a processor that already works, with its settings file, and lets it watch a folder:
+
+```bash
+pixi run new-processor brightness --folder input/brightness
+```
+
+Then write your measurement in `src/algorithms/brightness.py`. A processor gets the bytes of a file and returns
+measurements and files. This one measures how bright an image is and marks the dark parts:
 
 ```python
 import cv2
 import numpy as np
 
 from src.algorithms.base import Processor
+from src.algorithms.settings import Setting
 from src.domain.evaluation import AggregationType
 from src.domain.results import Artifact, Measurement, ProcessorResult
 
@@ -73,10 +123,12 @@ from src.domain.results import Artifact, Measurement, ProcessorResult
 class Brightness(Processor):
     name = "brightness"
     version = "1.0.0"
+    description = "Measures how bright an image is and marks the dark parts."
+    settings = (Setting("dark_below", 60, "Grey level below which a pixel is dark", low=0, high=255),)
 
     def run(self, image_bytes, settings):
         gray = cv2.imdecode(np.frombuffer(image_bytes, np.uint8), cv2.IMREAD_GRAYSCALE)
-        dark = gray < settings["dark_below"]
+        dark = gray < self.values(settings)["dark_below"]
         marked = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
         marked[dark] = (64, 87, 228)
 
@@ -92,23 +144,16 @@ class Brightness(Processor):
         )
 ```
 
-Register the class in [`src/algorithms/registry.py`](src/algorithms/registry.py), send a directory to it in
-[`src/config/routes.toml`](src/config/routes.toml), and give it settings:
-
-```toml
-[route.path0]
-algorithm = "brightness"
-version = "1.0.0"
-settings = "algorithms/brightness.toml"
-```
+The value of a declared setting comes from the settings file, otherwise from the default:
 
 ```toml
 # src/config/algorithms/brightness.toml
 dark_below = 60
 ```
 
-That is all. The folder and the processor have a line on the overview, `dark.png` can be seen for every task, and
-`brightness` has a distribution. The flags say how a measurement is summed up:
+`pixi run check-setup` says whether everything fits together. Restart the pipeline and the dashboard, and the folder
+has a line on the overview, `dark.png` can be seen for every task, and `brightness` has a distribution. The flags say
+how a measurement is summed up:
 
 | Flag | For | Shown as |
 |---|---|---|
@@ -124,8 +169,7 @@ this: [docs/processors.md](docs/processors.md).
 
 ## The dashboard
 
-Five pages, one question each. Every processor has the same colour marker on all of them, and every filter and open
-file has its own address.
+Six pages, one question each. Every filter and open file has its own address.
 
 <table>
 <tr>
@@ -133,39 +177,14 @@ file has its own address.
 <td width="50%" valign="top"><img src="docs/screenshots/metric.png" alt="A metric with its distribution"><br><b>Metrics.</b> What did the processors measure?</td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="docs/screenshots/processors.png" alt="All processors with their results"><br><b>Processors.</b> Which one watches what, and how well does it work?</td>
-<td width="50%" valign="top"><img src="docs/screenshots/system.png" alt="The state of every service"><br><b>System.</b> Is everything it depends on working?</td>
+<td width="50%" valign="top"><img src="docs/screenshots/processor.png" alt="A processor with its results and settings"><br><b>Processors.</b> How well does each one work, and how is it set?</td>
+<td width="50%" valign="top"><img src="docs/screenshots/setup.png" alt="Folders, processors and settings, and how to change them"><br><b>Setup.</b> What is configured, and how do I change it?</td>
 </tr>
 </table>
 
 It never guesses. A number that cannot be read is shown as unknown, with the reason, and never as zero. It works on a
 phone and by keyboard, in a light and a dark theme, and loads nothing from other servers. How it is designed:
 [docs/design.md](docs/design.md).
-
-## Run the pipeline
-
-You need Kafka, MinIO and Prometheus. The repository does not include a compose file that starts them yet, so this
-assumes that they are running.
-
-```bash
-cp .env.example .env           # addresses and MinIO credentials
-mkdir -p paths_test/path{0..7} # the watched directories
-pixi run pipeline              # ingest, workers and aggregation
-pixi run dashboard             # in a second terminal: http://localhost:5007
-```
-
-Put an image into `paths_test/path2`, and it appears in the dashboard a few seconds later.
-
-| File in `src/config` | Decides |
-|---|---|
-| [`pipeline.toml`](src/config/pipeline.toml) | Watched directories, number of workers |
-| [`routes.toml`](src/config/routes.toml) | Which processor runs for which directory |
-| [`algorithms/`](src/config/algorithms) | Settings of each processor |
-| [`kafka.toml`](src/config/kafka.toml), [`minio.toml`](src/config/minio.toml) | Connections, TLS, buckets |
-| [`dashboard.toml`](src/config/dashboard.toml) | Links to other tools |
-
-The dashboard has no sign-in and serves only the machine it runs on. [Operations](docs/operations.md#security) says how
-to open it to others.
 
 ## What you can rely on
 

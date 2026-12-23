@@ -213,6 +213,13 @@ BUILD_INFO = Info(
     "Build information",
 )
 
+# A gauge with a label has no sample until it is set. An Info would also appear, empty, in the other processes.
+CONFIG_INFO = Gauge(
+    "tapline_config_info",
+    "Fingerprint of the settings the pipeline started with",
+    ["fingerprint"],
+)
+
 
 def configure_metrics(config: ObservabilityConfig) -> bool:
     """Configure and start Prometheus metrics server.
@@ -267,6 +274,12 @@ def set_build_info(version: str, mode: str, **extra: str) -> None:
 
     """
     BUILD_INFO.info({"version": version, "mode": mode, **extra})
+
+
+def set_config_info(fingerprint: str) -> None:
+    """Publish which settings the pipeline started with, so that the dashboard notices later changes."""
+    CONFIG_INFO.clear()
+    CONFIG_INFO.labels(fingerprint=fingerprint).set(1)
 
 
 # Backwards compatibility aliases (deprecated)

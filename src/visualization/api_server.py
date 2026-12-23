@@ -39,6 +39,7 @@ from src.visualization.routes.metrics import init_blueprint as init_metrics_bp
 from src.visualization.routes.pipeline import EXTENSION_KEY, PipelineServices
 from src.visualization.services import ArtifactComputer, PrometheusService
 from src.visualization.services.pipeline_stats import PipelineStats
+from src.visualization.services.setup_service import SetupService
 from src.visualization.services.status_service import (
     ServiceCheck,
     StatusService,
@@ -163,8 +164,7 @@ def configure() -> None:
     app.extensions[EXTENSION_KEY] = PipelineServices(
         stats=PipelineStats(prometheus),
         status=StatusService(build_checks(prometheus, probe, kafka, links)),
-        runtime=runtime,
-        routes=routes,
+        setup=SetupService(CONFIG_ROOT, prometheus),
     )
     threading.Thread(
         target=keep_trying,

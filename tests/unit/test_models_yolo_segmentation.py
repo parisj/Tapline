@@ -192,7 +192,7 @@ class TestInitializeWhenUltralyticsMissing:
                         "iou_threshold": 0.6,
                         "device": "cpu",
                     },
-                    "processor": {"min_detection_count": 3},
+                    "algorithm": {"min_detection_count": 3},
                 }
             )
 
@@ -259,7 +259,7 @@ class TestInitializeWithFakeYolo:
                     "iou_threshold": 0.7,
                     "device": "cpu",
                 },
-                "processor": {"min_detection_count": 4},
+                "algorithm": {"min_detection_count": 4},
             }
         )
 

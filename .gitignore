@@ -45,6 +45,7 @@ docker-compose.yml
 
 #Test Paths
 paths_test/
+/input/
 
 #Kgen
 kgen.*

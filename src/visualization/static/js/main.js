@@ -2,12 +2,12 @@
 
 import { failure, get } from "./api.js";
 import { h } from "./dom.js";
-import { processor, refreshTimes } from "./parts.js";
+import { breakable, refreshTimes } from "./parts.js";
 import { address, parse } from "./router.js";
-import { setStreams } from "./streams.js";
 import * as metrics from "./views/metrics.js";
 import * as overview from "./views/overview.js";
 import * as processors from "./views/processors.js";
+import * as setup from "./views/setup.js";
 import * as system from "./views/system.js";
 import * as tasks from "./views/tasks.js";
 
@@ -17,7 +17,7 @@ import * as tasks from "./views/tasks.js";
  *   render(parts, params) -> nodes; a part that is still loading is undefined
  *   title(params)         -> text
  */
-const VIEWS = { overview, tasks, metrics, processors, system };
+const VIEWS = { overview, tasks, metrics, processors, setup, system };
 const REFRESH_MS = 30_000;
 const PATIENCE_MS = 200;
 const CHOOSING_MS = 60_000;
@@ -28,6 +28,7 @@ const health = document.getElementById("health");
 const sources = document.getElementById("sources");
 let visit = { page: null, params: {} };
 let choosingSince = null;
+let names = [];
 
 function open() {
   const { hash } = location;
@@ -41,8 +42,8 @@ function open() {
 /** Marks the page in the navigation, and the processor when the page is about one. */
 function markPlace() {
   const mark = (item, isHere) => (isHere ? item.setAttribute("aria-current", "page") : item.removeAttribute("aria-current"));
-  const source = visit.page === "tasks" ? visit.params.processor : null;
-  for (const item of document.querySelectorAll(".pages a")) mark(item, !source && parse(item.hash).page === visit.page);
+  const source = visit.page === "processors" ? visit.params.processor : null;
+  for (const item of document.querySelectorAll(".pages a")) mark(item, parse(item.hash).page === visit.page && !source);
   for (const item of sources.querySelectorAll("a")) mark(item, parse(item.hash).params.processor === source);
 }
 
@@ -151,27 +152,22 @@ function summarize(services) {
 function refresh() {
   if (document.visibilityState !== "visible") return;
   showHealth();
-  loadStreams();
+  loadProcessors();
   // Replacing an open list of options would close it under the reader's hand.
   const isChoosing = choosingSince !== null && Date.now() - choosingSince < CHOOSING_MS;
   if (!isChoosing) load(visit);
 }
 
-/** Colours follow the configured order. The page does not wait for it longer than for anything else. */
-async function start() {
-  await Promise.race([loadStreams(), new Promise((resolve) => setTimeout(resolve, PATIENCE_MS * 5))]);
-  open();
-}
-
-async function loadStreams() {
+/** The processors in the navigation, in the configured order. */
+async function loadProcessors() {
   const { ok, data } = await get("pipeline/names");
-  if (!ok || !setStreams(data.names)) return;
+  if (!ok || data.names.join() === names.join()) return;
+  names = data.names;
   sources.replaceChildren(
     h("h2", null, "Processors"),
-    ...data.names.map((name) => h("a", { href: address("tasks", { processor: name }), title: name }, processor(name))),
+    ...names.map((name) => h("a", { href: address("processors", { processor: name }), title: name }, h("span", null, breakable(name)))),
   );
   markPlace();
-  if (visit.drawn) visit.drawn = ""; // Drawn without colours. The next answer draws again.
 }
 
 const startChoosing = ({ target }) => target.matches("select") && (choosingSince = Date.now());
@@ -189,5 +185,6 @@ document.getElementById("skip").addEventListener("click", (event) => {
 addEventListener("hashchange", open);
 setInterval(refresh, REFRESH_MS);
 
-start();
+open();
 showHealth();
+loadProcessors();

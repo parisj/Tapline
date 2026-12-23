@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 from flask import Flask
 
+from src.setup.review import Folder
 from src.visualization.routes.pipeline import EXTENSION_KEY, PipelineServices, pipeline_bp
 from src.visualization.services.pipeline_stats import ProcessorStats
 from src.visualization.services.status_service import ServiceStatus
@@ -16,16 +15,13 @@ from src.visualization.services.status_service import ServiceStatus
 
 @pytest.fixture
 def services() -> PipelineServices:
-    return PipelineServices(
-        stats=MagicMock(),
-        status=MagicMock(),
-        runtime=SimpleNamespace(directories={f"in{n}": Path(f"in/{n}") for n in range(3)}),
-        routes={
-            "in0": SimpleNamespace(algorithm="blob", version="1.0.0"),
-            "in1": SimpleNamespace(algorithm="blob", version="1.0.0"),
-            "in2": SimpleNamespace(algorithm="edge", version="1.0.0"),
-        },
-    )
+    setup = MagicMock()
+    setup.folders.return_value = [
+        Folder("in0", "in/0", "blob", "1.0.0"),
+        Folder("in1", "in/1", "blob", "1.0.0"),
+        Folder("in2", "in/2", "edge", "1.0.0"),
+    ]
+    return PipelineServices(stats=MagicMock(), status=MagicMock(), setup=setup)
 
 
 @pytest.fixture
@@ -82,7 +78,7 @@ def test_processors_join_routes_with_recorded_results(client, services: Pipeline
 
 
 def test_versions_of_a_processor_share_a_row_because_the_counters_do(client, services: PipelineServices) -> None:
-    services.routes["in1"].version = "2.0.0"
+    services.setup.folders.return_value[1] = Folder("in1", "in/1", "blob", "2.0.0")
     services.stats.by_processor.return_value = {"blob": ProcessorStats(completed=3, failed=1, duration_ms=12.5)}
 
     blob, _edge = client.get("/api/pipeline/processors").get_json()["processors"]
@@ -113,3 +109,9 @@ def test_names_come_from_the_configuration_alone(client, services: PipelineServi
     assert client.get("/api/pipeline/names").get_json() == {"names": ["blob", "edge"]}
     services.stats.assert_not_called()
     assert services.stats.mock_calls == []
+
+
+def test_setup_is_passed_on(client, services: PipelineServices) -> None:
+    services.setup.describe.return_value = {"state": "applied", "folders": []}
+
+    assert client.get("/api/setup").get_json() == {"state": "applied", "folders": []}

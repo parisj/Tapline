@@ -17,6 +17,7 @@ pixi run check
 | `pixi run test-unit` | Unit tests only, no services needed |
 | `pixi run -e ui test-js` | Logic of the page |
 | `pixi run -e ui test-ui` | The page in a browser. Once before: `pixi run -e ui playwright install chromium-headless-shell` |
+| `pixi run check-setup` | Whether the settings are right |
 | `pixi run format` | Format the code |
 | `pixi run precommit-install` | Run the checks before every commit |
 
@@ -31,6 +32,7 @@ The tests in `tests/integration` and `tests/e2e` need Kafka and MinIO. They are 
 | `src/streaming`, `src/workers` | Kafka, and the pool that runs the processors |
 | `src/algorithms` | The processors |
 | `src/app` | The processes, aggregation and collector |
+| `src/setup` | Checks the settings, and the commands that add folders and processors |
 | `src/storage`, `src/config`, `src/observability` | MinIO, settings, metrics, traces and logs |
 | `src/visualization` | Server of the dashboard, with the page in `static/` |
 | `tools` | The demo |

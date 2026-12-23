@@ -1,0 +1,7 @@
+# Settings of analysis_probe 1.0.0
+
+# Score above which a file passes
+pass_threshold = 0.5
+
+# Events counted per file
+event_count = 1

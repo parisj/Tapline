@@ -1,4 +1,4 @@
-/** Draws charts as SVG, in the colour of the stream they are inside. Each chart has a tooltip for pointer and keyboard, and the same data as a table. */
+/** Draws charts as SVG, in one colour, with red for failures only. Each chart has a tooltip for pointer and keyboard, and the same data as a table. */
 
 import { h, svg } from "./dom.js";
 import { axis, count, number } from "./format.js";
@@ -68,7 +68,7 @@ const chosen = new Map();
 
 /**
  * A chart over one shared x axis that can be read with the pointer and the arrow keys.
- * highest: the largest value (or lowest, if negative), marks: (x, y) -> shapes, readings: index -> [[value, name, stream?]]
+ * highest: the largest value (or lowest, if negative), marks: (x, y) -> shapes, readings: index -> [[value, name, look?]]
  */
 function timeline({ label, x: positions, bounds, marks, readings, formatX }) {
   return responsive(label, (width, tip) => {
@@ -85,8 +85,8 @@ function timeline({ label, x: positions, bounds, marks, readings, formatX }) {
       cursor.setAttribute("x1", at);
       cursor.setAttribute("x2", at);
       cursor.setAttribute("visibility", "visible");
-      const rows = readings(index).map(([value, name, stream]) =>
-        h("div", { class: `reading ${stream ?? ""}` }, h("i"), h("strong", null, number(value)), h("span", null, name)),
+      const rows = readings(index).map(([value, name, look]) =>
+        h("div", { class: `reading ${look ?? ""}` }, h("i"), h("strong", null, number(value)), h("span", null, name)),
       );
       tip.show(at, h("div", { class: "moment" }, formatX(positions[index])), ...rows);
     };
@@ -148,10 +148,11 @@ export function line({ label, x: positions, xName, values, formatX }) {
 }
 
 /**
- * One column per step, divided by series: [{ name, stream, values }], from bottom to top.
- * A step is empty when any of its values is unknown.
+ * One column per step, divided by series: [{ name, look?, values }], from bottom to top.
+ * A step is empty when any of its values is unknown. The parts are not drawn: they are what a column consists of,
+ * for the tooltip and the table.
  */
-export function columns({ label, x: positions, xName, series, formatX }) {
+export function columns({ label, x: positions, xName, series, parts = [], formatX }) {
   const steps = positions.map((_, i) => {
     const values = series.map((one) => one.values[i]);
     if (values.includes(null)) return null;
@@ -163,17 +164,17 @@ export function columns({ label, x: positions, xName, series, formatX }) {
     x: positions,
     bounds: extent([0, ...steps.map((step) => step?.at(-1)[1] ?? 0)]),
     marks: (x, y) => {
-      const wide = Math.max(1, (x(positions[1] ?? positions[0] + 1) - x(positions[0])) * 0.72);
+      const wide = Math.max(1, (x(positions[1] ?? positions[0] + 1) - x(positions[0])) * 0.56);
       return steps.map((step, i) =>
         step?.map(([from, to], layer) =>
-          to > from && svg("rect", { class: `bar ${series[layer].stream}`, x: x(positions[i]) - wide / 2, width: wide, y: y(to), height: y(from) - y(to) }),
+          to > from && svg("rect", { class: `bar ${series[layer].look ?? ""}`, x: x(positions[i]) - wide / 2, width: wide, y: y(to), height: y(from) - y(to) }),
         ),
       );
     },
-    readings: (i) => series.map(({ name, stream, values }) => [values[i], name, stream]).filter(([value]) => value !== 0).reverse(),
+    readings: (i) => [...series, ...parts.map((part) => ({ ...part, look: "part" }))].map(({ name, look, values }) => [values[i], name, look]).filter(([value], n) => n === 0 || value !== 0),
     formatX,
   });
-  return h("figure", null, chart, timeTable(label, positions, xName, formatX, series));
+  return h("figure", null, chart, timeTable(label, positions, xName, formatX, [...series, ...parts]));
 }
 
 /** A small line without axes, for a row of a table. */

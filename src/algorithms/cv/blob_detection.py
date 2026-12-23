@@ -7,6 +7,7 @@ import cv2
 import numpy as np
 
 from src.algorithms.base import Processor
+from src.algorithms.settings import Setting
 from src.domain.evaluation import AggregationType
 from src.domain.results import Artifact, Measurement, ProcessorResult
 from src.utils.gpu import GPUContext, get_gpu_state
@@ -27,6 +28,21 @@ class BlobDetectionProcessor(Processor):
     Supports optional GPU acceleration via OpenCV CUDA when available.
     """
 
+    description = "Counts blobs in an image and measures their size and position."
+    settings = (
+        Setting("detector.min_threshold", 10.0, "Lowest grey level tried to separate blobs", low=0, high=255),
+        Setting("detector.max_threshold", 200.0, "Highest grey level tried", low=0, high=255),
+        Setting("detector.threshold_step", 10.0, "Distance between two tried grey levels", low=1),
+        Setting("detector.min_area", 100.0, "Smallest blob, in square pixels", low=0),
+        Setting("detector.max_area", 50000.0, "Largest blob, in square pixels", low=0),
+        Setting("detector.min_circularity", 0.1, "How round a blob must be. 1 is a circle", low=0, high=1),
+        Setting("detector.min_convexity", 0.5, "How few dents a blob may have. 1 is none", low=0, high=1),
+        Setting("detector.min_inertia_ratio", 0.1, "How stretched a blob may be. 1 is not at all", low=0, high=1),
+        Setting("detector.filter_by_color", True, "Look only for blobs of one brightness"),  # noqa: FBT003
+        Setting("detector.blob_color", 0, "That brightness: 0 is dark, 255 is light", low=0, high=255),
+        Setting("algorithm.min_blob_count", 1, "Blobs an image needs to pass", low=0),
+    )
+
     _detector: cv2.SimpleBlobDetector
     _use_gpu: bool
     _gpu_context: GPUContext | None
@@ -41,35 +57,35 @@ class BlobDetectionProcessor(Processor):
 
     def initialize(self, settings: Mapping[str, Any]) -> None:
         """Initialize the blob detector with parameters from settings."""
-        detector_cfg = settings.get("detector", {})
+        options = self.values(settings)
 
         params = cv2.SimpleBlobDetector_Params()  # type: ignore[attr-defined]
 
         # Thresholding
-        params.minThreshold = float(detector_cfg.get("min_threshold", 10))
-        params.maxThreshold = float(detector_cfg.get("max_threshold", 200))
-        params.thresholdStep = float(detector_cfg.get("threshold_step", 10))
+        params.minThreshold = options["detector.min_threshold"]
+        params.maxThreshold = options["detector.max_threshold"]
+        params.thresholdStep = options["detector.threshold_step"]
 
         # Filter by area
         params.filterByArea = True
-        params.minArea = float(detector_cfg.get("min_area", 100))
-        params.maxArea = float(detector_cfg.get("max_area", 50000))
+        params.minArea = options["detector.min_area"]
+        params.maxArea = options["detector.max_area"]
 
         # Filter by circularity
         params.filterByCircularity = True
-        params.minCircularity = float(detector_cfg.get("min_circularity", 0.1))
+        params.minCircularity = options["detector.min_circularity"]
 
         # Filter by convexity
         params.filterByConvexity = True
-        params.minConvexity = float(detector_cfg.get("min_convexity", 0.5))
+        params.minConvexity = options["detector.min_convexity"]
 
         # Filter by inertia
         params.filterByInertia = True
-        params.minInertiaRatio = float(detector_cfg.get("min_inertia_ratio", 0.1))
+        params.minInertiaRatio = options["detector.min_inertia_ratio"]
 
         # Filter by color
-        params.filterByColor = bool(detector_cfg.get("filter_by_color", True))
-        params.blobColor = int(detector_cfg.get("blob_color", 0))
+        params.filterByColor = options["detector.filter_by_color"]
+        params.blobColor = options["detector.blob_color"]
 
         self._detector = cv2.SimpleBlobDetector_create(params)  # type: ignore[attr-defined]
 
@@ -137,8 +153,7 @@ class BlobDetectionProcessor(Processor):
 
     def run(self, image_bytes: bytes, settings: Mapping[str, Any]) -> ProcessorResult:
         """Detect blobs in the image and return metrics."""
-        algorithm_cfg = settings.get("algorithm", {})
-        min_blob_count = int(algorithm_cfg.get("min_blob_count", 1))
+        min_blob_count = self.values(settings)["algorithm.min_blob_count"]
 
         # Decode image
         nparr = np.frombuffer(image_bytes, np.uint8)

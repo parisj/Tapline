@@ -8,7 +8,7 @@ the internal _scan_dir method directly to avoid threading.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 from confluent_kafka import KafkaException
@@ -99,6 +99,20 @@ class TestKafkaDirectoryObserverScanDir:
 
         producer.publish_job_created.assert_not_called()
         assert observer.stats["jobs_published"] == 0
+
+    def test_a_missing_directory_is_reported_once_each_time_it_vanishes(self, tmp_path: Path) -> None:
+        folder = tmp_path / "missing"
+        observer, _, _ = _make_observer({"inbox": folder})
+
+        with patch.object(kafka_observer_module, "logger") as logger:
+            for _ in range(3):
+                observer._scan_dir("inbox", folder)
+            assert logger.error.call_count == 1
+            folder.mkdir()
+            observer._scan_dir("inbox", folder)
+            folder.rmdir()
+            observer._scan_dir("inbox", folder)
+            assert logger.error.call_count == 2
 
     def test_publishes_for_new_file_with_allowed_ext(self, tmp_path: Path) -> None:
         file = tmp_path / "image.png"

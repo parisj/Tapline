@@ -9,6 +9,8 @@ A processor is a Python class that gets the bytes of one file and returns measur
 class Processor:
     name: str
     version: str
+    description: str               # one sentence for the dashboard
+    settings: tuple[Setting, ...]  # what its settings file may contain
 
     def initialize(self, settings) -> None: ...            # once per directory, before the first file
     def run(self, image_bytes, settings) -> ProcessorResult: ...
@@ -18,16 +20,53 @@ class Processor:
 - `run` computes. It does not write files, open connections or start threads. Several workers may call it at the same
   time on the same instance, so it must not change the instance.
 - An exception fails the task and is shown with its type. Raise one when the input cannot be used.
+- `self.values(settings)` gives every declared setting by its name, with the default for those the file leaves out.
 - Name and version identify results. Raise the version when the results change.
 
-## Register and route
+## Add one
 
-1. Put the class into `src/algorithms/` and register it in `src/algorithms/registry.py`.
-2. Add the directory to `[directories]` in `src/config/pipeline.toml`.
-3. Send the directory to the processor in `src/config/routes.toml`.
-4. Put its settings into `src/config/algorithms/`.
+```bash
+pixi run new-processor part_size --folder input/parts
+```
 
-Two directories can use the same processor with different settings. Each gets an instance of its own.
+This writes a processor that works and measures the size of a file. Change it into yours, run `pixi run check-setup`,
+and restart the pipeline and the dashboard. The command does what you can also do by hand:
+
+| File | What belongs there |
+|---|---|
+| `src/algorithms/part_size.py` | The class |
+| `src/algorithms/registry.py` | A line in `PROCESSORS`: name, version, and where the class is |
+| `src/config/algorithms/part_size.toml` | Its settings |
+| `src/config/pipeline.toml` | The folder, under `[directories]` |
+| `src/config/routes.toml` | `[route.<folder>]`: which processor and settings file the folder uses |
+
+To use a processor for one more folder:
+
+```bash
+pixi run watch-folder input/line2 --processor blob_detection
+```
+
+The folder gets a copy of the settings, so both can be changed on their own. Each has its own instance of the processor.
+
+## Settings
+
+```python
+settings = (
+    Setting("detector.min_area", 100.0, "Smallest blob, in square pixels", low=0),
+    Setting("detector.method", "otsu", "How dark and light are separated", choices=("otsu", "simple")),
+)
+```
+
+A setting has a name, a default, a meaning, and limits if there are any. A dot stands for a section of the file:
+`detector.min_area` is `min_area` below `[detector]`. The type of the default is the type of the setting. Write 100.0
+when fractions make sense.
+
+The declaration is used everywhere: the dashboard shows it, and the pipeline does not start when a file contains a name
+that does not exist, a wrong type or a value outside of the limits. A processor that declares nothing gets its file as it
+is, and nothing is checked.
+
+Settings are read when the pipeline starts. The page of the processor and the *Setup* page say when a file was changed
+since.
 
 ## Measurements
 

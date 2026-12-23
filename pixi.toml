@@ -72,6 +72,10 @@ benchmark-kafka = "python -m benchmarks.kafka_benchmark"
 dashboard = "python -m src.visualization.api_server"
 demo = "python -m tools.demo"
 
+check-setup = "python -m src.setup check"
+new-processor = "python -m src.setup new"
+watch-folder = "python -m src.setup watch"
+
 [feature.ui]
 platforms = ["linux-64"]
 

@@ -1,51 +1,55 @@
-/** Which processor watches which directory, and how well does it work? */
+/** Which processor watches which folder, and one processor in detail: what it did and how it is set. */
 
-import { failure, get } from "../api.js";
 import { activity, activityHeading, filesPerStep, highest } from "../activity.js";
+import { failure, get } from "../api.js";
+import { columns } from "../charts.js";
 import { h } from "../dom.js";
-import { count, duration, percent, worked } from "../format.js";
-import { block, choice, empty, heading, link, loading, notice, processor as key, table } from "../parts.js";
+import { clock, count, duration, percent, worked } from "../format.js";
+import { MISSING, block, breakable, choice, empty, figures, heading, link, loading, notice, processorLink, table } from "../parts.js";
 import { address } from "../router.js";
-import { streamOf } from "../streams.js";
+import { STATES, problems, settingsTable } from "../setup.js";
 
 const RANGES = [["1h", "1 hour"], ["6h", "6 hours"], ["24h", "24 hours"]];
 
-export const title = () => "Processors";
+export const title = ({ processor }) => processor ?? "Processors";
 
-export const load = ({ range = "24h" }) => ({ processors: get("overview", { range }) });
+export const load = ({ range = "24h" }) => ({ processors: get("overview", { range }), setup: get("setup") });
 
-export function render({ processors: result }, { range = "24h" }) {
-  const head = heading("Processors", choice("Time range", RANGES, range, (value) => address("processors", { range: value })));
+export function render({ processors: result, setup }, { range = "24h", processor }) {
+  const ranges = choice("Time range", RANGES, range, (value) => address("processors", { processor, range: value }));
+  return processor ? detail(result, setup, processor, ranges) : list(result, ranges);
+}
+
+/** Files of one processor per step. Not being listed means it had none, provided the numbers could be read at all. */
+function filesOf(name, { series, streams, failures, step }) {
+  const none = (field) => series.map((point) => (point[field] === null ? null : 0));
+  return filesPerStep(streams[name] ?? none("completed"), failures[name] ?? none("failed"), step);
+}
+
+function list(result, ranges) {
+  const head = heading("Processors", ranges);
   if (!result) return [head, loading()];
   if (!result.ok) return [head, notice(failure(result, "The processors are"))];
   const { data } = result;
-  if (!data.processors.length) return [head, empty("No processor is configured. Add a route in src/config/routes.toml.")];
+  if (!data.processors.length) return [head, empty(["No processor is configured. ", h("a", { class: "link", href: address("setup") }, "Setup says how to add one.")])];
   const times = data.series.map((point) => point.time);
-  const idle = data.series.map((point) => (point.completed === null ? null : 0));
-  const steps = new Map(data.processors.map(({ name }) => [name, filesPerStep(data.streams[name] ?? idle, data.failures[name], data.step)]));
+  const steps = new Map(data.processors.map(({ name }) => [name, filesOf(name, data)]));
   const top = highest([...steps.values()]);
   return [
     head,
-    !data.available && notice("The pipeline has not reported in this period, so the results are unknown."),
+    !data.available && notice(MISSING[data.reason]),
     block(
       null,
       table(
         "Processors",
         [
-          {
-            name: "Processor",
-            cell: ({ name, versions }) => [link("tasks", { processor: name }, key(name)), h("div", { class: "small muted under" }, versions.join(", "))],
-          },
-          {
-            name: "Watches",
-            wide: true,
-            cell: ({ directories }) => h("ul", null, directories.map(({ path }) => h("li", { class: "mono" }, path))),
-          },
+          { name: "Processor", cell: ({ name, versions }) => [processorLink(name), h("div", { class: "muted under" }, versions.join(", "))] },
+          { name: "Watches", wide: true, cell: ({ directories }) => h("ul", null, directories.map(({ path }) => h("li", { class: "mono" }, path))) },
           {
             name: times.length ? activityHeading(times, data.step, top) : "Files over time",
             wide: true,
             style: "when",
-            cell: ({ name }) => times.length > 0 && h("span", { class: streamOf(name) }, activity(steps.get(name), { times, seconds: data.step, top, label: name })),
+            cell: ({ name }) => times.length > 0 && activity(steps.get(name), { times, seconds: data.step, top, label: name }),
           },
           { name: "Files", num: true, cell: (row) => count(worked(row)) },
           { name: "Failed", num: true, cell: ({ failed }) => h("span", { class: failed > 0 && "danger" }, count(failed)) },
@@ -56,4 +60,93 @@ export function render({ processors: result }, { range = "24h" }) {
       ),
     ),
   ];
+}
+
+function detail(result, setup, name, ranges) {
+  const parent = link("processors", {}, "Processors");
+  return [heading(breakable(name), ranges, parent), intro(setup, name), results(result, name), configuration(setup, name), history(result, name)];
+}
+
+function intro(setup, name) {
+  const known = setup?.data?.processors.filter((candidate) => candidate.name === name) ?? [];
+  return h(
+    "section",
+    { class: "block line-up", "aria-label": "About" },
+    known.length > 0 && h("p", null, known[0].description),
+    h("span", { class: "line-up" }, h("a", { class: "button", href: address("tasks", { processor: name }) }, "Tasks"), h("a", { class: "button", href: address("metrics", { processor: name }) }, "Metrics")),
+  );
+}
+
+function results(result, name) {
+  if (!result) return loading();
+  if (!result.ok) return notice(failure(result, "The figures are"));
+  const { data } = result;
+  const row = data.processors.find((candidate) => candidate.name === name) ?? {};
+  return [
+    !data.available && notice(MISSING[data.reason]),
+    figures([
+      ["Files", count(worked(row))],
+      ["Failed", count(row.failed), row.failed > 0 && "danger"],
+      ["Success rate", percent(row.success_rate)],
+      ["Time per file", duration(row.duration_ms)],
+    ]),
+  ];
+}
+
+function configuration(setup, name) {
+  if (!setup) return block("Settings", loading());
+  if (!setup.ok) return block("Settings", notice(failure(setup, "The settings are")));
+  const { data } = setup;
+  const folders = data.folders.filter(({ processor }) => processor === name);
+  const isUpToDate = data.state === "applied";
+  return [
+    !isUpToDate && notice([STATES[data.state][1], problems(data)]),
+    folders.length ? folders.map((folder) => settled(folder, data.root)) : unused(data.processors.filter((candidate) => candidate.name === name)),
+  ];
+}
+
+const unused = (known) => [
+  block("Settings", h("p", { class: "muted" }, "No folder uses this processor. ", h("a", { class: "link", href: address("setup") }, "Setup says how to add one."))),
+  known.map(({ version, settings }) => settings.length > 0 && block(`Defaults of version ${version}`, settingsTable("Default settings", settings))),
+];
+
+const settled = ({ path, file, version, settings }, root) =>
+  h(
+    "div",
+    { class: "settled" },
+    block("Settings", settings.length ? settingsTable(`Settings for ${path}`, settings) : h("p", { class: "muted" }, "This processor has no settings.")),
+    block(
+      "Where it is set",
+      h(
+        "dl",
+        { class: "stack" },
+        fact("Folder", h("code", null, path)),
+        fact("Version", version),
+        fact("Settings file", h("code", null, `${root}/${file}`)),
+        fact("To change it", "Edit the file, check it, and restart the pipeline.", h("code", { class: "command" }, "pixi run check-setup")),
+      ),
+    ),
+  );
+
+const fact = (name, ...content) => h("div", null, h("dt", { class: "muted" }, name), h("dd", null, content));
+
+function history(result, name) {
+  if (!result?.ok || !result.data.series.length) return null;
+  const { series, step } = result.data;
+  const steps = filesOf(name, result.data);
+  const failed = steps.map((one) => one?.failed ?? null);
+  const label = step === 60 ? "Files per minute" : `Files per ${step / 60} minutes`;
+  return block(
+    label,
+    columns({
+      label,
+      x: series.map((point) => point.time),
+      xName: "Time",
+      series: [
+        { name: "completed", values: steps.map((one) => one?.completed ?? null) },
+        ...(failed.some((value) => value !== null) ? [{ name: "failed", look: "failed", values: failed }] : []),
+      ],
+      formatX: clock,
+    }),
+  );
 }

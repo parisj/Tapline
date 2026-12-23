@@ -5,9 +5,8 @@ import { columns } from "../charts.js";
 import { h } from "../dom.js";
 import { clock, count, duration, percent, plural, shortId, worked } from "../format.js";
 import { folders } from "../folders.js";
-import { INCOMPLETE, MISSING, block, choice, empty, figures, heading, link, loading, notice, processor, table, when } from "../parts.js";
+import { INCOMPLETE, MISSING, block, choice, empty, figures, heading, link, loading, notice, processorLink, table, when } from "../parts.js";
 import { address } from "../router.js";
-import { streamOf } from "../streams.js";
 
 const RANGES = [["1h", "1 hour"], ["6h", "6 hours"], ["24h", "24 hours"]];
 const LISTED = 10;
@@ -48,18 +47,16 @@ function pipeline(result, latest) {
 }
 
 function throughput(series, streams, processors) {
-  const working = processors
-    .filter(({ name }) => streams[name]?.some((value) => value > 0))
-    .map(({ name }) => ({ name, stream: streamOf(name), values: streams[name] }));
-  const completed = working.length ? working : [{ name: "completed", stream: "stream-other", values: series.map((point) => point.completed) }];
+  const parts = processors.filter(({ name }) => streams[name]?.some((value) => value > 0)).map(({ name }) => ({ name, values: streams[name] }));
   const failed = series.map((point) => point.failed);
   // Unknown failures are said above the chart. They must not empty every column, and must not be drawn as 0 either.
-  const known = failed.some((value) => value !== null) ? [{ name: "failed", stream: "lost", values: failed }] : [];
+  const known = failed.some((value) => value !== null) ? [{ name: "failed", look: "failed", values: failed }] : [];
   return columns({
     label: "All files per minute",
     x: series.map((point) => point.time),
     xName: "Time",
-    series: [...completed, ...known],
+    series: [{ name: "completed", values: series.map((point) => point.completed) }, ...known],
+    parts,
     formatX: clock,
   });
 }
@@ -75,7 +72,7 @@ function recent(result) {
       [
         { name: "Result", wide: true, cell: preview },
         { name: "Task", cell: (task) => link("tasks", { task: task.task_id }, h("span", { class: "mono", title: task.task_id }, shortId(task.task_id))) },
-        { name: "Processor", cell: (task) => processor(task.processor_name) },
+        { name: "Processor", cell: (task) => processorLink(task.processor_name) },
         { name: "Files", num: true, wide: true, cell: (task) => plural(task.artifacts.length, "file") },
         { name: "Finished", num: true, cell: (task) => when(task.timestamp) },
       ],

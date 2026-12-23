@@ -10,8 +10,8 @@ them. See it with `pixi run demo`.
    result. What belongs together is on one line, and what is compared is in one column.
 2. **Every mark means something.** A bar is a stretch of time, its height is a number of files, red is failures, and all
    bars share one scale that is written above them. No curves without a unit.
-3. **Colour is a marker.** A processor has a small square of its own colour, the same on every page, and its lines and
-   bars carry it. Nothing is filled with colour to look nice. Red is failure and nothing else.
+3. **One colour for data, one for failures.** Every bar, line and point is blue, whichever processor it belongs to. Its
+   name says that, on the same line. Red is failure and nothing else, so it is seen at once.
 4. **Never invent a value.** What could not be read is a dash, with one sentence that says why. What does not exist
    is left out: categories have no mean.
 5. **Divide with lines.** Panes and hairlines, no cards, no shadows, no gradients. Boxes are for things that are
@@ -26,7 +26,8 @@ them. See it with `pixi run demo`.
 | Overview | How is the pipeline doing right now? |
 | Tasks | What did a task produce? |
 | Metrics | What did the processors measure? |
-| Processors | Which processor watches what, and how well does it work? |
+| Processors | Which processor watches what, how well does it work, and how is it set? |
+| Setup | What is configured, does the pipeline use it, and how do I change it? |
 | System | Is everything the pipeline depends on working? |
 
 The navigation is at the side, with the processors below the pages. The bar at the top names the page and holds what
@@ -50,18 +51,13 @@ around it. Files: [`logo.svg`](../src/visualization/static/logo.svg) and
 | `selected` | `#eeeeea` | `#262624` | Selected row or page, as a plain fill |
 | `line`, `edge` | `#e4e4df`, `#cbcbc4` | `#2b2b29`, `#454541` | Hairlines; outlines of fields, baselines, the elbow from folder to processor |
 | `text`, `muted` | `#161616`, `#666661` | `#ededea`, `#a1a19a` | Text; labels and secondary text |
-| `accent` | `#1d3fd1` | `#93aaff` | Keyboard focus |
+| `data` | `#4b78d0` | `#5f8be0` | Bars, lines and points; the line below a chosen range |
+| `accent` | `#2c55b0` | `#9db8f5` | Keyboard focus |
 | `good`, `warning`, `danger` | `#17704a`, `#8f5f00`, `#bf2f1a` | `#4cc38a`, `#e2ad4a`, `#ff8f78` | States, always with a word |
-| `failed` | `#d6452b` | `#f0654a` | Failed tasks in charts |
+| `failed` | `#d6452b` | `#ee6a50` | Failed tasks in charts |
 
-| Processor | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
-|---|---|---|---|---|---|---|---|---|
-| Light | `#2f6bea` | `#009a94` | `#eba313` | `#c2409f` | `#7a4fc9` | `#4f8f1a` | `#1a86c2` | `#8f5a1c` |
-| Dark | `#5b8def` | `#12a59b` | `#c98d14` | `#d96aa8` | `#8f72e0` | `#74a92a` | `#36a6d4` | `#b0762e` |
-
-The order follows the configuration and keeps neighbours apart for readers with colour blindness. A ninth processor
-and all after it share a grey. The name always stands next to the marker. Every text reaches a contrast of 4.5:1;
-tests check the tokens and every visible text in the browser.
+Blue and red differ in brightness as well as in hue, so they can be told apart with every kind of colour blindness. Every
+text reaches a contrast of 4.5:1; tests check the tokens and every visible text in the browser.
 
 ## Type and space
 
@@ -73,10 +69,10 @@ navigation 40 px. Corners are square, except for controls and the selected page 
 
 ## Charts
 
-`activity.js` draws the bars of the overview, `charts.js` lines, columns, histograms, points and heat maps in the
-colour of their processor. One axis per chart, hairlines for the grid, square columns. A line breaks and a column
-stays empty where nothing was recorded. Every chart has a tooltip and a *Show as table* view. Charts over time can also
-be read with the arrow keys.
+`activity.js` draws the bars of the overview, `charts.js` lines, columns, histograms, points and heat maps. A chart
+over all processors shows the sum, and its tooltip and table name each one. One axis per chart, hairlines for the grid,
+square columns. A line breaks and a column stays empty where nothing was recorded. Every chart has a tooltip and a *Show
+as table* view. Charts over time can also be read with the arrow keys.
 
 ## Words
 

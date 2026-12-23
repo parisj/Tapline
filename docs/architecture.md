@@ -90,6 +90,7 @@ the page. The page loads nothing from other servers and allows no inline script.
 | `GET /api/status` | State of the pipeline, Kafka, MinIO and Prometheus, each asked directly |
 | `GET /api/overview?range=1h` | Figures and time series, in total and per processor (`1h`, `6h`, `24h`) |
 | `GET /api/pipeline/processors?range=24h` | Processors with their directories and results |
+| `GET /api/setup` | Folders, processors and settings as the files have them, what is wrong with them, and whether the pipeline uses them |
 | `GET /api/tasks?processor=&limit=` | Recent tasks that stored a file |
 | `GET /api/tasks/latest` | The most recent task of every processor |
 | `GET /api/tasks/<id>/artifacts` | Files of a task |
@@ -100,6 +101,9 @@ the page. The page loads nothing from other servers and allows no inline script.
 | `GET /api/metrics/<name>/data` | Values, distribution and statistics of one metric |
 | `GET /api/buckets`, `GET /api/audit/verify` | Size of the storage, check of the event history |
 | `GET /api/health` | Whether the server itself runs |
+
+The setup is read from the files for every request (`src/setup/review.py`). At its start the pipeline publishes a
+fingerprint of its settings as the metric `tapline_config_info`; the dashboard compares it with the files.
 
 ## Why these parts
 

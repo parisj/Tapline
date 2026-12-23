@@ -3,7 +3,6 @@
 import { h } from "./dom.js";
 import { ago } from "./format.js";
 import { address } from "./router.js";
-import { streamOf } from "./streams.js";
 
 /** The bar at the top of a page: where the reader is, and what applies to the whole page. */
 export const heading = (title, controls, parent) =>
@@ -25,8 +24,10 @@ export function refreshTimes(root) {
 /** Long names may break after an underscore, a dot or a dash, and only then in the middle of a word. */
 export const breakable = (name) => name.split(/(?<=[_.-])/).flatMap((part, i) => (i ? [h("wbr"), part] : [part]));
 
-/** A processor name with its colour. The name is always there, so colour is never the only sign. */
-export const processor = (name, ...rest) => h("span", { class: `key ${streamOf(name)}` }, h("i"), h("span", null, breakable(name), rest));
+export const processor = (name, ...rest) => h("span", { class: "key" }, breakable(name), rest);
+
+/** The page of a processor: what it did, how it is set, and which folders it watches. */
+export const processorLink = (name, ...content) => h("a", { href: address("processors", { processor: name }) }, content.length ? content : breakable(name));
 
 export const block = (title, ...content) => h("section", { class: "block" }, title && h("h2", null, title), content);
 
@@ -64,11 +65,11 @@ export const figures = (items) =>
   );
 
 /** columns: [{ name, cell(row), num?, wide? }]. A wide column is left out on narrow screens. */
-export function table(label, columns, rows) {
+export function table(label, columns, rows, look = "") {
   const style = ({ num, wide, style: own }) => [num && "num", wide && "wide", own].filter(Boolean).join(" ") || null;
   return h(
     "div",
-    { class: "scroll", role: "region", "aria-label": label, tabindex: "0" },
+    { class: `scroll ${look}`, role: "region", "aria-label": label, tabindex: "0" },
     h(
       "table",
       null,

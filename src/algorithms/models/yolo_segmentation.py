@@ -15,6 +15,7 @@ import cv2
 import numpy as np
 
 from src.algorithms.base import Processor
+from src.algorithms.settings import Setting
 from src.domain.evaluation import AggregationType
 from src.domain.results import Artifact, Measurement, ProcessorResult
 from src.utils.logging import get_logger
@@ -43,6 +44,15 @@ class YoloSegmentationProcessor(Processor):
 
     Requires 'ultralytics' package. Fails fast at initialization if not installed.
     """
+
+    description = "Finds and outlines objects with a YOLO model. Needs the pixi environment ml."
+    settings = (
+        Setting("model.name", "yolov8n-seg.pt", "Name or file of the model. A known name is downloaded"),
+        Setting("model.confidence_threshold", 0.25, "Less certain objects are left out", low=0, high=1),
+        Setting("model.iou_threshold", 0.45, "Objects that overlap more count as one", low=0, high=1),
+        Setting("model.device", "auto", "auto, cpu, cuda or cuda:0"),
+        Setting("algorithm.min_detection_count", 1, "Objects an image needs to pass", low=0),
+    )
 
     _model: Any  # YOLO model instance
     _model_name: str
@@ -75,14 +85,13 @@ class YoloSegmentationProcessor(Processor):
             logger.error(msg)
             raise RuntimeError(msg)
 
-        model_cfg = settings.get("model", {})
-        self._model_name = str(model_cfg.get("name", "yolov8n-seg.pt"))
-        self._confidence_threshold = float(model_cfg.get("confidence_threshold", 0.25))
-        self._iou_threshold = float(model_cfg.get("iou_threshold", 0.45))
-        self._device = str(model_cfg.get("device", "auto"))
+        options = self.values(settings)
+        self._model_name = options["model.name"]
+        self._confidence_threshold = options["model.confidence_threshold"]
+        self._iou_threshold = options["model.iou_threshold"]
+        self._device = options["model.device"]
 
-        processor_cfg = settings.get("processor", settings.get("algorithm", {}))
-        self._min_detection_count = int(processor_cfg.get("min_detection_count", 1))
+        self._min_detection_count = options["algorithm.min_detection_count"]
 
         # Fail-fast: load model at initialization, not on first job
         try:

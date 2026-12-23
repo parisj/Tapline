@@ -7,9 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Setup
+
+- The page *Setup* shows folders, processors, settings files and the settings of the pipeline, how to change each, and whether the running pipeline uses the files as they are now
+- Every processor has a page with its results and its settings: value, default and meaning
+- Processors declare their settings (`src/algorithms/settings.py`). A misspelled name, a wrong type or a value outside of the limits stops the start of the pipeline, with the file and the setting. Before, it had no effect and nobody said so
+- `pixi run check-setup`, `pixi run watch-folder` and `pixi run new-processor`
+- The settings files of `analysis_probe` and `model_inference` contained names these processors never read. They have files with their real settings now
+- The shipped configuration watches `input/<processor>` instead of `paths_test/path0` to `path7`, with the five processors that work without further packages. `analysis_probe`, `model_inference` and `model_yolo_segmentation` are added with `watch-folder`. **If you use the shipped files, move your folders or change `[directories]`**
+- `model_yolo_segmentation` reads `min_detection_count` below `[algorithm]` only, no longer below `[processor]`
+- A folder without a route stops the start of the pipeline. Before, each of its files failed
+
 ### Dashboard
 
-- New design and logo, with a light and a dark theme that follow the system. The overview has one line per folder and processor: when files came, how many, what failed, how long each took and the latest result. Every processor has a colour marker of its own on every page. Five pages instead of seven: Overview, Tasks, Metrics, Processors, System. Addresses of 0.1.0 still work
+- New design and logo, with a light and a dark theme that follow the system. The overview has one line per folder and processor: when files came, how many, what failed, how long each took and the latest result. Data has one colour, and failures are red. Six pages: Overview, Tasks, Metrics, Processors, Setup, System. Addresses of 0.1.0 still work
 - Values that cannot be read are shown as unknown. Before, they were shown as 0, and every processor that had run showed 100 % success
 - The state of Kafka, MinIO, Prometheus and the pipeline comes from asking each of them
 - Task counts use counters the pipeline updates, include the first failure of a processor, and leave out history Prometheus did not see. The bars add up to the figures. The chart breaks where nothing was recorded

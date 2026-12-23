@@ -17,6 +17,7 @@ import cv2
 import numpy as np
 
 from src.algorithms.base import Processor
+from src.algorithms.settings import Setting
 from src.domain.evaluation import AggregationType
 from src.domain.results import Artifact, Measurement, ProcessorResult
 from src.utils.logging import get_logger
@@ -34,6 +35,16 @@ class ImageQualityProcessor(Processor):
     and quality control workflows.
     """
 
+    description = "Measures sharpness, brightness, contrast, noise and saturation, and checks them against limits."
+    settings = (
+        Setting("thresholds.min_sharpness", 100.0, "Lowest sharpness. Good images reach 100 to 500", low=0),
+        Setting("thresholds.min_brightness", 30.0, "Darker images do not pass", low=0, high=255),
+        Setting("thresholds.max_brightness", 225.0, "Brighter images do not pass", low=0, high=255),
+        Setting("thresholds.min_contrast", 20.0, "Lowest contrast, as spread of the grey levels", low=0),
+        Setting("thresholds.max_noise", 0.3, "Highest noise", low=0, high=1),
+        Setting("thresholds.min_saturation", 0.1, "Lowest saturation. 0 lets grey images pass", low=0, high=1),
+    )
+
     @property
     def name(self) -> str:
         return "image_quality"
@@ -44,13 +55,13 @@ class ImageQualityProcessor(Processor):
 
     def initialize(self, settings: Mapping[str, Any]) -> None:
         """Initialize with quality thresholds from settings."""
-        thresholds = settings.get("thresholds", {})
-        self._min_sharpness = float(thresholds.get("min_sharpness", 100.0))
-        self._min_brightness = float(thresholds.get("min_brightness", 30.0))
-        self._max_brightness = float(thresholds.get("max_brightness", 225.0))
-        self._min_contrast = float(thresholds.get("min_contrast", 20.0))
-        self._max_noise = float(thresholds.get("max_noise", 0.3))
-        self._min_saturation = float(thresholds.get("min_saturation", 0.1))
+        options = self.values(settings)
+        self._min_sharpness = options["thresholds.min_sharpness"]
+        self._min_brightness = options["thresholds.min_brightness"]
+        self._max_brightness = options["thresholds.max_brightness"]
+        self._min_contrast = options["thresholds.min_contrast"]
+        self._max_noise = options["thresholds.max_noise"]
+        self._min_saturation = options["thresholds.min_saturation"]
 
         logger.info(
             "ImageQualityProcessor initialized with thresholds: "
