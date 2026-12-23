@@ -21,6 +21,7 @@ from datetime import datetime
 from unittest.mock import MagicMock, patch
 
 import pytest
+import urllib3
 from minio.error import S3Error
 
 from src.storage.minio_service import MinioStorageService
@@ -440,6 +441,37 @@ class TestRetryBehaviour:
             service.store(b"data", "artifacts")
 
         assert client.put_object.call_count == 3  # default max_retries
+
+    @pytest.mark.req("AC-STORE-1.1")
+    def test_put_succeeds_after_a_network_error(self) -> None:
+        service, client = _build_service()
+        client.put_object.side_effect = [
+            urllib3.exceptions.MaxRetryError(MagicMock(), "/bucket/key", "connection refused"),
+            urllib3.exceptions.ProtocolError("connection reset"),
+            None,
+        ]
+
+        service.store_with_key(b"data", bucket="aggregates", key="k")
+
+        assert client.put_object.call_count == 3
+
+    @pytest.mark.req("AC-STORE-1.1")
+    @pytest.mark.parametrize("code", ["AccessDenied", "InvalidAccessKeyId", "NoSuchBucket", "SignatureDoesNotMatch"])
+    def test_put_does_not_repeat_a_permanent_error(self, code: str) -> None:
+        service, client = _build_service()
+        client.put_object.side_effect = _make_s3_error(code)
+
+        with pytest.raises(S3Error, match=code):
+            service.store_with_key(b"data", bucket="aggregates", key="k")
+
+        assert client.put_object.call_count == 1
+
+    def test_unreachable_storage_still_fails_after_max_retries(self) -> None:
+        service, client = _build_service()
+        client.put_object.side_effect = urllib3.exceptions.ProtocolError("connection reset")
+
+        with pytest.raises(RuntimeError, match="Failed to store object after 3 attempts"):
+            service.store_with_key(b"data", bucket="aggregates", key="k")
 
 
 class TestStoreWithKey:
