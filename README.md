@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="src/visualization/static/favicon.svg" alt="" width="72">
+
 # Tapline
 
 **Configuration-driven evaluation pipeline for continuous data ingestion, processing, and time-windowed analysis.**
@@ -13,7 +15,10 @@
 
 <br>
 
-<img src="docs/screenshots/dashboard.png" alt="Tapline dashboard" width="900">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png">
+  <img src="docs/screenshots/overview.png" alt="Tapline overview: completed and failed tasks, success rate, duration and tasks per minute" width="900">
+</picture>
 
 </div>
 
@@ -26,13 +31,13 @@
 Tapline is an opinionated framework for building **streaming evaluation pipelines** that
 behave the same in development and production:
 
-- **File ingest** is a directory observer with content-hash deduplication and stability detection
+- **File ingest** is a directory observer that waits until a file is stable and skips files it has seen
 - **Routing** is one TOML table per directory, mapping files to a `(processor, version, settings)` tuple
 - **Execution** is a Kafka-backed worker pool with cooperative-sticky partition assignment, batched offset commits, and parallel artifact uploads
 - **Storage** is content-addressed MinIO with sharded keys (`bucket/ab/cd/<hash>`)
 - **Aggregation** turns measurements into time-windowed summaries via a Python pipeline (Flink SQL is optional)
-- **Audit** is an SHA-256 hash chain over every event for tamper-evident replay
-- **Dashboard** is a single Flask app that surfaces tasks, artifacts, processor health, storage breakdown, and Prometheus metrics
+- **Audit** links the task events of each source with SHA-256 hashes. It is not yet proof against tampering: see `REQ-AUDIT-1` in the [requirements](docs/requirements.md)
+- **Dashboard** shows tasks, metrics, processors and the state of every service, and says so when it does not know
 
 The framework makes no assumption about what your processors do. The included
 examples (`analysis_probe`, `blob_detection`, `edge_detection`, `image_quality`,
@@ -41,28 +46,38 @@ is domain-agnostic.
 
 ## Dashboard
 
-A built-in Flask dashboard renders pipeline state in real time, with deep links per tab.
+Five pages, one question each. Light and dark, phone and desktop, no third-party requests. Every filter and every open
+file has its own address. How it is designed: [docs/design-system.md](docs/design-system.md).
 
 <table>
 <tr>
-<td width="50%"><img src="docs/screenshots/algorithms.png" alt="Processors registry"></td>
-<td width="50%"><img src="docs/screenshots/artifacts-browser.png" alt="Artifact browser"></td>
+<td width="50%"><img src="docs/screenshots/task.png" alt="A task with its files"></td>
+<td width="50%"><img src="docs/screenshots/metric.png" alt="One metric with its distribution"></td>
 </tr>
 <tr>
-<td align="center"><sub>Processors registry &mdash; live task counts and status</sub></td>
-<td align="center"><sub>Artifact browser &mdash; per-task outputs from MinIO</sub></td>
+<td align="center"><sub>Tasks: what a task produced</sub></td>
+<td align="center"><sub>Metrics: what the processors measured</sub></td>
 </tr>
 <tr>
-<td width="50%"><img src="docs/screenshots/storage.png" alt="Storage view"></td>
-<td width="50%"><img src="docs/screenshots/health.png" alt="Health view"></td>
+<td width="50%"><img src="docs/screenshots/processors.png" alt="Processors with their results"></td>
+<td width="50%"><img src="docs/screenshots/system.png" alt="State of the services and the storage"></td>
 </tr>
 <tr>
-<td align="center"><sub>Storage &mdash; bucket usage breakdown</sub></td>
-<td align="center"><sub>Health &mdash; service status and Kafka topic activity</sub></td>
+<td align="center"><sub>Processors: which one watches what, and how well it works</sub></td>
+<td align="center"><sub>System: whether everything it depends on works</sub></td>
 </tr>
 </table>
 
 ## Quick start
+
+See the dashboard with made-up data, without any services:
+
+```bash
+pixi run demo                 # http://localhost:5007
+```
+
+The full pipeline needs Kafka, MinIO and Prometheus. The repository does not contain a complete compose file yet
+(open task `compose-stack`), so step 3 assumes your own.
 
 ```bash
 # 1. Install dependencies (pixi resolves the conda + pypi env)
@@ -106,8 +121,8 @@ flow through the pipeline within a few seconds.
 | Aggregation | Python window aggregator (default) or Flink SQL | Default keeps the dependency surface small |
 | Object store | MinIO | S3 API, content-addressed keys |
 | Observability | OpenTelemetry, Prometheus, Loki, Jaeger | Plug-and-play through docker-compose |
-| Dashboard | Flask blueprints + vanilla JS + Plotly | No build step, no framework lock-in |
-| Tests | pytest + pytest-cov + pytest-timeout | Unit, integration (Kafka + MinIO), e2e |
+| Dashboard | Flask + ES modules + SVG | No build step, no third-party requests |
+| Tests | pytest, Node test runner, Playwright | Unit, interface in a real browser, integration, e2e |
 | Lint / type | ruff + mypy | Single source of style |
 
 ## Adding a processor
@@ -122,7 +137,7 @@ class ScoreProcessor(Processor):
     def version(self) -> str:
         return "1.0.0"
 
-    def run(self, data: bytes, settings: Mapping[str, Any]) -> ProcessorResult:
+    def run(self, image_bytes: bytes, settings: Mapping[str, Any]) -> ProcessorResult:
         return ProcessorResult(
             metrics={"score": Measurement(0.87, AggregationType.STATS | AggregationType.HISTOGRAM)},
             artifacts={},
@@ -143,18 +158,15 @@ Kafka topics, MinIO buckets, dashboard rendering, and aggregation are wired auto
 pixi run pipeline              # Full pipeline (ingest + workers + aggregation)
 pixi run run                   # Main pipeline only
 pixi run dashboard             # Web dashboard at http://localhost:5007
+pixi run demo                  # The same with made-up data
 pixi run aggregate-sink        # Standalone metric-values collector
 pixi run run-flink-agg         # Standalone Python aggregation
 
 # Quality
-pixi run lint                  # Ruff lint
-pixi run format                # Ruff format
-pixi run typecheck             # mypy
-pixi run test                  # pytest with coverage
-pixi run precommit-run         # All hooks
-
-# Security
-pixi run bandit-check          # Static analysis
+pixi run check                 # Lint, format, types, trace, unit tests, bandit
+pixi run -e ui test-js         # Interface logic
+pixi run -e ui test-ui         # Interface in a browser
+pixi run trace                 # Requirements against tests
 ```
 
 ## Service map
@@ -194,7 +206,10 @@ beyond loopback.
 | Architecture overview | [docs/architecture.md](docs/architecture.md) |
 | Architecture guide (HTML) | [docs/architecture-guide.html](docs/architecture-guide.html) |
 | Development setup | [docs/development.md](docs/development.md) |
-| Contributing | [docs/contributing.md](docs/contributing.md) |
+| Requirements and open work | [docs/requirements.md](docs/requirements.md) |
+| Decisions | [docs/decisions.md](docs/decisions.md) |
+| Design system | [docs/design-system.md](docs/design-system.md) |
+| Contributing | [docs/contributing.md](docs/contributing.md), [AGENTS.md](AGENTS.md) |
 | Release history | [CHANGELOG.md](CHANGELOG.md) |
 
 ## License

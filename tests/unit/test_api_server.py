@@ -91,6 +91,12 @@ class TestStartup:
         assert waits == [10.0, 10.0]
 
 
+class TestJson:
+    def test_stored_documents_keep_their_order(self) -> None:
+        with app.app_context():
+            assert app.json.dumps({"b": 1, "a": 2}) == '{"b": 1, "a": 2}'
+
+
 class TestLinks:
     def test_links_come_from_the_configuration(self, tmp_path) -> None:
         config = tmp_path / "dashboard.toml"

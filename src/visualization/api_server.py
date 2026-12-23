@@ -68,6 +68,7 @@ _RETRY_SECONDS = 10.0
 _STATUS_TIMEOUT_SECONDS = 3.0
 
 app = Flask(__name__, static_folder=str(STATIC_DIR))
+app.json.sort_keys = False  # type: ignore[attr-defined]  # Show stored documents as they are.
 register_middleware(app)
 for blueprint in (prometheus_bp, kafka_bp, metrics_bp, artifacts_bp, audit_bp, pipeline_bp):
     app.register_blueprint(blueprint)

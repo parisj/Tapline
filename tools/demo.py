@@ -1,0 +1,237 @@
+"""Run the dashboard with made-up data, without Kafka, MinIO or Prometheus.
+
+pixi run demo                    a pipeline with results
+pixi run demo --state empty      a new installation
+pixi run demo --state down       every service unreachable
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import time
+from datetime import UTC, datetime
+from functools import partial
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any
+
+import cv2
+import numpy as np
+
+from src.visualization import api_server
+from src.visualization.discovery import DiscoveryService
+from src.visualization.routes.artifacts import init_blueprint as init_artifacts_bp
+from src.visualization.routes.audit import init_blueprint as init_audit_bp
+from src.visualization.routes.metrics import init_blueprint as init_metrics_bp
+from src.visualization.routes.pipeline import EXTENSION_KEY, PipelineServices
+from src.visualization.services import ArtifactComputer
+from src.visualization.services.pipeline_stats import PipelineStats
+from src.visualization.services.prometheus_service import PrometheusQueryResult
+from src.visualization.services.status_service import ServiceCheck, ServiceState, StatusService
+from src.visualization.viewers import get_default_viewer_registry
+
+if TYPE_CHECKING:
+    from flask import Flask
+
+    from src.storage.models import ObjectRef
+
+STATES = ("data", "empty", "down")
+PROCESSORS = ("blob_detection", "edge_detection", "image_quality", "histogram_analysis", "contour_analysis")
+_FAILED = {"edge_detection": 3}
+_MINUTE = 60
+
+
+class DemoStorage:
+    """Keeps objects in memory and answers like MinioStorageService."""
+
+    def __init__(self, *, reachable: bool) -> None:
+        self.buckets = {name: name for name in ("artifacts", "inputs", "aggregates", "metric-values")}
+        self._reachable = reachable
+        self._objects: dict[tuple[str, str], SimpleNamespace] = {}
+        self._client = SimpleNamespace(stat_object=self._stat)
+
+    def put(self, bucket: str, key: str, data: bytes, mime: str, at: float, **metadata: str) -> None:
+        self._objects[bucket, key] = SimpleNamespace(
+            data=data,
+            content_type=mime,
+            size=len(data),
+            last_modified=datetime.fromtimestamp(at, UTC),
+            metadata={f"x-amz-meta-{name}": value for name, value in metadata.items()},
+        )
+
+    def _stat(self, bucket: str, key: str) -> SimpleNamespace:
+        self._check()
+        return self._objects[bucket, key]
+
+    def _check(self) -> None:
+        if not self._reachable:
+            raise ConnectionError
+
+    def list_objects(self, bucket: str, prefix: str = "", limit: int = 1000) -> list[dict[str, Any]]:
+        self._check()
+        found = [
+            {"key": key, "size": item.size, "last_modified": item.last_modified}
+            for (name, key), item in self._objects.items()
+            if name == bucket and key.startswith(prefix)
+        ]
+        return found[:limit]
+
+    def retrieve_by_key(self, bucket: str, key: str) -> bytes:
+        self._check()
+        data: bytes = self._objects[bucket, key].data
+        return data
+
+    def get_object_info(self, ref: ObjectRef) -> dict[str, Any] | None:
+        item = next((item for (_, key), item in self._objects.items() if key.endswith(ref.content_hash)), None)
+        return {"content_type": item.content_type, "metadata": {}} if item else None
+
+
+class DemoPrometheus:
+    """Answers the queries of PipelineStats with a steady load and one short burst of failures."""
+
+    def __init__(self, state: str) -> None:
+        self._state = state
+
+    def query(self, promql: str) -> PrometheusQueryResult:
+        if promql.startswith("count_over_time"):
+            return self._answer([{"metric": {}, "value": [0, "1"]}])
+        window = int(promql.rsplit("[", 1)[1].split("s]")[0])
+        amounts = {name: self._amount(promql, name, window) for name in PROCESSORS}
+        if "by (processor_name)" in promql:
+            rows = [{"metric": {"processor_name": name}, "value": [0, str(value)]} for name, value in amounts.items()]
+        else:
+            rows = [{"metric": {}, "value": [0, str(sum(amounts.values()))]}]
+        return self._answer(rows)
+
+    def query_range(self, promql: str, start: str, end: str, step: str = "60") -> PrometheusQueryResult:
+        width = int(step)
+        times = np.arange(float(start) // width * width, float(end), width)
+        values = []
+        for i, at in enumerate(times):
+            load = 6 + 3 * math.sin(i / 7) + 1.5 * math.sin(i / 2.3)
+            burst = 1.5 if len(times) * 0.6 < i < len(times) * 0.6 + 4 else 0
+            value = burst if "failed" in promql else load
+            values.append([float(at), str(value * width / _MINUTE)])
+        return self._answer([{"metric": {}, "values": values}])
+
+    @staticmethod
+    def _amount(promql: str, name: str, window: int) -> float:
+        completed = (PROCESSORS.index(name) + 3) * window / _MINUTE / 4
+        if "failed" in promql:
+            return _FAILED.get(name, 0)
+        if "seconds_sum" in promql:
+            return completed * 0.02 * (PROCESSORS.index(name) + 1)
+        return completed
+
+    def _answer(self, rows: list[dict[str, Any]]) -> PrometheusQueryResult:
+        if self._state == "down":
+            return PrometheusQueryResult(success=False, data={"status": "error", "data": {"result": []}})
+        result = [] if self._state == "empty" else rows
+        return PrometheusQueryResult(success=True, data={"status": "success", "data": {"result": result}})
+
+
+def _fill(storage: DemoStorage, now: float) -> None:
+    rng = np.random.default_rng(7)
+    for i in range(60):
+        processor = PROCESSORS[i % len(PROCESSORS)]
+        task_id = f"{rng.integers(16**12):012x}{i:04x}"
+        at = now - 40 - i * 95
+        labels = {"task_id": task_id, "processor_name": processor, "processor_version": "1.0.0"}
+        objects = int(rng.integers(3, 19))
+        report = {"source": f"frame_{i:04}.png", "objects": objects, "mean_area": 412.5}
+        storage.put(
+            "artifacts", f"{i:02x}/a/{task_id}r", json.dumps(report).encode(), "application/json", at,
+            name="report.json", **labels,
+        )  # fmt: skip
+        if processor in {"blob_detection", "edge_detection"}:
+            image = np.full((240, 360, 3), 235, np.uint8)
+            for _ in range(objects):
+                center = (int(rng.integers(20, 340)), int(rng.integers(20, 220)))
+                cv2.circle(image, center, int(rng.integers(5, 18)), (90, 80, 70), -1, cv2.LINE_AA)
+            png = cv2.imencode(".png", image)[1].tobytes()
+            storage.put("artifacts", f"{i:02x}/b/{task_id}i", png, "image/png", at, name="overlay.png", **labels)
+
+    metrics: tuple[tuple[str, str, int, Any], ...] = (
+        ("blob_detection", "blob_count", 3, lambda: int(rng.poisson(9))),
+        ("blob_detection", "centroid", 96, lambda: {"x": rng.normal(180, 40), "y": rng.normal(120, 22)}),
+        ("edge_detection", "edge_density", 3, lambda: float(rng.beta(2, 9))),
+        ("image_quality", "sharpness", 3, lambda: float(rng.gamma(9, 14))),
+        ("image_quality", "in_focus", 24, lambda: bool(rng.random() < 0.94)),
+        ("contour_analysis", "shape", 8, lambda: str(rng.choice(["round", "oval", "open"], p=[0.6, 0.3, 0.1]))),
+        ("histogram_analysis", "mean_intensity", 3, lambda: float(rng.normal(128, 9))),
+    )
+    for processor, name, mask, draw in metrics:
+        for window in range(20):
+            start = int(now) // _MINUTE * _MINUTE - (window + 1) * _MINUTE
+            values = [draw() for _ in range(12)]
+            numbers = [float(v) for v in values if isinstance(v, int | float)]
+            summary: dict[str, Any] = {"count": len(values)}
+            if numbers:
+                summary |= {"sum": sum(numbers), "min": min(numbers), "max": max(numbers)}
+            document = {
+                "processor_name": processor,
+                "processor_version": "1.0.0",
+                "metric_name": name,
+                "aggregation_mask": mask,
+                "window_start_unix": start,
+                "window_end_unix": start + _MINUTE,
+                "summary": summary,
+                "values": values,
+            }
+            key = f"{processor}/{name}/{start}"
+            storage.put("aggregates", key, json.dumps(document).encode(), "application/json", start)
+
+
+def create_demo(state: str) -> Flask:
+    """Wire the real application to made-up services."""
+    storage: Any = DemoStorage(reachable=state != "down")
+    if state == "data":
+        _fill(storage, time.time())
+    runtime: Any = SimpleNamespace(directories={f"path{i}": f"input/{name}" for i, name in enumerate(PROCESSORS)})
+    routes: Any = {
+        f"path{i}": SimpleNamespace(algorithm=name, version="1.0.0", settings_relpath="")
+        for i, name in enumerate(PROCESSORS)
+    }
+    discovery = DiscoveryService(runtime, routes, storage)
+    init_metrics_bp(storage, discovery, ArtifactComputer())
+    init_artifacts_bp(storage, discovery, get_default_viewer_registry())
+    init_audit_bp(storage)
+
+    def answer(name: str, detail: str) -> tuple[ServiceState, str]:
+        if state == "down" and name == "Pipeline":
+            return ServiceState.UNKNOWN, "Prometheus does not answer"
+        if state == "down":
+            raise ConnectionError
+        return ServiceState.UP, detail
+
+    services = {
+        "Pipeline": "Running",
+        "Kafka": "1 broker, 4 topics",
+        "MinIO": "4 buckets",
+        "Prometheus": "Healthy",
+    }
+    checks = [
+        ServiceCheck(name, partial(answer, name, detail), "http://localhost:9001" if name == "MinIO" else None)
+        for name, detail in services.items()
+    ]
+    api_server.app.extensions[EXTENSION_KEY] = PipelineServices(
+        stats=PipelineStats(DemoPrometheus(state)),
+        status=StatusService(checks),
+        runtime=runtime,
+        routes=routes,
+    )
+    return api_server.app
+
+
+def main() -> None:
+    """Serve the demo on the local machine only."""
+    parser = argparse.ArgumentParser(description="Run the dashboard with made-up data.")
+    parser.add_argument("--state", choices=STATES, default="data")
+    parser.add_argument("--port", type=int, default=api_server.PORT)
+    args = parser.parse_args()
+    create_demo(args.state).run(host="127.0.0.1", port=args.port)
+
+
+if __name__ == "__main__":
+    main()

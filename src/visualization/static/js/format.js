@@ -1,0 +1,52 @@
+/** Turns values into text. A value nobody could read becomes a dash, never a zero. */
+
+export const UNKNOWN = "–";
+
+const known = (value) => value !== null && value !== undefined && !Number.isNaN(value);
+const orUnknown = (format) => (value, ...rest) => (known(value) ? format(value, ...rest) : UNKNOWN);
+
+export const count = orUnknown((value) => value.toLocaleString("en-US"));
+
+export const percent = orUnknown((share) => {
+  if (share === 0 || share === 1) return `${share * 100} %`;
+  const rounded = Math.min(99.9, Math.max(0.1, Math.round(share * 1000) / 10));
+  return `${rounded} %`;
+});
+
+export const duration = orUnknown((ms) => {
+  if (ms < 10) return `${ms.toFixed(1)} ms`;
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
+  return `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`;
+});
+
+export const number = orUnknown((value) => {
+  if (typeof value !== "number") return String(value);
+  const size = Math.abs(value);
+  if (size !== 0 && (size < 0.001 || size >= 1e9)) return value.toExponential(2);
+  if (size >= 1000) return Math.round(value).toLocaleString("en-US");
+  return String(Number(value.toPrecision(3)));
+});
+
+export const bytes = orUnknown((size) => {
+  if (size < 1024) return `${size} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  const step = Math.min(units.length, Math.floor(Math.log2(size) / 10));
+  return `${(size / 1024 ** step).toFixed(1)} ${units[step - 1]}`;
+});
+
+export const ago = orUnknown((time, now = Date.now()) => {
+  const minutes = Math.floor((now - Date.parse(time)) / 60_000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)} h ago`;
+  return time.slice(0, 10);
+});
+
+export const clock = (seconds) =>
+  new Date(seconds * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+
+/** The start of a long id. The full id stays in the title of the element. */
+export const shortId = (id) => id.slice(0, 10);
+
+export const plural = (value, noun) => `${count(value)} ${noun}${value === 1 ? "" : "s"}`;

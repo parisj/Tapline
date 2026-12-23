@@ -280,6 +280,27 @@ class TestDiscoverMetricsFromMinio:
         assert len(metrics) == 1
         assert metrics[0].processor_version == "2.0.0"
 
+    @pytest.mark.req("AC-UI-1.1")
+    def test_metric_without_numbers_has_no_mean(self) -> None:
+        doc = {"processor_name": "p", "processor_version": "1", "metric_name": "shape", "summary": {"count": 12}}
+        storage = _make_storage(objects_by_bucket={"aggregates": [{"key": "k"}]}, docs_by_key={"k": doc})
+
+        [metric] = DiscoveryService(_make_runtime_config({}), {}, storage).discover_metrics_from_minio()
+
+        assert metric.summary == {"count": 12, "sum": None, "avg": None, "min": None, "max": None}
+
+    def test_windows_are_combined(self) -> None:
+        base = {"processor_name": "p", "processor_version": "1", "metric_name": "m"}
+        docs = {
+            "a": {**base, "summary": {"count": 1, "sum": 4.0, "min": 4.0, "max": 4.0}},
+            "b": {**base, "summary": {"count": 3, "sum": 0.0, "min": -1.0, "max": 1.0}},
+        }
+        storage = _make_storage(objects_by_bucket={"aggregates": [{"key": "a"}, {"key": "b"}]}, docs_by_key=docs)
+
+        [metric] = DiscoveryService(_make_runtime_config({}), {}, storage).discover_metrics_from_minio()
+
+        assert metric.summary == {"count": 4, "sum": 4.0, "avg": 1.0, "min": -1.0, "max": 4.0}
+
     def test_skips_objects_without_metric_name(self) -> None:
         runtime = _make_runtime_config({})
         objects = [{"key": "k1"}]

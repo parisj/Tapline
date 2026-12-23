@@ -12,6 +12,7 @@ ingest, Kafka, workers, MinIO, aggregation, dashboard ([docs/architecture.md](do
 | What must the product do, and what proves it? | [docs/requirements.md](docs/requirements.md) |
 | What was decided, and why? | [docs/decisions.md](docs/decisions.md) |
 | How does work flow, and what is my role? | [docs/process/README.md](docs/process/README.md) |
+| How should the interface look and behave? | [docs/design-system.md](docs/design-system.md) |
 
 ## Rules
 
@@ -48,6 +49,9 @@ pixi run format        # ruff format
 pixi run typecheck     # mypy
 pixi run trace         # criteria against tests
 pixi run check         # everything above, as CI runs it
+pixi run demo          # the dashboard with made-up data, no services needed
+pixi run -e ui test-js # interface logic
+pixi run -e ui test-ui # interface in a browser (once: pixi run -e ui playwright install chromium-headless-shell)
 ```
 
 ## Code

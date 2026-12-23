@@ -146,7 +146,7 @@ class DiscoveryService:
                     processor_name=name,
                     processor_version=version,
                     aggregation_mask=doc.get("aggregation_mask", 0),
-                    summary={"count": 0, "sum": 0, "avg": None, "min": None, "max": None},
+                    summary={"count": 0, "sum": None, "avg": None, "min": None, "max": None},
                 )
             metrics[identity].artifact_key = key
             _merge_summary(metrics[identity].summary, doc.get("summary", {}))
@@ -318,8 +318,8 @@ class DiscoveryService:
 def _merge_summary(total: dict[str, Any], window: dict[str, Any]) -> None:
     """Add one window to a running summary."""
     total["count"] += window.get("count") or 0
-    total["sum"] += window.get("sum") or 0
-    total["avg"] = total["sum"] / total["count"] if total["count"] else None
-    for key, choose in (("min", min), ("max", max)):
+    for key, choose in (("sum", sum), ("min", min), ("max", max)):
         known = [value for value in (total[key], window.get(key)) if value is not None]
         total[key] = choose(known) if known else None
+    if total["count"] and total["sum"] is not None:
+        total["avg"] = total["sum"] / total["count"]

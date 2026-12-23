@@ -61,6 +61,27 @@ jobs:
           files: coverage.xml
           fail_ci_if_error: false
 
+  interface:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install pixi
+        uses: prefix-dev/setup-pixi@v0.8.3
+        with:
+          cache: true
+          environments: ui
+
+      - name: Test the interface logic
+        run: pixi run -e ui test-js
+
+      - name: Install the browser
+        run: pixi run -e ui playwright install --with-deps chromium-headless-shell
+
+      - name: Test the interface in a browser
+        run: pixi run -e ui test-ui
+
   security:
     runs-on: ubuntu-latest
     permissions:

@@ -21,3 +21,26 @@ build and not the documentation. Logged by the builder.
 An input offset is committed only after everything the input produced has been stored or acknowledged. A crash can
 repeat work and must not lose it. Repeats are harmless because task ids and object keys are deterministic; where they
 are not yet, a criterion is open. Logged by the builder.
+
+### D-2026-12-23-05: The interface is redesigned from scratch
+
+New logo, new colours, fewer pages, less on each page. The owner asked for "clear clean production, minimalistic,
+clear design language, not cluttered, improved usability". [design-system.md](design-system.md) holds the result.
+
+### D-2026-12-23-06: An unknown value is shown as unknown
+
+The first dashboard showed 0 when Prometheus was unreachable and 100 % success for every processor that had run. A
+monitoring page that guesses is worse than none. Every value in the interface is measured, or shown as unknown.
+Logged by the builder.
+
+### D-2026-12-23-07: The dashboard has no build step and no third-party requests
+
+Plain ES modules and CSS, served by the application. Charts are drawn by a small module of our own in place of Plotly,
+which was loaded from a CDN: 3.5 MB for four chart types, and no charts at all without internet access. Logged by the
+builder.
+
+### D-2026-12-23-08: The interface is tested in a real browser
+
+New development dependencies, both permissive: Playwright (Apache 2.0) and Node.js (MIT) for its built-in test runner.
+They live in the pixi environment `ui`, so the application does not carry them. `pixi run demo` serves the same made-up
+data the tests use. Logged by the builder.

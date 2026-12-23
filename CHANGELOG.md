@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Dashboard
 
+- New design, logo and colours, with a light and a dark theme that follow the system. Five pages instead of seven: Overview, Tasks, Metrics, Processors, System. Addresses of 0.1.0 still work
+- Values that cannot be read are shown as unknown. Before, they were shown as 0, and every processor that had run showed 100 % success
+- The state of Kafka, MinIO, Prometheus and the pipeline comes from asking each of them
+- Task counts use counters the pipeline updates, and include the first failure of a processor
+- Metrics stored by both writers are counted once; median, spread and 95th percentile are shown; positions, densities, categories and rates are drawn
+- Plotly and all other third-party requests are gone; the page forbids inline script; stored files are downloaded, never opened as a page
+- The dashboard starts without MinIO and connects when it appears. Wrong configuration stops it with an error
+- Links to other services are set in `src/config/dashboard.toml`
+- `pixi run demo` shows the dashboard with made-up data
+
 ### Workers and ingest
 
 ### Aggregation, storage and configuration
@@ -17,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Rulebook for people and coding agents (`AGENTS.md`), with a brief for each role: orchestrator, planner, worker, reviewer, ask
 - Requirements with acceptance criteria, a decision log, and `pixi run trace`, which fails when a criterion has neither a test nor an open task
+- Browser and JavaScript tests for the interface (`pixi run -e ui test-ui`, `test-js`)
 - `pixi run check` runs every check CI runs; CI also runs on stacked pull requests
 
 ## [0.1.0] - 2026-05-04

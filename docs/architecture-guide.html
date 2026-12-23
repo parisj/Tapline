@@ -690,7 +690,7 @@
                     </tr>
                     <tr>
                         <td><span class="badge badge-warning">Dashboard</span></td>
-                        <td>Flask + Plotly.js</td>
+                        <td>Flask, ES modules, SVG charts</td>
                         <td>REST API and visualization</td>
                     </tr>
                     <tr>
@@ -816,7 +816,7 @@
 │                              BROWSER (Client)                                │
 │  ┌──────────────────────────────────────────────────────────────────────┐   │
 │  │  1. GET http://localhost:5007/                                        │   │
-│  │     → Flask serves dashboard.html                                     │   │
+│  │     → Flask serves index.html                                         │   │
 │  │                                                                       │   │
 │  │  2. JavaScript makes AJAX calls:                                      │   │
 │  │     → GET /api/health          (System health check)                  │   │
@@ -831,7 +831,7 @@
 │                         FLASK SERVER (Port 5007)                             │
 │  ┌──────────────────────────────────────────────────────────────────────┐   │
 │  │  Routes:                                                              │   │
-│  │  ├─ /              → Serves static/dashboard.html                    │   │
+│  │  ├─ /              → Serves static/index.html                        │   │
 │  │  ├─ /api/health    → Returns system status                           │   │
 │  │  ├─ /api/metrics   → Queries MinIO for metric names                  │   │
 │  │  └─ /api/...       → Other API endpoints                             │   │
