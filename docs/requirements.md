@@ -60,7 +60,7 @@ table. How to write one: [process/planner.md](process/planner.md).
 - **AC-AGG-1.2** Offsets are committed after the window that contains them is stored, and only then.
 - **AC-AGG-1.3** The last window is written when it ends, even if no further measurement arrives.
 - **AC-AGG-1.4** A measurement belongs to the window of its own timestamp. *(open: event-time-windows)*
-- **AC-AGG-1.5** The collector process exits with an error when its worker thread dies. *(open: aggregation-delivery)*
+- **AC-AGG-1.5** The collector process exits with an error when its worker thread dies.
 
 ### REQ-AGG-2: The statistics are right
 

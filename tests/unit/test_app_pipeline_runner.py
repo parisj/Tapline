@@ -43,7 +43,7 @@ class TestCleanupChildren:
         runner.cleanup_children()
 
         proc.terminate.assert_called_once()
-        proc.wait.assert_called_once_with(timeout=5)
+        proc.wait.assert_called_once_with(timeout=35)
         proc.kill.assert_not_called()
 
     def test_skips_already_exited_processes(self) -> None:
@@ -56,7 +56,7 @@ class TestCleanupChildren:
 
     def test_force_kills_on_wait_timeout(self) -> None:
         proc = _make_proc(pid=222, poll_result=None)
-        proc.wait.side_effect = subprocess.TimeoutExpired(cmd="x", timeout=5)
+        proc.wait.side_effect = subprocess.TimeoutExpired(cmd="x", timeout=35)
         runner._child_processes.append(proc)
 
         runner.cleanup_children()
