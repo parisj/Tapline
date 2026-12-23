@@ -536,6 +536,8 @@ def run_aggregation_job(
         config=kafka_config,
         topics=[kafka_config.topic_metrics],
         group_id=flink_config.kafka_consumer_group,
+        # The next owner of a partition starts after the committed offsets, so the open window must be stored first.
+        before_revoke=aggregator.flush,
     )
 
     logger.info(

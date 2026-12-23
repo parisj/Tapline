@@ -72,7 +72,20 @@ class EventConsumer:
         topics: list[str],
         group_id: str | None = None,
         on_assign_callback: Callable[[list[TopicPartition]], None] | None = None,
+        before_revoke: Callable[[], None] | None = None,
     ) -> None:
+        """Subscribe to the topics.
+
+        Args:
+            config: Kafka settings
+            topics: Topics to read
+            group_id: Consumer group; defaults to the one in the settings
+            on_assign_callback: Called when partitions are assigned
+            before_revoke: Called inside ``poll`` before the marked offsets of revoked partitions are committed. A
+                caller that marks messages it still holds in memory stores them here.
+
+        """
+        self._before_revoke = before_revoke
         self._config = config
         self._topics = topics
         self._group_id = group_id or config.consumer_group_id
@@ -152,6 +165,8 @@ class EventConsumer:
         logger.info("Partitions revoked: %s", sorted(revoked))
         # close() has committed already, and a second commit while the client shuts down can abort librdkafka
         if not self._closed:
+            if self._before_revoke:
+                self._before_revoke()
             try:
                 self._commit(revoked)
             except KafkaException as e:

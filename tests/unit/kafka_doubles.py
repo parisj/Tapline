@@ -184,9 +184,9 @@ def _refused(tp: TopicPartition) -> Any:
     return _RefusedPartition(tp)
 
 
-def event_consumer(client: FakeConsumerClient) -> EventConsumer:
+def event_consumer(client: FakeConsumerClient, **options: Any) -> EventConsumer:
     with patch("src.streaming.consumer.Consumer", return_value=client):
-        return EventConsumer(kafka_config(), topics=["tasks"])
+        return EventConsumer(kafka_config(), topics=["tasks"], **options)
 
 
 def handed_out(consumer: EventConsumer, polls: int) -> Iterator[str]:

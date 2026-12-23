@@ -253,6 +253,20 @@ class TestRebalance:
 
         assert client.commits == []
 
+    @pytest.mark.req("AC-AGG-1.2")
+    def test_buffered_work_is_stored_before_its_offsets_are_committed(self) -> None:
+        """The aggregation marks a measurement when it enters a window, and stores the window later."""
+        client = FakeConsumerClient([_message(0), lambda: client.revoke(0)])
+        commits_when_storing: list[int] = []
+        consumer = event_consumer(client, before_revoke=lambda: commits_when_storing.append(len(client.commits)))
+        consumer.poll()
+        consumer.mark_processed()
+
+        consumer.poll()
+
+        assert commits_when_storing == [0]
+        assert client.commits == [{("tasks", 0): 1}]
+
     def test_a_lost_partition_is_not_committed(self) -> None:
         client = FakeConsumerClient([_message(0), lambda: client.lose(0)])
         consumer = event_consumer(client)
