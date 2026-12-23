@@ -1,0 +1,9 @@
+# Dashboard configuration
+
+# Addresses the dashboard links to, as seen from the reader's browser.
+# Leave a value empty to show the service without a link.
+[links]
+pipeline = "http://localhost:3000"      # Grafana
+kafka = ""
+minio = "http://localhost:9001"         # MinIO console
+prometheus = "http://localhost:9091"

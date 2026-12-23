@@ -99,7 +99,11 @@ def get_artifact(bucket: str, key: str) -> FlaskResponse:
             return Response(
                 data,
                 mimetype=content_type or "application/octet-stream",
-                headers={"Content-Disposition": f"inline; filename={key.split('/')[-1]}"},
+                headers={
+                    # Stored content is not trusted: never open it as a page of this site.
+                    "Content-Disposition": f"attachment; filename={key.split('/')[-1]}",
+                    "Content-Security-Policy": "sandbox",
+                },
             )
 
         # Handle based on content type

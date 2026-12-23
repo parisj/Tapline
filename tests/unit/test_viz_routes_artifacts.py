@@ -132,6 +132,18 @@ class TestGetArtifactSuccess:
         assert resp.content_type == "image/png"
         assert resp.data == b"\x89PNGdata"
 
+    @pytest.mark.req("AC-UI-3.1")
+    def test_stored_html_is_downloaded_and_never_opened(self, client) -> None:
+        storage = MagicMock()
+        storage.get_object_info.return_value = {"content_type": "text/html", "metadata": {}}
+        storage.retrieve_by_key.return_value = b"<script>alert(1)</script>"
+        init_blueprint(storage, MagicMock(), MagicMock())
+
+        resp = client.get("/api/artifact/artifacts/ab/cd/hash?raw=true")
+
+        assert resp.headers["Content-Disposition"] == "attachment; filename=hash"
+        assert resp.headers["Content-Security-Policy"] == "sandbox"
+
     def test_returns_500_when_storage_raises(self, client) -> None:
         storage = MagicMock()
         storage.get_object_info.side_effect = RuntimeError("boom")

@@ -359,15 +359,16 @@ class TestDiscoverMetricsFromMinio:
         metrics = svc.discover_metrics_from_minio()
         assert metrics == []
 
-    def test_handles_storage_exception(self) -> None:
+    @pytest.mark.req("AC-UI-1.1")
+    def test_storage_outage_is_not_an_empty_answer(self) -> None:
         runtime = _make_runtime_config({})
         storage = MagicMock()
         storage.buckets = {"aggregates": "aggregates"}
         storage.list_objects.side_effect = RuntimeError("boom")
         svc = DiscoveryService(runtime, {}, storage)
 
-        metrics = svc.discover_metrics_from_minio()
-        assert metrics == []
+        with pytest.raises(RuntimeError):
+            svc.discover_metrics_from_minio()
 
 
 class TestGetMetricArtifact:
@@ -420,74 +421,44 @@ class TestGetMetricArtifact:
         assert svc.get_metric_artifact(metric) is None
 
 
-class TestGetMetricValues:
-    def test_collects_values_matching_identity(self) -> None:
-        runtime = _make_runtime_config({})
-        objects = [{"key": "k1"}, {"key": "k2"}]
-        docs = {
-            "k1": {
-                "processor_name": "p",
-                "processor_version": "1",
-                "metric_name": "m",
-                "aggregation_mask": 2,
-                "values": [1, 2, 3],
-            },
-            "k2": {
-                "processor_name": "other",
-                "processor_version": "1",
-                "metric_name": "m",
-                "aggregation_mask": 2,
-                "values": [99],
-            },
-        }
-        storage = _make_storage(
-            objects_by_bucket={"metric-values": objects},
-            docs_by_key=docs,
-        )
-        svc = DiscoveryService(runtime, {}, storage)
-
-        values = svc.get_metric_values("p", "1", "m")
-        assert values == [1, 2, 3]
-
-    def test_returns_empty_on_no_match(self) -> None:
-        runtime = _make_runtime_config({})
-        storage = _make_storage(objects_by_bucket={"metric-values": []})
-        svc = DiscoveryService(runtime, {}, storage)
-
-        assert svc.get_metric_values("p", "1", "m") == []
-
-
 class TestGetMetricValuesWithMeta:
-    def test_collects_from_both_buckets(self) -> None:
-        runtime = _make_runtime_config({})
-        objects_mv = [{"key": "mv1"}]
-        objects_agg = [{"key": "agg1"}]
-        docs = {
-            "mv1": {
-                "processor_name": "p",
-                "processor_version": "1",
-                "metric_name": "m",
-                "aggregation_mask": 2,
-                "values": [1, 2],
-            },
-            "agg1": {
-                "processor_name": "p",
-                "processor_version": "1",
-                "metric_name": "m",
-                "aggregation_mask": 2,
-                "values": [3, 4],
-            },
-        }
+    @pytest.mark.req("AC-UI-1.4")
+    def test_values_written_by_both_services_are_counted_once(self) -> None:
+        doc = {"processor_name": "p", "processor_version": "1", "metric_name": "m", "aggregation_mask": 2}
         storage = _make_storage(
-            objects_by_bucket={"metric-values": objects_mv, "aggregates": objects_agg},
-            docs_by_key=docs,
+            objects_by_bucket={"metric-values": [{"key": "mv1"}], "aggregates": [{"key": "agg1"}]},
+            docs_by_key={"mv1": {**doc, "values": [1, 2]}, "agg1": {**doc, "values": [1, 2]}},
         )
-        svc = DiscoveryService(runtime, {}, storage)
 
-        result = svc.get_metric_values_with_meta("p", "1", "m")
+        result = DiscoveryService(_make_runtime_config({}), {}, storage).get_metric_values_with_meta("p", "1", "m")
 
-        assert result["values"] == [1, 2, 3, 4]
+        assert result["values"] == [1, 2]
         assert result["aggregation_mask"] == 2
+
+    def test_falls_back_to_the_values_in_the_aggregates(self) -> None:
+        doc = {"processor_name": "p", "processor_version": "1", "metric_name": "m", "aggregation_mask": 2}
+        storage = _make_storage(
+            objects_by_bucket={"metric-values": [], "aggregates": [{"key": "agg1"}]},
+            docs_by_key={"agg1": {**doc, "values": [3, 4]}},
+        )
+
+        result = DiscoveryService(_make_runtime_config({}), {}, storage).get_metric_values_with_meta("p", "1", "m")
+
+        assert result["values"] == [3, 4]
+
+    def test_values_are_in_time_order(self) -> None:
+        doc = {"processor_name": "p", "processor_version": "1", "metric_name": "m"}
+        storage = _make_storage(
+            objects_by_bucket={"metric-values": [{"key": "late"}, {"key": "early"}]},
+            docs_by_key={
+                "late": {**doc, "window_start_unix": 120, "values": [3]},
+                "early": {**doc, "window_start_unix": 60, "values": [1, 2]},
+            },
+        )
+
+        result = DiscoveryService(_make_runtime_config({}), {}, storage).get_metric_values_with_meta("p", "1", "m")
+
+        assert result["values"] == [1, 2, 3]
 
     def test_empty_when_nothing_matches(self) -> None:
         runtime = _make_runtime_config({})
@@ -699,13 +670,24 @@ class TestListTaskArtifacts:
         svc = DiscoveryService(runtime, {}, storage)
         assert svc.list_task_artifacts("nope") == []
 
-    def test_handles_storage_error(self) -> None:
+    @pytest.mark.req("AC-UI-1.1")
+    def test_storage_outage_is_not_an_empty_answer(self) -> None:
         runtime = _make_runtime_config({})
         storage = MagicMock()
         storage.buckets = {"artifacts": "artifacts"}
         storage.list_objects.side_effect = RuntimeError("boom")
         svc = DiscoveryService(runtime, {}, storage)
-        assert svc.list_task_artifacts("any") == []
+        with pytest.raises(RuntimeError):
+            svc.list_task_artifacts("any")
+
+    def test_metadata_is_read_once_per_artifact(self) -> None:
+        storage = _make_storage(objects_by_bucket={"artifacts": [{"key": "a"}, {"key": "b"}]})
+        svc = DiscoveryService(_make_runtime_config({}), {}, storage)
+
+        svc.list_recent_tasks()
+        svc.list_task_artifacts("t")
+
+        assert storage._client.stat_object.call_count == 2
 
 
 class TestGuessMimeType:
