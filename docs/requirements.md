@@ -26,7 +26,7 @@ table. How to write one: [process/planner.md](process/planner.md).
 - **AC-INGEST-1.3** A restart on an unchanged directory creates no tasks. *(open: ingest-robustness)*
 - **AC-INGEST-1.4** The same content in the same directory is processed once, whatever its name or date. *(open: ingest-robustness)*
 - **AC-INGEST-1.5** 1,000 stable files are published in under 5 s. *(open: ingest-robustness)*
-- **AC-INGEST-1.6** Every published task is counted in `tapline_tasks_created_total`. *(open: worker-delivery)*
+- **AC-INGEST-1.6** Every published task is counted in `tapline_tasks_created_total`.
 
 ## Tasks
 

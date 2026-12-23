@@ -12,6 +12,7 @@ import time
 from typing import TYPE_CHECKING
 
 from src.ingest.readiness import wait_for_file_ready
+from src.observability.metrics import TASKS_CREATED
 from src.utils.hashing import compute_fingerprint
 from src.utils.logging import get_logger
 
@@ -145,6 +146,7 @@ class KafkaDirectoryObserver:
                 fingerprint=fingerprint,
                 file_hash=file_hash,
             )
+            TASKS_CREATED.labels(directory_key=directory_key).inc()
 
             self._seen_paths[key] = st.st_mtime
             self._jobs_published += 1

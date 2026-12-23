@@ -14,6 +14,7 @@ import pytest
 
 from src.ingest import kafka_observer as kafka_observer_module
 from src.ingest.kafka_observer import KafkaDirectoryObserver
+from src.observability.metrics import TASKS_CREATED
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -118,6 +119,31 @@ class TestKafkaDirectoryObserverScanDir:
         assert observer.stats["jobs_published"] == 1
         assert observer.stats["files_skipped"] == 0
         dedup.seen_recently.assert_called_once()
+
+    @pytest.mark.req("AC-INGEST-1.6")
+    def test_counts_every_published_task_by_directory(self, tmp_path: Path) -> None:
+        def created() -> float:
+            return TASKS_CREATED.labels(directory_key="counted-inbox")._value.get()
+
+        for name in ("a.png", "b.png", "c.txt"):
+            (tmp_path / name).write_bytes(name.encode())
+        observer, _, _ = _make_observer({"counted-inbox": tmp_path})
+        before = created()
+
+        observer._scan_dir("counted-inbox", tmp_path)
+        observer._scan_dir("counted-inbox", tmp_path)
+
+        assert created() - before == 2
+
+    def test_does_not_count_a_task_that_was_not_published(self, tmp_path: Path) -> None:
+        (tmp_path / "a.png").write_bytes(b"a")
+        observer, producer, _ = _make_observer({"failing-inbox": tmp_path})
+        producer.publish_job_created.side_effect = RuntimeError("queue full")
+
+        with pytest.raises(RuntimeError, match="queue full"):
+            observer._scan_dir("failing-inbox", tmp_path)
+
+        assert TASKS_CREATED.labels(directory_key="failing-inbox")._value.get() == 0
 
     def test_skips_files_with_disallowed_extension(self, tmp_path: Path) -> None:
         (tmp_path / "doc.txt").write_text("not an image")
