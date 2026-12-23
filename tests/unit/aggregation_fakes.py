@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
 import urllib3
+from confluent_kafka import TopicPartition
+
+TOPIC = "tapline.metrics"
 
 
 class FakeClock:
@@ -72,3 +76,115 @@ def metric_payload(value: Any, metric_name: str = "score") -> dict[str, Any]:
         "value": value,
         "aggregation_mask": 1,
     }
+
+
+class FakeMessage:
+    """A Kafka message; the value is what a producer writes, NaN included."""
+
+    def __init__(self, partition: int, offset: int, value: bytes) -> None:
+        self._partition, self._offset, self._value = partition, offset, value
+
+    def error(self) -> None:
+        return None
+
+    def topic(self) -> str:
+        return TOPIC
+
+    def partition(self) -> int:
+        return self._partition
+
+    def offset(self) -> int:
+        return self._offset
+
+    def value(self) -> bytes:
+        return self._value
+
+
+class FakeBroker:
+    """Kafka with one topic, two partitions and one consumer group.
+
+    `run` replays a script. Steps: `(partition, value)` produces a metric and delivers it, bytes are produced as they
+    are on partition 0, `None` is a poll without a message, a function runs between two polls. What an earlier consumer
+    has read and not committed is delivered again to the next one. The stop event is set when the script ends.
+    """
+
+    def __init__(self) -> None:
+        self.log: list[FakeMessage] = []
+        self.committed: dict[int, int] = {}
+        self.commit_error: Exception | None = None
+        self.stop_event = threading.Event()
+        self.script: list[Any] = []
+        self.consumers: list[FakeRawConsumer] = []
+
+    def consumer(self, config: dict[str, Any]) -> FakeRawConsumer:
+        self.consumers.append(FakeRawConsumer(self))
+        return self.consumers[-1]
+
+    def produce(self, partition: int, value: bytes) -> FakeMessage:
+        offset = sum(message.partition() == partition for message in self.log)
+        self.log.append(FakeMessage(partition, offset, value))
+        return self.log[-1]
+
+
+class FakeRawConsumer:
+    """The part of `confluent_kafka.Consumer` the applications use."""
+
+    def __init__(self, broker: FakeBroker) -> None:
+        self._broker = broker
+        self._redelivery = self._uncommitted()
+        self._on_revoke: Any = None
+        self.paused: set[int] = set()
+        self.closed = False
+
+    def _uncommitted(self) -> list[FakeMessage]:
+        committed = self._broker.committed
+        return [message for message in self._broker.log if message.offset() >= committed.get(message.partition(), 0)]
+
+    def subscribe(self, topics: list[str], *, on_revoke: Any = None, on_lost: Any = None) -> None:
+        self._on_revoke = on_revoke
+
+    def rebalance(self) -> None:
+        """Take all partitions away and give them back; reading continues at the committed offsets."""
+        self._on_revoke(self, self.assignment())
+        self._redelivery = self._uncommitted()
+
+    def poll(self, timeout: float = 1.0) -> FakeMessage | None:
+        if self._redelivery:
+            return self._redelivery.pop(0)
+        script = self._broker.script
+        while script and callable(script[0]):
+            script.pop(0)()
+        if self._redelivery:
+            return self._redelivery.pop(0)
+        if not script:
+            self._broker.stop_event.set()
+            return None
+        step = script[0]
+        if isinstance(step, tuple) and step[0] in self.paused:
+            return None
+        script.pop(0)
+        if step is None:
+            return None
+        if isinstance(step, bytes):
+            return self._broker.produce(0, step)
+        partition, value = step
+        event = {"event_type": "METRIC_EMITTED", "payload": metric_payload(value)}
+        return self._broker.produce(partition, json.dumps(event).encode())
+
+    def commit(self, *, offsets: list[TopicPartition], asynchronous: bool) -> None:
+        if self._broker.commit_error is not None:
+            raise self._broker.commit_error
+        for position in offsets:
+            self._broker.committed[position.partition] = position.offset
+
+    def assignment(self) -> list[TopicPartition]:
+        return [TopicPartition(TOPIC, 0), TopicPartition(TOPIC, 1)]
+
+    def pause(self, partitions: list[TopicPartition]) -> None:
+        self.paused.update(position.partition for position in partitions)
+
+    def resume(self, partitions: list[TopicPartition]) -> None:
+        self.paused.difference_update(position.partition for position in partitions)
+
+    def close(self) -> None:
+        self.closed = True

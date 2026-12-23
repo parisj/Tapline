@@ -62,10 +62,14 @@ class UnstoredWindows(Generic[W]):
     def __len__(self) -> int:
         return len(self._waiting)
 
-    @property
-    def measurement_count(self) -> int:
-        """Number of measurements in the waiting windows."""
-        return self._measurements
+    def is_full(self, open_measurements: int) -> bool:
+        """Tell whether storage fails and no more measurements may be taken in.
+
+        Args:
+            open_measurements: Number of measurements in the window that is still open
+
+        """
+        return bool(self._waiting) and self._measurements + open_measurements >= MAX_BUFFERED_MEASUREMENTS
 
     def append(self, window: W) -> None:
         """Add a window that takes no more measurements."""
@@ -103,7 +107,7 @@ class UnstoredWindows(Generic[W]):
         self._measurements = 0
 
 
-def store_groups(groups: dict[K, V], store_one: Callable[[V], None], deadline: float) -> int:
+def store_groups(groups: dict[K, V], store_one: Callable[[K, V], None], deadline: float) -> int:
     """Store the groups of a window one by one and remove each stored one from `groups`.
 
     Stops at the first failure or at the `time.monotonic()` deadline. The groups that remain are the ones to store
@@ -118,7 +122,7 @@ def store_groups(groups: dict[K, V], store_one: Callable[[V], None], deadline: f
         if time.monotonic() >= deadline:
             break
         try:
-            store_one(groups[key])
+            store_one(key, groups[key])
         except Exception as e:
             # Whatever went wrong, the group must stay for the next attempt.
             logger.warning("Failed to store %s: %s", key, e)

@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A window that cannot be stored is kept and written once storage is back; Kafka offsets are committed only after that. When 100,000 measurements wait, reading pauses instead of dropping data
 - The last window is written when it ends, even if no further measurement arrives
+- A restart no longer stores raw values twice, and the two parts of a minute with a restart in between no longer replace each other
 - Percentiles and standard deviation match NumPy's `percentile` and `std(ddof=1)`; before, p95 of 1 to 100 was 96 and the deviation was too small for few values
 - NaN and infinite values are left out of an aggregate and counted in `summary.non_finite_count`; before, one of them made the stored document invalid JSON
 - Storing an object is repeated after a network error; a permanent error such as `AccessDenied` fails at once

@@ -16,9 +16,8 @@ from confluent_kafka import KafkaException
 import src.app.flink_aggregation as fa
 from src.app import unstored_windows
 from src.domain.events import EventEnvelope, EventType
-from tests.unit.aggregation_fakes import FakeClock, FakeStorage, metric_payload
+from tests.unit.aggregation_fakes import TOPIC, FakeClock, FakeStorage, metric_payload
 
-TOPIC = "tapline.metrics"
 Step = tuple[int, float] | Callable[[], None] | Exception | None
 
 
@@ -281,7 +280,7 @@ def test_reading_stops_at_the_limit_and_continues_after_the_outage(
     setup: Setup,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(fa, "MAX_BUFFERED_MEASUREMENTS", 3)
+    monkeypatch.setattr(unstored_windows, "MAX_BUFFERED_MEASUREMENTS", 3)
     delivered_in_outage: list[float] = []
 
     setup.storage.down = True
@@ -351,7 +350,7 @@ def test_an_attempt_starts_no_new_write_after_its_deadline(monkeypatch: pytest.M
     groups = {"a": 1, "b": 2, "c": 3}
     written: list[int] = []
 
-    def slow_write(group: int) -> None:
+    def slow_write(key: str, group: int) -> None:
         nonlocal now
         now += 15.0
         written.append(group)

@@ -36,7 +36,7 @@ from confluent_kafka import KafkaException
 from dotenv import load_dotenv
 
 from src.app.finite import is_finite, non_finite_to_none
-from src.app.unstored_windows import MAX_BUFFERED_MEASUREMENTS, UnstoredWindows, store_groups
+from src.app.unstored_windows import UnstoredWindows, store_groups
 from src.domain.events import EventType
 from src.flink.config import FlinkConfig, load_flink_config
 from src.observability.config import load_observability_config
@@ -320,7 +320,7 @@ class TumblingWindowAggregator:
 
     def _store_window(self, window: ClosedWindow, deadline: float) -> bool:
         """Store what is left of a window; return True when it is complete."""
-        stored = store_groups(window.aggregates, lambda aggregate: self._store_aggregate(window, aggregate), deadline)
+        stored = store_groups(window.aggregates, lambda _key, group: self._store_aggregate(window, group), deadline)
         logger.info("Flushed window %s: %d aggregates", window.start.isoformat(), stored)
         return not window.aggregates
 
@@ -386,10 +386,7 @@ class TumblingWindowAggregator:
     @property
     def is_full(self) -> bool:
         """True when storage fails and no more measurements may be taken in."""
-        if not self._unstored:
-            return False
-        in_current_window = sum(aggregate.count for aggregate in self._current_window.values())
-        return self._unstored.measurement_count + in_current_window >= MAX_BUFFERED_MEASUREMENTS
+        return self._unstored.is_full(sum(aggregate.count for aggregate in self._current_window.values()))
 
     @property
     def aggregates_produced(self) -> int:
