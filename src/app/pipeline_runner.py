@@ -27,6 +27,9 @@ from src.utils.logging import configure_logging, get_logger
 
 logger = get_logger("pipeline.runner")
 
+# Time for a child to end after SIGTERM. The aggregation processes store and commit their last window in it.
+_STOP_GRACE_SEC = 35
+
 # Track child processes for cleanup
 _child_processes: list[subprocess.Popen] = []
 
@@ -38,7 +41,7 @@ def cleanup_children() -> None:
             logger.info("Terminating child process %d", proc.pid)
             proc.terminate()
             try:
-                proc.wait(timeout=5)
+                proc.wait(timeout=_STOP_GRACE_SEC)
             except subprocess.TimeoutExpired:
                 logger.warning("Force killing process %d", proc.pid)
                 proc.kill()

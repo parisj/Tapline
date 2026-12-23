@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import threading
+from typing import Any
 from unittest.mock import MagicMock, patch
 
+import pytest
 from confluent_kafka import KafkaError, KafkaException
 
 import src.app.aggregate_consumer as ac
+from tests.unit.aggregation_fakes import FakeStorage
 
 
 def _make_kafka_config(**overrides: object) -> MagicMock:
@@ -121,7 +125,8 @@ class TestParseFlinkTimestamp:
 class TestStoreAggregate:
     def test_store_aggregate_writes_to_minio(self) -> None:
         storage = MagicMock()
-        storage.store.return_value = MagicMock(full_path="aggregates/ab/cd/hash")
+        storage.buckets = {"aggregates": "custom-aggregates"}
+        storage.store.return_value = MagicMock(full_path="custom-aggregates/ab/cd/hash")
 
         aggregate = {
             "processor_name": "proc",
@@ -141,7 +146,7 @@ class TestStoreAggregate:
 
         storage.store.assert_called_once()
         kwargs = storage.store.call_args.kwargs
-        assert kwargs["bucket"] == "aggregates"
+        assert kwargs["bucket"] == "custom-aggregates"
         assert kwargs["mime"] == "application/json"
 
     def test_store_aggregate_uses_defaults_on_missing_fields(self) -> None:
@@ -293,14 +298,14 @@ class TestPollBatch:
         # call 5+: jump to 100 to break out
         with (
             patch.object(ac.time, "time", side_effect=_TimeStub(jump_after_call=4)),
-            patch.object(ac.time, "sleep") as mock_sleep,
+            patch.object(state.stop_event, "wait", return_value=False) as mock_wait,
             patch.object(ac, "_create_consumer", return_value=new_consumer) as mock_create,
         ):
             batch = ac._poll_batch(state, "topic", kafka_config, "group")
 
         assert batch == []
         # After reconnect cycle ran:
-        mock_sleep.assert_called()
+        mock_wait.assert_called_once_with(ac._TOPIC_RETRY_INTERVAL_SEC)
         mock_create.assert_called_with(kafka_config, "group", "topic")
         consumer.close.assert_called_once()
         # state.consumer was swapped to new_consumer
@@ -435,3 +440,90 @@ class TestRunAggregateConsumer:
         storage.store.assert_not_called()
         consumer.commit.assert_not_called()
         consumer.close.assert_called_once()
+
+
+class _FakeConsumer:
+    """Delivers the messages of partition 0 once, then nothing; `commit` commits everything polled."""
+
+    def __init__(self, messages: list[MagicMock]) -> None:
+        self._messages = messages
+        self.position = 0
+        self.committed: list[int] = []
+        self.paused = False
+
+    def poll(self, timeout: float) -> MagicMock | None:
+        if self.paused or self.position == len(self._messages):
+            return None
+        self.position += 1
+        return self._messages[self.position - 1]
+
+    def commit(self, *, asynchronous: bool) -> None:
+        self.committed.append(self.position)
+
+    def assignment(self) -> list[Any]:
+        return []
+
+    def pause(self, partitions: list[Any]) -> None:
+        self.paused = True
+
+    def resume(self, partitions: list[Any]) -> None:
+        self.paused = False
+
+    def close(self) -> None:
+        pass
+
+
+def _aggregate_message(metric_name: str) -> MagicMock:
+    record = {"processor_name": "probe", "metric_name": metric_name, "metric_count": 1}
+    return _make_msg(value=json.dumps(record).encode())
+
+
+class TestStorageOutage:
+    def _run(self, consumer: _FakeConsumer, storage: FakeStorage, stop_event: threading.Event) -> None:
+        with patch.object(ac, "_create_consumer", return_value=consumer):
+            ac.run_aggregate_consumer(_make_flink_config(), _make_kafka_config(), storage, stop_event)
+
+    @pytest.mark.req("AC-AGG-1.1", "AC-AGG-1.2")
+    def test_batch_is_stored_and_committed_once_storage_is_back(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(ac, "RETRY_INTERVAL_SEC", 0.0)
+        monkeypatch.setattr(ac, "_BATCH_TIMEOUT_SEC", 0.05)
+        consumer = _FakeConsumer([_aggregate_message("a"), _aggregate_message("b")])
+        storage = FakeStorage()
+        storage.writes_until_down = 1
+        stop_event = threading.Event()
+        committed_in_outage: list[int] = []
+
+        def paused_poll_ends_the_outage(timeout: float) -> MagicMock | None:
+            if consumer.paused:
+                committed_in_outage.extend(consumer.committed)
+                storage.recover()
+            elif consumer.committed:
+                stop_event.set()
+            return _FakeConsumer.poll(consumer, timeout)
+
+        monkeypatch.setattr(consumer, "poll", paused_poll_ends_the_outage)
+
+        self._run(consumer, storage, stop_event)
+
+        assert committed_in_outage == []
+        assert sorted(document["metric_name"] for document in storage.documents) == ["a", "b"]
+        assert consumer.committed == [2]
+        assert consumer.paused is False
+
+    @pytest.mark.req("AC-AGG-1.2")
+    def test_stop_during_an_outage_commits_nothing(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(ac, "_BATCH_TIMEOUT_SEC", 0.05)
+        consumer = _FakeConsumer([_aggregate_message("a")])
+        storage = FakeStorage()
+        storage.down = True
+        stop_event = threading.Event()
+        monkeypatch.setattr(consumer, "pause", lambda partitions: stop_event.set())
+
+        self._run(consumer, storage, stop_event)
+
+        assert consumer.committed == []
+
+    def test_message_that_is_no_object_does_not_block_the_batch(self) -> None:
+        state = ac._ConsumerState(MagicMock())
+
+        assert ac._parse_message(_make_msg(value=b"[1, 2]"), "topic", state) is None

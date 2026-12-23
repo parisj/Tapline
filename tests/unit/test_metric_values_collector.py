@@ -1,14 +1,22 @@
 """Unit tests for metric values collector."""
 
 import json
+import threading
 from datetime import UTC, datetime
+from typing import Any
 from unittest.mock import MagicMock
 
+import pytest
+from confluent_kafka import KafkaException
+
+import src.app.metric_values_collector as mvc
+from src.app import unstored_windows
 from src.app.metric_values_collector import (
     MetricValuesWindow,
     _get_window_boundaries,
     _store_window_values,
 )
+from tests.unit.aggregation_fakes import FakeBroker, FakeClock, FakeStorage
 
 
 class TestMetricValuesWindow:
@@ -415,3 +423,207 @@ class TestStoreWindowValues:
         assert "window_end_unix" in doc
         assert doc["count"] == 1
         assert doc["values"] == [0.95]
+
+
+class Collector:
+    """The collector process with its surroundings. Kafka, storage and the clock outlive a run."""
+
+    def __init__(self) -> None:
+        self.broker = FakeBroker()
+        self.storage = FakeStorage()
+        self.clock = FakeClock()
+
+    def run(self, script: list[Any]) -> None:
+        self.broker.script = script
+        self.broker.stop_event = threading.Event()
+        flink_config = MagicMock(tumbling_size_sec=60)
+        mvc.run_metric_values_collector(
+            flink_config,
+            MagicMock(),
+            self.storage,
+            self.broker.stop_event,
+            clock=self.clock,
+        )
+
+    def next_minute(self) -> None:
+        self.clock.advance(60)
+
+    @property
+    def consumer(self) -> Any:
+        return self.broker.consumers[-1]
+
+
+@pytest.fixture
+def collector(monkeypatch: pytest.MonkeyPatch) -> Collector:
+    monkeypatch.setattr(unstored_windows, "RETRY_INTERVAL_SEC", 0.0)
+    collector = Collector()
+    monkeypatch.setattr(mvc, "Consumer", collector.broker.consumer)
+    return collector
+
+
+class TestDelivery:
+    @pytest.mark.req("AC-AGG-1.2", "AC-AGG-1.3")
+    def test_offsets_of_a_window_are_committed_after_it_is_stored(self, collector: Collector) -> None:
+        seen: list[tuple[dict[int, int], list[float]]] = []
+
+        def look() -> None:
+            seen.append((dict(collector.broker.committed), collector.storage.values))
+
+        collector.run(
+            [
+                (0, 1.0),
+                (1, 2.0),
+                (0, 3.0),
+                look,
+                collector.next_minute,
+                (0, 4.0),  # triggers the first window, belongs to the second
+                look,
+                collector.next_minute,
+                None,
+                look,
+            ],
+        )
+
+        assert seen == [
+            ({}, []),
+            ({0: 2, 1: 1}, [1.0, 2.0, 3.0]),
+            ({0: 3, 1: 1}, [1.0, 2.0, 3.0, 4.0]),
+        ]
+
+    @pytest.mark.req("AC-AGG-1.1", "AC-AGG-1.2")
+    def test_window_is_kept_during_an_outage_and_stored_once_afterwards(self, collector: Collector) -> None:
+        committed: list[dict[int, int]] = []
+
+        def fail() -> None:
+            collector.storage.down = True
+
+        def look() -> None:
+            committed.append(dict(collector.broker.committed))
+
+        collector.run(
+            [
+                (0, 1.0),
+                fail,
+                collector.next_minute,
+                (0, 2.0),
+                look,
+                collector.storage.recover,
+                None,
+                look,  # the first window is stored, the second is still running
+                collector.next_minute,
+                None,
+                look,
+            ],
+        )
+
+        assert committed == [{}, {0: 1}, {0: 2}]
+        assert collector.storage.values == [1.0, 2.0]
+
+    @pytest.mark.req("AC-AGG-1.2")
+    def test_restart_neither_repeats_nor_loses_values_of_the_running_minute(self, collector: Collector) -> None:
+        collector.run([(0, 1.0), (1, 2.0)])
+        assert collector.broker.committed == {0: 1, 1: 1}
+
+        collector.run([(0, 3.0)])
+
+        assert collector.storage.values == [1.0, 2.0, 3.0]
+
+    @pytest.mark.req("AC-AGG-1.1", "AC-AGG-1.2")
+    def test_values_not_stored_at_the_end_are_read_again(self, collector: Collector) -> None:
+        collector.storage.down = True
+        collector.run([(0, 1.0)])
+        assert collector.broker.committed == {}
+
+        collector.storage.recover()
+        collector.run([(0, 2.0)])
+
+        assert collector.storage.values == [1.0, 2.0]
+        assert collector.broker.committed == {0: 2}
+
+    def test_rebalance_neither_repeats_nor_loses_values(self, collector: Collector) -> None:
+        collector.run([(0, 1.0), lambda: collector.consumer.rebalance(), (0, 2.0)])
+
+        assert collector.storage.values == [1.0, 2.0]
+
+    def test_rebalance_during_an_outage_reads_the_values_again(self, collector: Collector) -> None:
+        collector.storage.down = True
+
+        collector.run(
+            [(0, 1.0), lambda: collector.consumer.rebalance(), None, collector.storage.recover, (0, 2.0)],
+        )
+
+        assert collector.storage.values == [1.0, 2.0]
+
+    def test_failed_commit_is_repeated_at_the_next_poll(self, collector: Collector) -> None:
+        committed: list[dict[int, int]] = []
+
+        def set_commit_error(error: Exception | None) -> None:
+            collector.broker.commit_error = error
+
+        def look() -> None:
+            committed.append(dict(collector.broker.committed))
+
+        collector.run(
+            [
+                (0, 1.0),
+                lambda: set_commit_error(KafkaException("broker away")),
+                collector.next_minute,
+                None,
+                look,
+                lambda: set_commit_error(None),
+                None,
+                look,
+            ],
+        )
+
+        assert committed == [{}, {0: 1}]
+        assert collector.storage.values == [1.0]
+
+    @pytest.mark.req("AC-AGG-1.1")
+    def test_reading_stops_at_the_limit_and_continues_after_the_outage(
+        self,
+        collector: Collector,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(unstored_windows, "MAX_BUFFERED_MEASUREMENTS", 3)
+        collector.storage.down = True
+        attempts = 0
+        read_in_outage = 0
+        store_with_key = collector.storage.store_with_key
+
+        def recover_at_fifth_attempt(**kwargs: Any) -> None:
+            nonlocal attempts, read_in_outage
+            attempts += 1
+            if attempts == 5:
+                read_in_outage = len(collector.broker.log)
+                collector.storage.recover()
+            store_with_key(**kwargs)
+
+        monkeypatch.setattr(collector.storage, "store_with_key", recover_at_fifth_attempt)
+
+        collector.run([(0, 1.0), (1, 2.0), collector.next_minute, (0, 3.0), (1, 4.0), (0, 5.0)])
+
+        assert read_in_outage == 3
+        assert collector.storage.values == [1.0, 2.0, 3.0, 4.0, 5.0]
+        assert collector.broker.committed == {0: 3, 1: 2}
+        assert collector.consumer.paused == set()
+
+    def test_malformed_messages_are_skipped(self, collector: Collector) -> None:
+        collector.run([b"not json", b"[]", b'{"event_type": "METRIC_EMITTED", "payload": 7}', (0, 1.0)])
+
+        assert collector.storage.values == [1.0]
+        assert collector.broker.committed == {0: 4}
+
+    @pytest.mark.req("AC-AGG-2.2")
+    def test_non_finite_values_are_left_out_and_counted(self, collector: Collector) -> None:
+        collector.run([(0, 1.0), (0, float("nan")), (0, float("inf")), (0, {"x": float("nan"), "y": 1.0})])
+
+        (document,) = collector.storage.documents
+        assert document["values"] == [1.0]
+        assert document["count"] == 1
+        assert document["non_finite_count"] == 3
+
+    def test_values_go_to_the_configured_bucket(self, collector: Collector) -> None:
+        collector.run([(0, 1.0)])
+
+        assert {bucket for bucket, _ in collector.storage.objects} == {"custom-metric-values"}

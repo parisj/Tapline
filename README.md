@@ -180,8 +180,9 @@ io_workers = 4                 # File reads on a dedicated thread pool
 artifact_upload_workers = 4    # Concurrent MinIO uploads per task
 ```
 
-`src/config/kafka.toml` exposes TLS/SASL via the `[security]` table; SASL
-credentials should be sourced from the environment, not from the TOML file.
+`src/config/kafka.toml` exposes TLS/SASL via the `[security]` table.
+`KAFKA_BOOTSTRAP_SERVERS`, `KAFKA_SASL_USERNAME` and `KAFKA_SASL_PASSWORD` in
+the environment win over the file; keep the credentials there.
 
 `src/config/minio.toml` defaults to `secure = false` for local development -
 flip it to `true` (and set the matching CA bundle) before exposing MinIO

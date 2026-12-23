@@ -1344,8 +1344,7 @@ Output:   │ count=5         │ count=3         │ count=7         │
 protocol = <span class="code-string">"SASL_SSL"</span>          <span class="code-comment"># Options: PLAINTEXT, SSL, SASL_PLAINTEXT, SASL_SSL</span>
 ssl_ca_location = <span class="code-string">"/path/to/ca.crt"</span>
 sasl_mechanism = <span class="code-string">"SCRAM-SHA-256"</span>
-sasl_username = <span class="code-string">""</span>             <span class="code-comment"># Use environment variable</span>
-sasl_password = <span class="code-string">""</span>             <span class="code-comment"># Use environment variable</span></code></pre>
+<span class="code-comment"># Credentials: environment variables KAFKA_SASL_USERNAME and KAFKA_SASL_PASSWORD</span></code></pre>
 
             <h3>API Security</h3>
             <ul>

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import os
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from src.config.base import get_section, load_toml
@@ -60,10 +61,10 @@ class KafkaConfig:
     ssl_ca_location: str | None  # Path to CA certificate
     ssl_certificate_location: str | None  # Path to client certificate
     ssl_key_location: str | None  # Path to client private key
-    ssl_key_password: str | None  # Password for private key (if encrypted)
+    ssl_key_password: str | None = field(repr=False)  # Password for private key (if encrypted)
     sasl_mechanism: str | None  # PLAIN, SCRAM-SHA-256, SCRAM-SHA-512, GSSAPI, OAUTHBEARER
     sasl_username: str | None  # SASL username
-    sasl_password: str | None  # SASL password
+    sasl_password: str | None = field(repr=False)  # SASL password
 
     # Connection settings
     socket_timeout_ms: int  # Socket timeout in milliseconds
@@ -71,7 +72,11 @@ class KafkaConfig:
 
 
 def load_kafka_config(path: Path) -> KafkaConfig:
-    """Load Kafka configuration from TOML file."""
+    """Load Kafka configuration from a TOML file.
+
+    KAFKA_BOOTSTRAP_SERVERS, KAFKA_SASL_USERNAME and KAFKA_SASL_PASSWORD in the
+    environment win over the file, so that credentials can stay out of it.
+    """
     doc = load_toml(path)
 
     broker = get_section(doc, "broker")
@@ -87,7 +92,8 @@ def load_kafka_config(path: Path) -> KafkaConfig:
 
     return KafkaConfig(
         # Broker
-        bootstrap_servers=broker.get("bootstrap_servers", "localhost:9092"),
+        bootstrap_servers=os.environ.get("KAFKA_BOOTSTRAP_SERVERS")
+        or broker.get("bootstrap_servers", "localhost:9092"),
         client_id=broker.get("client_id", "tapline"),
         # Producer
         producer_acks=producer.get("acks", "all"),
@@ -129,8 +135,8 @@ def load_kafka_config(path: Path) -> KafkaConfig:
         ssl_key_location=security.get("ssl_key_location"),
         ssl_key_password=security.get("ssl_key_password"),
         sasl_mechanism=security.get("sasl_mechanism"),
-        sasl_username=security.get("sasl_username"),
-        sasl_password=security.get("sasl_password"),
+        sasl_username=os.environ.get("KAFKA_SASL_USERNAME") or security.get("sasl_username"),
+        sasl_password=os.environ.get("KAFKA_SASL_PASSWORD") or security.get("sasl_password"),
         # Connection settings
         socket_timeout_ms=consumer.get("socket_timeout_ms", 30000),
         socket_connection_setup_timeout_ms=consumer.get(

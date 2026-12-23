@@ -21,6 +21,26 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
+# S3 answers that say "try again", from AWS S3 and MinIO. Every other code, such as AccessDenied, stays the same
+# until somebody changes the setup, so repeating the request only delays the failure.
+_TRANSIENT_S3_CODES = frozenset(
+    {
+        "InternalError",
+        "OperationAborted",
+        "RequestTimeout",
+        "ServiceUnavailable",
+        "SlowDown",
+        "SlowDownRead",
+        "SlowDownWrite",
+        "XMinioServerNotInitialized",
+    },
+)
+
+
+def _is_transient(error: S3Error | urllib3.exceptions.HTTPError) -> bool:
+    """Tell whether the same request can succeed a moment later."""
+    return not isinstance(error, S3Error) or error.code in _TRANSIENT_S3_CODES
+
 
 def _build_http_client(connect_timeout: float, read_timeout: float) -> urllib3.PoolManager:
     """Build an HTTP client with custom timeouts.
@@ -38,6 +58,9 @@ def _build_http_client(connect_timeout: float, read_timeout: float) -> urllib3.P
         maxsize=10,
         retries=urllib3.Retry(
             total=3,
+            # A request that timed out has already waited read_timeout. Kafka consumers store between two polls and
+            # leave their group after max.poll.interval.ms (5 minutes), so a hanging server must fail well before.
+            read=1,
             backoff_factor=0.2,
             status_forcelist=[500, 502, 503, 504],
         ),
@@ -409,8 +432,14 @@ class MinioStorageService:
         mime: str,
         metadata: dict[str, str] | None = None,
     ) -> None:
-        """Put object with retry logic."""
-        last_error = None
+        """Put an object, repeating network errors and transient S3 errors.
+
+        Raises:
+            S3Error: If storage refuses the object for good, on the first attempt
+            RuntimeError: If every attempt failed with a transient error
+
+        """
+        last_error: S3Error | urllib3.exceptions.HTTPError | None = None
 
         for attempt in range(self._config.max_retries):
             try:
@@ -423,7 +452,9 @@ class MinioStorageService:
                     metadata=metadata,  # type: ignore[arg-type]
                 )
                 return
-            except S3Error as e:
+            except (S3Error, urllib3.exceptions.HTTPError) as e:
+                if not _is_transient(e):
+                    raise
                 last_error = e
                 logger.warning(
                     "Put object failed (attempt %d/%d): %s/%s - %s",
