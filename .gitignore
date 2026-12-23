@@ -68,7 +68,8 @@ cover/
 *.mo
 *.pot
 
-#claude
+# Tools of single developers
+AGENTS.md
 CLAUDE.md
 .claude/
 .omc/

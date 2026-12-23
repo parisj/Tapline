@@ -1,105 +1,16 @@
-# Contributing to Tapline
+# Contributing
 
-## Getting Started
+Fixes, tests for edge cases and new processors are welcome. For anything larger, open an issue first, so that we agree
+on the direction before you spend time on it.
 
-1. Fork the repository
-2. Clone your fork
-3. Set up the development environment (see [development.md](development.md))
-4. Create a feature branch
+1. Set up the project: [development.md](development.md).
+2. Branch from `master`: `feature/`, `fix/` or `docs/` and a short name.
+3. Write the test first, then the code.
+4. Run `pixi run check`, and the interface tests if you changed the page.
+5. Open a pull request. Say what is different for the user and how you checked it.
 
-## Branch Naming
+Commit messages use the imperative, with at most 72 characters in the first line, and explain why below.
 
-Use descriptive prefixes:
+New dependencies need a reason. Breaking changes need an agreement first. Never commit passwords or keys.
 
-| Prefix | Purpose |
-|--------|---------|
-| `feature/` | New functionality |
-| `fix/` | Bug fixes |
-| `docs/` | Documentation only |
-| `refactor/` | Code restructuring |
-| `test/` | Test additions/fixes |
-
-Example: `feature/add-outlier-analyzer`
-
-## Commit Messages
-
-Write clear, descriptive commit messages:
-
-```
-Add outlier detection analyzer
-
-- Implement z-score based outlier detection
-- Add AggregationType.OUTLIERS flag
-- Register in ANALYSIS_PIPELINE
-```
-
-**Format:**
-- First line: imperative mood, max 72 chars
-- Blank line
-- Body: explain what and why (not how)
-
-## Pull Request Process
-
-1. **Before submitting:**
-   - Run `pixi run lint` - no errors
-   - Run `pixi run typecheck` - no errors
-   - Run `pixi run test` - all pass
-   - Run `pixi run precommit-run` - all pass
-
-2. **PR description should include:**
-   - What the change does
-   - Why it's needed
-   - How to test it
-   - Any breaking changes
-
-3. **Review process:**
-   - All CI checks must pass
-   - At least one maintainer approval
-   - Address all review comments
-
-## Code Review Checklist
-
-When reviewing, check for:
-
-- [ ] Tests cover new functionality
-- [ ] No new security risks introduced (Bandit + Gitleaks pass)
-- [ ] Documentation updated if needed
-- [ ] No unnecessary dependencies added
-
-## Good Contribution Areas
-
-### Processors
-
-New processor implementations conforming to the `Processor` interface.
-
-### Analyzers
-
-New analysis types for metrics. Follow the Analyzer protocol.
-
-### Testing
-
-Additional test coverage, especially edge cases.
-
-### Documentation
-
-Improvements to docs, examples, tutorials.
-
-### Performance
-
-Profiling, optimization, benchmarks.
-
-## What We Don't Accept
-
-- Breaking changes without discussion
-- Large refactors without prior approval
-- Dependencies without justification
-- Code without tests
-- Commits with secrets or credentials
-
-## Questions?
-
-Open an issue with the `question` label.
-
-## Code of Conduct
-
-Be respectful. We're all here to build something useful.
+Found a security problem? Please do not open a public issue with details. Open one that only asks for a private contact.

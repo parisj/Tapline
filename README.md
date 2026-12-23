@@ -1,207 +1,198 @@
-<div align="center">
-
-# Tapline
-
-**Configuration-driven evaluation pipeline for continuous data ingestion, processing, and time-windowed analysis.**
+<p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/banner-dark.svg">
+  <img src="docs/images/banner-light.svg" alt="Tapline. Runs your code on every new file, and shows how the results change over time." width="100%">
+</picture>
+</p>
 
 [![CI](https://github.com/parisj/Tapline/actions/workflows/tests.yml/badge.svg)](https://github.com/parisj/Tapline/actions/workflows/tests.yml)
-[![Coverage](https://codecov.io/gh/parisj/Tapline/branch/master/graph/badge.svg)](https://codecov.io/gh/parisj/Tapline)
-[![Python](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
-[![License](https://img.shields.io/badge/license-PolyForm--NC%201.0.0-00D4AA)](LICENSE)
 
-<sub>Ingest -> Kafka -> Workers -> Processors -> MinIO -> Aggregation -> Dashboard</sub>
+[See it in a minute](#see-it-in-a-minute) · [How it works](#how-it-works) · [Write a processor](#write-a-processor) · [Run the pipeline](#run-the-pipeline) · [Documentation](#documentation)
 
-<br>
+Tapline is a pipeline for work that never ends: images from a camera, scans from a machine, exports from another
+system. It watches directories, runs a processor of yours on every new file, keeps what the processor produced, and
+sums up its measurements minute by minute.
 
-<img src="docs/screenshots/dashboard.png" alt="Tapline dashboard" width="900">
+You write the processor, one Python class. Tapline brings the queue, the workers, the storage, the statistics and the
+dashboard.
 
-</div>
+<p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png">
+  <img src="docs/screenshots/overview.png" alt="The overview: figures of the last hour, and one line per folder with its processor, its files over time and its latest result" width="100%">
+</picture>
+</p>
 
----
+## See it in a minute
 
-> Tapline was developed in a private repository and made public after the initial framework reached stability. Full history: [PR #1](https://github.com/parisj/Tapline/pull/1).
-
-## What is Tapline
-
-Tapline is an opinionated framework for building **streaming evaluation pipelines** that
-behave the same in development and production:
-
-- **File ingest** is a directory observer with content-hash deduplication and stability detection
-- **Routing** is one TOML table per directory, mapping files to a `(processor, version, settings)` tuple
-- **Execution** is a Kafka-backed worker pool with cooperative-sticky partition assignment, batched offset commits, and parallel artifact uploads
-- **Storage** is content-addressed MinIO with sharded keys (`bucket/ab/cd/<hash>`)
-- **Aggregation** turns measurements into time-windowed summaries via a Python pipeline (Flink SQL is optional)
-- **Audit** is an SHA-256 hash chain over every event for tamper-evident replay
-- **Dashboard** is a single Flask app that surfaces tasks, artifacts, processor health, storage breakdown, and Prometheus metrics
-
-The framework makes no assumption about what your processors do. The included
-examples (`analysis_probe`, `blob_detection`, `edge_detection`, `image_quality`,
-`histogram_analysis`, `contour_analysis`) are illustrative; the pipeline itself
-is domain-agnostic.
-
-## Dashboard
-
-A built-in Flask dashboard renders pipeline state in real time, with deep links per tab.
-
-<table>
-<tr>
-<td width="50%"><img src="docs/screenshots/algorithms.png" alt="Processors registry"></td>
-<td width="50%"><img src="docs/screenshots/artifacts-browser.png" alt="Artifact browser"></td>
-</tr>
-<tr>
-<td align="center"><sub>Processors registry &mdash; live task counts and status</sub></td>
-<td align="center"><sub>Artifact browser &mdash; per-task outputs from MinIO</sub></td>
-</tr>
-<tr>
-<td width="50%"><img src="docs/screenshots/storage.png" alt="Storage view"></td>
-<td width="50%"><img src="docs/screenshots/health.png" alt="Health view"></td>
-</tr>
-<tr>
-<td align="center"><sub>Storage &mdash; bucket usage breakdown</sub></td>
-<td align="center"><sub>Health &mdash; service status and Kafka topic activity</sub></td>
-</tr>
-</table>
-
-## Quick start
+The demo shows the dashboard with made-up data. On Linux, [pixi](https://pixi.sh) is all it needs: no Docker, no
+services.
 
 ```bash
-# 1. Install dependencies (pixi resolves the conda + pypi env)
-pixi install
-
-# 2. Provide environment overrides
-cp .env.example .env
-
-# 3. Bring up Kafka, MinIO, Flink, Prometheus, Jaeger, Grafana, Loki
-docker-compose up -d
-
-# 4. Run the full pipeline (ingest + workers + aggregation)
-pixi run pipeline
-
-# 5. Open the dashboard in another shell
-pixi run dashboard            # http://localhost:5007
+git clone https://github.com/parisj/Tapline.git
+cd Tapline
+pixi run demo          # http://localhost:5007
 ```
 
-Drop files into one of the `paths_test/path0..path7` directories and they will
-flow through the pipeline within a few seconds.
+To open it on another device, name an address of the machine: `pixi run demo --host 192.168.1.20`.
 
-## Core concepts
+## How it works
 
-| Concept | Where it lives | What it does |
+<p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-dark.svg">
+  <img src="docs/images/architecture-light.svg" alt="Directories, Kafka, Workers, MinIO and Dashboard in a row. Workers also feed Prometheus, which the dashboard reads, and the aggregation, which writes to MinIO." width="100%">
+</picture>
+</p>
+
+| Part | What happens there | Code |
 |---|---|---|
-| `Task` | `src/domain/tasks.py` | Unit of work: file path + metadata + lifecycle state |
-| `Processor` | `src/algorithms/base.py` | One-time `initialize()`, per-task `run() -> ProcessorResult` |
-| `Measurement` | `src/domain/results.py` | A value plus an `AggregationType` bitmask |
-| `AggregationType` | `src/domain/evaluation.py` | `STATS`, `HISTOGRAM`, `OUTLIERS`, `TALLY`, `RATE`, `SCATTER_ELLIPSE`, `DENSITY_MAP`, `RAW` |
-| `Analyzer` | `src/evaluation/analyzers/base.py` | Transforms grouped measurements into summaries and artifacts |
-| `EventEnvelope` | `src/domain/events.py` | Immutable event with `content_hash` / `prev_hash` chain |
-| `ArtifactRef` | `src/storage/models.py` | `bucket/ab/cd/<full_hash>` reference handed back from MinIO |
+| **Directories** | A file that has stopped growing becomes a task. The directory decides which processor runs | [`src/ingest`](src/ingest), [`src/dispatch`](src/dispatch) |
+| **Kafka** | Tasks, results and measurements are events that wait until someone has time for them | [`src/streaming`](src/streaming) |
+| **Workers** | A pool of threads runs the processors | [`src/workers`](src/workers), [`src/algorithms`](src/algorithms) |
+| **MinIO** | Files are stored under the hash of their content, so the same result is kept once | [`src/storage`](src/storage) |
+| **Aggregation** | Measurements become one summary per metric and minute | [`src/app/flink_aggregation.py`](src/app/flink_aggregation.py) |
+| **Dashboard** | Shows what MinIO and Prometheus hold | [`src/visualization`](src/visualization) |
 
-## Tech stack
+More in [docs/architecture.md](docs/architecture.md).
 
-| Layer | Choice | Why |
-|---|---|---|
-| Runtime | Python 3.12 (pinned) | PyFlink + grpcio compatibility |
-| Package manager | Pixi | Conda + PyPI in a single lockfile |
-| Streaming | Kafka via confluent-kafka 2.3+ | Cooperative-sticky assignment, batch commits |
-| Aggregation | Python window aggregator (default) or Flink SQL | Default keeps the dependency surface small |
-| Object store | MinIO | S3 API, content-addressed keys |
-| Observability | OpenTelemetry, Prometheus, Loki, Jaeger | Plug-and-play through docker-compose |
-| Dashboard | Flask blueprints + vanilla JS + Plotly | No build step, no framework lock-in |
-| Tests | pytest + pytest-cov + pytest-timeout | Unit, integration (Kafka + MinIO), e2e |
-| Lint / type | ruff + mypy | Single source of style |
+## Write a processor
 
-## Adding a processor
+A processor gets the bytes of a file and returns measurements and files. This one measures how bright an image is and
+marks the dark parts:
 
 ```python
-class ScoreProcessor(Processor):
-    @property
-    def name(self) -> str:
-        return "score_processor"
+import cv2
+import numpy as np
 
-    @property
-    def version(self) -> str:
-        return "1.0.0"
+from src.algorithms.base import Processor
+from src.domain.evaluation import AggregationType
+from src.domain.results import Artifact, Measurement, ProcessorResult
 
-    def run(self, data: bytes, settings: Mapping[str, Any]) -> ProcessorResult:
+
+class Brightness(Processor):
+    name = "brightness"
+    version = "1.0.0"
+
+    def run(self, image_bytes, settings):
+        gray = cv2.imdecode(np.frombuffer(image_bytes, np.uint8), cv2.IMREAD_GRAYSCALE)
+        dark = gray < settings["dark_below"]
+        marked = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
+        marked[dark] = (64, 87, 228)
+
+        png = cv2.imencode(".png", marked)[1].tobytes()
+
+        summary = AggregationType.STATS | AggregationType.HISTOGRAM
         return ProcessorResult(
-            metrics={"score": Measurement(0.87, AggregationType.STATS | AggregationType.HISTOGRAM)},
-            artifacts={},
+            metrics={
+                "brightness": Measurement(float(gray.mean()), summary),
+                "is_dark": Measurement(bool(dark.mean() > 0.5), AggregationType.RATE),
+            },
+            artifacts=[Artifact("dark.png", "image/png", png)],
         )
 ```
 
-1. Drop the class under `src/algorithms/`
-2. Register it in `src/algorithms/registry.py`
-3. Add a `[route.pathN]` entry in `src/config/routes.toml`
-4. Drop a settings TOML in `src/config/algorithms/`
-
-Kafka topics, MinIO buckets, dashboard rendering, and aggregation are wired automatically.
-
-## Commands
-
-```bash
-# Pipeline
-pixi run pipeline              # Full pipeline (ingest + workers + aggregation)
-pixi run run                   # Main pipeline only
-pixi run dashboard             # Web dashboard at http://localhost:5007
-pixi run aggregate-sink        # Standalone metric-values collector
-pixi run run-flink-agg         # Standalone Python aggregation
-
-# Quality
-pixi run lint                  # Ruff lint
-pixi run format                # Ruff format
-pixi run typecheck             # mypy
-pixi run test                  # pytest with coverage
-pixi run precommit-run         # All hooks
-
-# Security
-pixi run bandit-check          # Static analysis
-```
-
-## Service map
-
-| Service | Port | URL |
-|---|---|---|
-| Dashboard | 5007 | http://localhost:5007 |
-| MinIO Console | 9001 | http://localhost:9001 |
-| Grafana | 3000 | http://localhost:3000 |
-| Prometheus | 9091 | http://localhost:9091 |
-| Jaeger | 16686 | http://localhost:16686 |
-| Flink Job Manager | 8081 | http://localhost:8081 |
-
-## Performance and security knobs
-
-`src/config/pipeline.toml`:
+Register the class in [`src/algorithms/registry.py`](src/algorithms/registry.py), send a directory to it in
+[`src/config/routes.toml`](src/config/routes.toml), and give it settings:
 
 ```toml
-[workers]
-max_workers = "auto"           # cpu_count // auto_divisor, clamped by min_workers
-commit_batch_size = 10         # Batched offset commits reduce per-message latency
-io_workers = 4                 # File reads on a dedicated thread pool
-artifact_upload_workers = 4    # Concurrent MinIO uploads per task
+[route.path0]
+algorithm = "brightness"
+version = "1.0.0"
+settings = "algorithms/brightness.toml"
 ```
 
-`src/config/kafka.toml` exposes TLS/SASL via the `[security]` table; SASL
-credentials should be sourced from the environment, not from the TOML file.
+```toml
+# src/config/algorithms/brightness.toml
+dark_below = 60
+```
 
-`src/config/minio.toml` defaults to `secure = false` for local development -
-flip it to `true` (and set the matching CA bundle) before exposing MinIO
-beyond loopback.
+That is all. The folder and the processor have a line on the overview, `dark.png` can be seen for every task, and
+`brightness` has a distribution. The flags say how a measurement is summed up:
+
+| Flag | For | Shown as |
+|---|---|---|
+| `STATS` | Numbers | Mean, median, spread, 95th percentile |
+| `HISTOGRAM` | Numbers | Distribution |
+| `RATE` | Yes or no | Share, with a 95 % confidence interval |
+| `TALLY` | Categories | Count per category |
+| `SCATTER_ELLIPSE` | Positions `{"x": …, "y": …}` | Points, with an outline at two standard deviations |
+| `DENSITY_MAP` | Positions | Heat map |
+
+Processors for blobs, edges, contours, brightness, image quality and YOLO segmentation are included. More about all of
+this: [docs/processors.md](docs/processors.md).
+
+## The dashboard
+
+Five pages, one question each. Every processor has the same colour marker on all of them, and every filter and open
+file has its own address.
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src="docs/screenshots/task.png" alt="A task with its image"><br><b>Tasks.</b> What did a task produce?</td>
+<td width="50%" valign="top"><img src="docs/screenshots/metric.png" alt="A metric with its distribution"><br><b>Metrics.</b> What did the processors measure?</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/screenshots/processors.png" alt="All processors with their results"><br><b>Processors.</b> Which one watches what, and how well does it work?</td>
+<td width="50%" valign="top"><img src="docs/screenshots/system.png" alt="The state of every service"><br><b>System.</b> Is everything it depends on working?</td>
+</tr>
+</table>
+
+It never guesses. A number that cannot be read is shown as unknown, with the reason, and never as zero. It works on a
+phone and by keyboard, in a light and a dark theme, and loads nothing from other servers. How it is designed:
+[docs/design.md](docs/design.md).
+
+## Run the pipeline
+
+You need Kafka, MinIO and Prometheus. The repository does not include a compose file that starts them yet, so this
+assumes that they are running.
+
+```bash
+cp .env.example .env           # addresses and MinIO credentials
+mkdir -p paths_test/path{0..7} # the watched directories
+pixi run pipeline              # ingest, workers and aggregation
+pixi run dashboard             # in a second terminal: http://localhost:5007
+```
+
+Put an image into `paths_test/path2`, and it appears in the dashboard a few seconds later.
+
+| File in `src/config` | Decides |
+|---|---|
+| [`pipeline.toml`](src/config/pipeline.toml) | Watched directories, number of workers |
+| [`routes.toml`](src/config/routes.toml) | Which processor runs for which directory |
+| [`algorithms/`](src/config/algorithms) | Settings of each processor |
+| [`kafka.toml`](src/config/kafka.toml), [`minio.toml`](src/config/minio.toml) | Connections, TLS, buckets |
+| [`dashboard.toml`](src/config/dashboard.toml) | Links to other tools |
+
+The dashboard has no sign-in and serves only the machine it runs on. [Operations](docs/operations.md#security) says how
+to open it to others.
+
+## What you can rely on
+
+- **No result is lost silently.** A task counts as done only when its files are stored and Kafka has confirmed its
+  events. After a crash or an outage, open work is done again.
+- **The numbers are right.** Statistics match NumPy, broken values are left out and counted, and the dashboard says
+  when it does not know something.
+- **It is tested.** Unit tests for the pipeline, a real browser for the dashboard, and a test that runs the processor
+  shown above and checks every command and link on this page.
+
+What it does not do yet, such as a sign-in for the dashboard, is listed under
+[Limits](docs/operations.md#limits) and [Security](docs/operations.md#security).
 
 ## Documentation
 
-| Topic | File |
+| Page | What it tells you |
 |---|---|
-| Architecture overview | [docs/architecture.md](docs/architecture.md) |
-| Architecture guide (HTML) | [docs/architecture-guide.html](docs/architecture-guide.html) |
-| Development setup | [docs/development.md](docs/development.md) |
-| Contributing | [docs/contributing.md](docs/contributing.md) |
-| Release history | [CHANGELOG.md](CHANGELOG.md) |
+| [Architecture](docs/architecture.md) | The way of a file, events, storage, delivery, interface |
+| [Processors](docs/processors.md) | Write, register and configure your own code |
+| [Operations](docs/operations.md) | Settings, security, monitoring, problems and limits |
+| [Development](docs/development.md) | Set up, commands, structure, tests |
+| [Design](docs/design.md) | How the dashboard looks, and why |
+| [Contributing](docs/contributing.md) | How to help |
+| [Changelog](CHANGELOG.md) | What changed |
 
 ## License
 
-Tapline is released under the [PolyForm Noncommercial License 1.0.0](LICENSE).
-
-In short: you may use, modify, and redistribute the code for any
-**noncommercial** purpose - personal projects, research, education, and
-nonprofit work. **Commercial use is not permitted** under this license.
-For commercial licensing, contact the maintainer.
+[PolyForm Noncommercial 1.0.0](LICENSE). You may use, change and share Tapline for any noncommercial purpose, such as
+research, teaching and personal projects. For commercial use, please ask for a license in an
+[issue](https://github.com/parisj/Tapline/issues).
