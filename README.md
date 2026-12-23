@@ -18,10 +18,12 @@
   <a href="#documentation">Documentation</a>
 </p>
 
+<p>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png">
   <img src="docs/screenshots/overview.png" alt="The overview: every processor is a stream, as wide as its share of the tasks, and failures branch off" width="100%">
 </picture>
+</p>
 
 Tapline is a pipeline for work that never ends: images from a camera, scans from a machine, exports from another
 system. It watches directories, runs a processor of yours on every new file, keeps what the processor produced, and
@@ -43,10 +45,12 @@ pixi run demo          # http://localhost:5007
 
 ## How it works
 
+<p>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-dark.svg">
   <img src="docs/images/architecture-light.svg" alt="Directories, Kafka, Workers, MinIO and Dashboard on one line. Aggregation branches off between Workers and MinIO, Prometheus between Workers and Dashboard." width="100%">
 </picture>
+</p>
 
 | Station | What happens there | Code |
 |---|---|---|
@@ -83,12 +87,15 @@ class Brightness(Processor):
         marked = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
         marked[dark] = (64, 87, 228)
 
+        png = cv2.imencode(".png", marked)[1].tobytes()
+
+        summary = AggregationType.STATS | AggregationType.HISTOGRAM
         return ProcessorResult(
             metrics={
-                "brightness": Measurement(float(gray.mean()), AggregationType.STATS | AggregationType.HISTOGRAM),
+                "brightness": Measurement(float(gray.mean()), summary),
                 "is_dark": Measurement(bool(dark.mean() > 0.5), AggregationType.RATE),
             },
-            artifacts=[Artifact("dark.png", "image/png", cv2.imencode(".png", marked)[1].tobytes())],
+            artifacts=[Artifact("dark.png", "image/png", png)],
         )
 ```
 
