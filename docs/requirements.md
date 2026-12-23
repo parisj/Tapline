@@ -72,7 +72,7 @@ table. How to write one: [process/planner.md](process/planner.md).
 ### REQ-STORE-1: Storage survives short outages and does not grow without limit
 
 - **AC-STORE-1.1** A network error is retried; a permission error is not.
-- **AC-STORE-1.2** Configured bucket names are used everywhere.
+- **AC-STORE-1.2** Configured bucket names are used everywhere. *(open: aggregation-delivery)*
 - **AC-STORE-1.3** Objects older than the configured retention are removed. *(open: storage-layout)*
 - **AC-STORE-1.4** Reading one metric lists only that metric's objects. *(open: storage-layout)*
 

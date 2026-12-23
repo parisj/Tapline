@@ -311,7 +311,6 @@ def test_reading_stops_at_the_limit_and_continues_after_the_outage(
     assert consumer.committed == {0: 3, 1: 2}
 
 
-@pytest.mark.req("AC-STORE-1.2")
 def test_aggregates_go_to_the_configured_bucket(setup: Setup) -> None:
     setup.run([(0, 1.0)])
 
