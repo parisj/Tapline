@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Aggregation, storage and configuration
 
+- Storing an object is repeated after a network error; a permanent error such as `AccessDenied` fails at once
+- `KAFKA_BOOTSTRAP_SERVERS`, `KAFKA_SASL_USERNAME` and `KAFKA_SASL_PASSWORD` override `kafka.toml`; passwords no longer appear when the Kafka configuration is printed
+
 ### Development
 
 - Rulebook for people and coding agents (`AGENTS.md`), with a brief for each role: orchestrator, planner, worker, reviewer, ask
