@@ -23,6 +23,17 @@ logger = get_logger(__name__)
 # Type alias for Flask route responses (single Response or Response with status code)
 FlaskResponse = Response | tuple[Response, int]
 
+_POLICY = (
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self'",
+    "img-src 'self' data:",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
+    "frame-ancestors 'none'",
+)
+
 
 class RateLimiter:
     """Simple token bucket rate limiter for API protection.
@@ -128,22 +139,11 @@ def register_middleware(app: Flask) -> None:
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
 
-        # Content Security Policy - restrict script sources
-        csp_parts = [
-            "default-src 'self'",
-            "script-src 'self' 'unsafe-inline' https://cdn.plot.ly "
-            "https://ajax.googleapis.com https://maxcdn.bootstrapcdn.com",
-            "style-src 'self' 'unsafe-inline' https://maxcdn.bootstrapcdn.com",
-            "img-src 'self' data:",
-            "font-src 'self' https://maxcdn.bootstrapcdn.com",
-            "connect-src 'self' http://localhost:* ws://localhost:*",
-        ]
-        response.headers["Content-Security-Policy"] = "; ".join(csp_parts)
+        # The page uses only its own files. A route may set a stricter policy for what it returns.
+        response.headers.setdefault("Content-Security-Policy", "; ".join(_POLICY))
 
         # No-cache headers for API responses to prevent stale data
         if request.path.startswith("/api/"):
-            response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
-            response.headers["Pragma"] = "no-cache"
-            response.headers["Expires"] = "0"
+            response.headers.setdefault("Cache-Control", "no-cache, no-store, must-revalidate")
 
         return response

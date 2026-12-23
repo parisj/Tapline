@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import io
 import json
 from unittest.mock import MagicMock
 
+import numpy as np
 import pytest
 from flask import Flask
-from minio.error import S3Error
+from minio.error import S3Error, ServerError
+from urllib3.exceptions import HTTPError, MaxRetryError
 
 from src.visualization.routes import artifacts as artifacts_module
 from src.visualization.routes.artifacts import (
@@ -15,6 +18,7 @@ from src.visualization.routes.artifacts import (
     artifacts_bp,
     init_blueprint,
 )
+from src.visualization.viewers import get_default_viewer_registry
 
 
 @pytest.fixture
@@ -132,6 +136,38 @@ class TestGetArtifactSuccess:
         assert resp.content_type == "image/png"
         assert resp.data == b"\x89PNGdata"
 
+    def test_stored_html_is_downloaded_and_never_opened(self, client) -> None:
+        storage = MagicMock()
+        storage.get_object_info.return_value = {"content_type": "text/html", "metadata": {}}
+        storage.retrieve_by_key.return_value = b"<script>alert(1)</script>"
+        init_blueprint(storage, MagicMock(), MagicMock())
+
+        resp = client.get("/api/artifact/artifacts/ab/cd/hash?raw=true")
+
+        assert resp.headers["Content-Disposition"] == "attachment; filename=hash"
+        assert resp.headers["Content-Security-Policy"] == "sandbox"
+
+    def test_download_has_the_stored_name(self, client) -> None:
+        storage = MagicMock()
+        storage.get_object_info.return_value = {
+            "content_type": "image/png",
+            "metadata": {"x-amz-meta-name": 'a "b".png'},
+        }
+        storage.retrieve_by_key.return_value = b"data"
+        init_blueprint(storage, MagicMock(), MagicMock())
+
+        resp = client.get("/api/artifact/artifacts/ab/cd/hash?raw=true")
+
+        assert resp.headers["Content-Disposition"] == 'attachment; filename="a \\"b\\".png"'
+
+    @pytest.mark.parametrize("error", [MaxRetryError(None, "/"), ConnectionError(), ServerError("down", 503)])
+    def test_storage_outage_is_told_apart_from_our_own_fault(self, client, error: Exception) -> None:
+        discovery = MagicMock()
+        discovery.list_recent_tasks.side_effect = error
+        init_blueprint(MagicMock(), discovery, MagicMock())
+
+        assert client.get("/api/tasks").status_code == 503
+
     def test_returns_500_when_storage_raises(self, client) -> None:
         storage = MagicMock()
         storage.get_object_info.side_effect = RuntimeError("boom")
@@ -149,6 +185,7 @@ class TestListTasks:
 
     def test_returns_task_list(self, client) -> None:
         discovery = MagicMock()
+        discovery.is_complete.return_value = True
         discovery.list_recent_tasks.return_value = [
             {"task_id": "t1", "processor_name": "p"},
         ]
@@ -162,6 +199,7 @@ class TestListTasks:
 
     def test_passes_processor_filter(self, client) -> None:
         discovery = MagicMock()
+        discovery.is_complete.return_value = True
         discovery.list_recent_tasks.return_value = []
         init_blueprint(None, discovery, None)
 
@@ -172,6 +210,7 @@ class TestListTasks:
 
     def test_clamps_limit_to_max(self, client) -> None:
         discovery = MagicMock()
+        discovery.is_complete.return_value = True
         discovery.list_recent_tasks.return_value = []
         init_blueprint(None, discovery, None)
 
@@ -181,6 +220,7 @@ class TestListTasks:
 
     def test_invalid_limit_falls_back_to_default(self, client) -> None:
         discovery = MagicMock()
+        discovery.is_complete.return_value = True
         discovery.list_recent_tasks.return_value = []
         init_blueprint(None, discovery, None)
 
@@ -190,6 +230,7 @@ class TestListTasks:
 
     def test_negative_limit_falls_back_to_default(self, client) -> None:
         discovery = MagicMock()
+        discovery.is_complete.return_value = True
         discovery.list_recent_tasks.return_value = []
         init_blueprint(None, discovery, None)
 
@@ -199,6 +240,7 @@ class TestListTasks:
 
     def test_negative_offset_clamped_to_zero(self, client) -> None:
         discovery = MagicMock()
+        discovery.is_complete.return_value = True
         discovery.list_recent_tasks.return_value = []
         init_blueprint(None, discovery, None)
 
@@ -213,6 +255,26 @@ class TestListTasks:
 
         resp = client.get("/api/tasks")
         assert resp.status_code == 500
+
+
+class TestLatestTasks:
+    def test_503_when_discovery_none(self, client) -> None:
+        assert client.get("/api/tasks/latest").status_code == 503
+
+    def test_says_whether_something_may_be_missing(self, client) -> None:
+        discovery = MagicMock()
+        discovery.is_complete.return_value = False
+        discovery.list_latest_tasks.return_value = [{"task_id": "t1"}]
+        init_blueprint(None, discovery, None)
+
+        assert client.get("/api/tasks/latest").get_json() == {"tasks": [{"task_id": "t1"}], "complete": False}
+
+    def test_storage_outage_is_not_an_empty_answer(self, client) -> None:
+        discovery = MagicMock()
+        discovery.list_latest_tasks.side_effect = HTTPError("away")
+        init_blueprint(None, discovery, None)
+
+        assert client.get("/api/tasks/latest").status_code == 503
 
 
 class TestListTaskArtifacts:
@@ -304,28 +366,19 @@ class TestViewArtifact:
         assert body["viewer_type"] == "json"
         assert body["render_type"] == "json"
 
-    def test_invalid_aggregation_mask_defaults_to_zero(self, client) -> None:
+    def test_a_packed_array_is_not_unpacked(self, client) -> None:
+        """A few kilobytes can hold gigabytes of zeros."""
+        packed = io.BytesIO()
+        np.savez_compressed(packed, counts=np.zeros(1_000_000), edges=np.zeros(1_000_001))
         storage = MagicMock()
-        storage.retrieve_by_key.return_value = b"{}"
-        stat = MagicMock()
-        stat.metadata = {}
-        stat.content_type = "application/json"
-        storage._client.stat_object.return_value = stat
+        storage.retrieve_by_key.return_value = packed.getvalue()
+        storage._client.stat_object.return_value = MagicMock(metadata={}, content_type="application/x-npz")
+        init_blueprint(storage, None, get_default_viewer_registry())
 
-        viewer_registry = MagicMock()
-        view_result = MagicMock()
-        view_result.viewer_type = "json"
-        view_result.render_type = "json"
-        view_result.data = {}
-        view_result.metadata = {}
-        view_result.error = None
-        viewer_registry.view.return_value = view_result
+        response = client.get("/api/artifacts/view/artifacts/key?aggregation_mask=2")
 
-        init_blueprint(storage, None, viewer_registry)
-        resp = client.get("/api/artifacts/view/artifacts/key?aggregation_mask=not_int")
-        assert resp.status_code == 200
-        call = viewer_registry.view.call_args
-        assert call.kwargs["aggregation_mask"] == 0
+        assert response.get_json()["render_type"] == "error"
+        assert len(response.data) < 1000
 
 
 class TestListProcessors:
@@ -335,6 +388,7 @@ class TestListProcessors:
 
     def test_collects_unique_processors(self, client) -> None:
         discovery = MagicMock()
+        discovery.is_complete.return_value = True
         discovery.list_recent_tasks.return_value = [
             {"processor_name": "p1", "processor_version": "1"},
             {"processor_name": "p1", "processor_version": "1"},

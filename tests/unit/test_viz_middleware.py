@@ -112,11 +112,15 @@ class TestRegisterMiddlewareSecurityHeaders:
         resp = client.get("/api/ping")
         assert "geolocation=()" in resp.headers["Permissions-Policy"]
 
-    def test_csp_header_contains_default_src(self, client) -> None:
-        resp = client.get("/api/ping")
-        csp = resp.headers["Content-Security-Policy"]
-        assert "default-src 'self'" in csp
-        assert "cdn.plot.ly" in csp
+    def test_only_own_files_are_loaded_and_inline_script_is_blocked(self, client) -> None:
+        policy = client.get("/api/ping").headers["Content-Security-Policy"]
+        directives = dict(part.strip().split(" ", 1) for part in policy.split(";"))
+
+        assert directives["default-src"] == "'self'"
+        assert directives["script-src"] == "'self'"
+        assert directives["style-src"] == "'self'"
+        assert "unsafe" not in policy
+        assert "http" not in policy
 
 
 class TestRegisterMiddlewareCacheHeaders:
@@ -143,13 +147,11 @@ class TestRegisterMiddlewareCacheHeaders:
     def test_api_has_no_cache_headers(self, client) -> None:
         resp = client.get("/api/ping")
         assert "no-cache" in resp.headers["Cache-Control"]
-        assert resp.headers["Pragma"] == "no-cache"
-        assert resp.headers["Expires"] == "0"
+        assert "no-store" in resp.headers["Cache-Control"]
 
     def test_non_api_does_not_set_no_cache(self, client) -> None:
         resp = client.get("/static-asset")
-        # Cache-Control may or may not be set, but Pragma should not be no-cache
-        assert resp.headers.get("Pragma") != "no-cache"
+        assert "Cache-Control" not in resp.headers
 
 
 class TestRegisterMiddlewareRateLimiting:

@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from minio.error import S3Error
 
 from src.visualization.discovery import (
     AlgorithmInfo,
@@ -280,6 +283,39 @@ class TestDiscoverMetricsFromMinio:
         assert len(metrics) == 1
         assert metrics[0].processor_version == "2.0.0"
 
+    def _discover(self, *summaries: dict) -> dict:
+        base = {"processor_name": "p", "processor_version": "1", "metric_name": "m"}
+        docs = {f"k{i}": {**base, "summary": summary} for i, summary in enumerate(summaries)}
+        storage = _make_storage(objects_by_bucket={"aggregates": [{"key": key} for key in docs]}, docs_by_key=docs)
+        [metric] = DiscoveryService(_make_runtime_config({}), {}, storage).discover_metrics_from_minio()
+        return metric.summary
+
+    def test_metric_without_numbers_has_no_mean(self) -> None:
+        """The aggregation writes sum and mean 0.0 for positions and categories."""
+        summary = self._discover({"count": 12, "numeric_count": 0, "sum": 0.0, "mean": 0.0, "min": None, "max": None})
+
+        assert summary["count"] == 12
+        assert [summary[key] for key in ("sum", "avg", "min", "max")] == [None] * 4
+
+    def test_mean_covers_only_the_numbers(self) -> None:
+        summary = self._discover({"count": 4, "numeric_count": 2, "sum": 30.0, "min": 10.0, "max": 20.0})
+
+        assert (summary["count"], summary["avg"]) == (4, 15.0)
+
+    def test_windows_are_combined(self) -> None:
+        summary = self._discover(
+            {"count": 1, "numeric_count": 1, "sum": 4.0, "min": 4.0, "max": 4.0},
+            {"count": 3, "numeric_count": 3, "sum": 0.0, "min": -1.0, "max": 1.0},
+        )
+
+        assert [summary[key] for key in ("count", "avg", "min", "max")] == [4, 1.0, -1.0, 4.0]
+        assert summary["trend"] == [4.0, 0.0]
+
+    def test_document_that_is_not_an_object_is_skipped(self) -> None:
+        storage = _make_storage(objects_by_bucket={"aggregates": [{"key": "k"}]}, docs_by_key={"k": []})
+
+        assert DiscoveryService(_make_runtime_config({}), {}, storage).discover_metrics_from_minio() == []
+
     def test_skips_objects_without_metric_name(self) -> None:
         runtime = _make_runtime_config({})
         objects = [{"key": "k1"}]
@@ -298,8 +334,6 @@ class TestDiscoverMetricsFromMinio:
         assert metrics == []
 
     def test_time_range_filter_excludes_old_windows(self) -> None:
-        import time
-
         runtime = _make_runtime_config({})
         now = time.time()
         objects = [{"key": "old"}, {"key": "new"}]
@@ -359,15 +393,15 @@ class TestDiscoverMetricsFromMinio:
         metrics = svc.discover_metrics_from_minio()
         assert metrics == []
 
-    def test_handles_storage_exception(self) -> None:
+    def test_storage_outage_is_not_an_empty_answer(self) -> None:
         runtime = _make_runtime_config({})
         storage = MagicMock()
         storage.buckets = {"aggregates": "aggregates"}
         storage.list_objects.side_effect = RuntimeError("boom")
         svc = DiscoveryService(runtime, {}, storage)
 
-        metrics = svc.discover_metrics_from_minio()
-        assert metrics == []
+        with pytest.raises(RuntimeError):
+            svc.discover_metrics_from_minio()
 
 
 class TestGetMetricArtifact:
@@ -420,74 +454,43 @@ class TestGetMetricArtifact:
         assert svc.get_metric_artifact(metric) is None
 
 
-class TestGetMetricValues:
-    def test_collects_values_matching_identity(self) -> None:
-        runtime = _make_runtime_config({})
-        objects = [{"key": "k1"}, {"key": "k2"}]
-        docs = {
-            "k1": {
-                "processor_name": "p",
-                "processor_version": "1",
-                "metric_name": "m",
-                "aggregation_mask": 2,
-                "values": [1, 2, 3],
-            },
-            "k2": {
-                "processor_name": "other",
-                "processor_version": "1",
-                "metric_name": "m",
-                "aggregation_mask": 2,
-                "values": [99],
-            },
-        }
-        storage = _make_storage(
-            objects_by_bucket={"metric-values": objects},
-            docs_by_key=docs,
-        )
-        svc = DiscoveryService(runtime, {}, storage)
-
-        values = svc.get_metric_values("p", "1", "m")
-        assert values == [1, 2, 3]
-
-    def test_returns_empty_on_no_match(self) -> None:
-        runtime = _make_runtime_config({})
-        storage = _make_storage(objects_by_bucket={"metric-values": []})
-        svc = DiscoveryService(runtime, {}, storage)
-
-        assert svc.get_metric_values("p", "1", "m") == []
-
-
 class TestGetMetricValuesWithMeta:
-    def test_collects_from_both_buckets(self) -> None:
-        runtime = _make_runtime_config({})
-        objects_mv = [{"key": "mv1"}]
-        objects_agg = [{"key": "agg1"}]
-        docs = {
-            "mv1": {
-                "processor_name": "p",
-                "processor_version": "1",
-                "metric_name": "m",
-                "aggregation_mask": 2,
-                "values": [1, 2],
-            },
-            "agg1": {
-                "processor_name": "p",
-                "processor_version": "1",
-                "metric_name": "m",
-                "aggregation_mask": 2,
-                "values": [3, 4],
-            },
-        }
+    def test_values_written_by_both_services_are_counted_once(self) -> None:
+        doc = {"processor_name": "p", "processor_version": "1", "metric_name": "m", "aggregation_mask": 2}
         storage = _make_storage(
-            objects_by_bucket={"metric-values": objects_mv, "aggregates": objects_agg},
-            docs_by_key=docs,
+            objects_by_bucket={"metric-values": [{"key": "mv1"}], "aggregates": [{"key": "agg1"}]},
+            docs_by_key={"mv1": {**doc, "values": [1, 2]}, "agg1": {**doc, "values": [1, 2]}},
         )
-        svc = DiscoveryService(runtime, {}, storage)
 
-        result = svc.get_metric_values_with_meta("p", "1", "m")
+        result = DiscoveryService(_make_runtime_config({}), {}, storage).get_metric_values_with_meta("p", "1", "m")
 
-        assert result["values"] == [1, 2, 3, 4]
+        assert result["values"] == [1, 2]
         assert result["aggregation_mask"] == 2
+
+    def test_falls_back_to_the_values_in_the_aggregates(self) -> None:
+        doc = {"processor_name": "p", "processor_version": "1", "metric_name": "m", "aggregation_mask": 2}
+        storage = _make_storage(
+            objects_by_bucket={"metric-values": [], "aggregates": [{"key": "agg1"}]},
+            docs_by_key={"agg1": {**doc, "values": [3, 4]}},
+        )
+
+        result = DiscoveryService(_make_runtime_config({}), {}, storage).get_metric_values_with_meta("p", "1", "m")
+
+        assert result["values"] == [3, 4]
+
+    def test_values_are_in_time_order(self) -> None:
+        doc = {"processor_name": "p", "processor_version": "1", "metric_name": "m"}
+        storage = _make_storage(
+            objects_by_bucket={"metric-values": [{"key": "late"}, {"key": "early"}]},
+            docs_by_key={
+                "late": {**doc, "window_start_unix": 120, "values": [3]},
+                "early": {**doc, "window_start_unix": 60, "values": [1, 2]},
+            },
+        )
+
+        result = DiscoveryService(_make_runtime_config({}), {}, storage).get_metric_values_with_meta("p", "1", "m")
+
+        assert result["values"] == [1, 2, 3]
 
     def test_empty_when_nothing_matches(self) -> None:
         runtime = _make_runtime_config({})
@@ -498,8 +501,6 @@ class TestGetMetricValuesWithMeta:
         assert result == {"values": [], "aggregation_mask": 0, "meta": None}
 
     def test_time_range_filter_excludes_old(self) -> None:
-        import time
-
         runtime = _make_runtime_config({})
         now = time.time()
         objects = [{"key": "old"}, {"key": "new"}]
@@ -699,13 +700,57 @@ class TestListTaskArtifacts:
         svc = DiscoveryService(runtime, {}, storage)
         assert svc.list_task_artifacts("nope") == []
 
-    def test_handles_storage_error(self) -> None:
+    def test_storage_outage_is_not_an_empty_answer(self) -> None:
         runtime = _make_runtime_config({})
         storage = MagicMock()
         storage.buckets = {"artifacts": "artifacts"}
         storage.list_objects.side_effect = RuntimeError("boom")
         svc = DiscoveryService(runtime, {}, storage)
-        assert svc.list_task_artifacts("any") == []
+        with pytest.raises(RuntimeError):
+            svc.list_task_artifacts("any")
+
+    def test_refused_metadata_is_not_an_empty_list(self) -> None:
+        storage = _make_storage(objects_by_bucket={"artifacts": [{"key": "a"}]})
+        storage._client.stat_object.side_effect = S3Error(
+            None, "AccessDenied", "denied", "artifacts/a", "request", "host"
+        )
+
+        with pytest.raises(S3Error):
+            DiscoveryService(_make_runtime_config({}), {}, storage).list_recent_tasks()
+
+    def test_requests_that_arrive_together_read_the_metadata_once(self) -> None:
+        storage = _make_storage(objects_by_bucket={"artifacts": [{"key": str(i)} for i in range(20)]})
+        stat = storage._client.stat_object.side_effect
+        storage._client.stat_object.side_effect = lambda *args: (time.sleep(0.002), stat(*args))[1]
+        svc = DiscoveryService(_make_runtime_config({}), {}, storage)
+
+        with ThreadPoolExecutor(4) as pool:
+            list(pool.map(lambda _: svc.list_recent_tasks(), range(4)))
+
+        assert storage._client.stat_object.call_count == 20
+
+    def test_reading_that_stops_at_the_limit_is_not_complete(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("src.visualization.discovery.MINIO_MAX_OBJECTS", 2)
+        storage = _make_storage(
+            objects_by_bucket={"artifacts": [{"key": "a"}], "aggregates": [{"key": "a"}, {"key": "b"}]}
+        )
+        svc = DiscoveryService(_make_runtime_config({}), {}, storage)
+        storage.retrieve_by_key.side_effect = lambda *_: b"{}"
+
+        svc.list_recent_tasks()
+        svc.discover_metrics_from_minio()
+
+        assert svc.is_complete("artifacts") is True
+        assert svc.is_complete("aggregates") is False
+
+    def test_metadata_is_read_once_per_artifact(self) -> None:
+        storage = _make_storage(objects_by_bucket={"artifacts": [{"key": "a"}, {"key": "b"}]})
+        svc = DiscoveryService(_make_runtime_config({}), {}, storage)
+
+        svc.list_recent_tasks()
+        svc.list_task_artifacts("t")
+
+        assert storage._client.stat_object.call_count == 2
 
 
 class TestGuessMimeType:
@@ -715,3 +760,25 @@ class TestGuessMimeType:
         svc = DiscoveryService(runtime, {}, storage)
         assert svc._guess_mime_type("foo.png") == "image/png"
         assert svc._guess_mime_type("foo.unknown") == "application/octet-stream"
+
+
+class TestLatestTasks:
+    def test_every_processor_has_its_newest_task_however_busy_the_others_are(self) -> None:
+        def stat(processor: str, minute: int) -> MagicMock:
+            metadata = {"x-amz-meta-task_id": f"{processor}{minute}", "x-amz-meta-processor_name": processor}
+            at = datetime.fromisoformat(f"2026-01-01T{minute // 60:02}:{minute % 60:02}:00")
+            return MagicMock(metadata=metadata, content_type="image/png", size=1, last_modified=at)
+
+        stats: dict[str, MagicMock] = {f"busy{i}": stat("busy", i + 10) for i in range(300)} | {
+            "old": stat("rare", 1),
+            "new": stat("rare", 2),
+        }
+        storage = _make_storage(
+            objects_by_bucket={"artifacts": [{"key": key} for key in stats]},
+            stat_map={("artifacts", key): found for key, found in stats.items()},
+        )
+        discovery = DiscoveryService(_make_runtime_config({}), {}, storage)
+
+        latest = {task["processor_name"]: task["task_id"] for task in discovery.list_latest_tasks()}
+
+        assert latest == {"busy": "busy309", "rare": "rare2"}

@@ -1,0 +1,87 @@
+/** The building blocks shared by the pages. */
+
+import { h } from "./dom.js";
+import { ago } from "./format.js";
+import { address } from "./router.js";
+import { streamOf } from "./streams.js";
+
+/** The bar at the top of a page: where the reader is, and what applies to the whole page. */
+export const heading = (title, controls, parent) =>
+  h("div", { class: "head" }, parent && [parent, h("span", { class: "muted", "aria-hidden": "true" }, "/")], h("h1", { tabindex: "-1" }, title), controls);
+
+export const notice = (text) => h("p", { class: "notice", role: "status" }, text);
+
+export const empty = (text) => h("p", { class: "empty" }, text);
+
+export const loading = () => h("p", { class: "empty" }, "Loading");
+
+/** A time that stays current without drawing the page again: see refreshTimes. */
+export const when = (time) => h("time", { datetime: time }, ago(time));
+
+export function refreshTimes(root) {
+  for (const element of root.querySelectorAll("time")) element.textContent = ago(element.getAttribute("datetime"));
+}
+
+/** Long names may break after an underscore, a dot or a dash, and only then in the middle of a word. */
+export const breakable = (name) => name.split(/(?<=[_.-])/).flatMap((part, i) => (i ? [h("wbr"), part] : [part]));
+
+/** A processor name with its colour. The name is always there, so colour is never the only sign. */
+export const processor = (name, ...rest) => h("span", { class: `key ${streamOf(name)}` }, h("i"), h("span", null, breakable(name), rest));
+
+export const block = (title, ...content) => h("section", { class: "block" }, title && h("h2", null, title), content);
+
+export const link = (page, params, ...content) => h("a", { href: address(page, params) }, content);
+
+/** Links of which one is chosen, such as a time range. */
+export function choice(label, options, chosen, hrefOf) {
+  return h(
+    "nav",
+    { class: "choice", "aria-label": label },
+    options.map(([value, text]) => h("a", { href: hrefOf(value), "aria-current": value === chosen && "true" }, text)),
+  );
+}
+
+export function select(id, label, options, chosen, onchoose) {
+  return h(
+    "label",
+    { for: id },
+    label,
+    h(
+      "select",
+      { id, onchange: (event) => onchoose(event.target.value) },
+      // An address can name something that no longer exists. Show it, so that the filter explains the empty list.
+      (options.some(([value]) => value === chosen) ? options : [...options, [chosen, chosen]]).map(([value, text]) => h("option", { value, selected: value === chosen }, text)),
+    ),
+  );
+}
+
+/** Named numbers: [[name, text, class?], ...] */
+export const figures = (items) =>
+  h(
+    "dl",
+    { class: "figures" },
+    items.map(([name, value, style]) => h("div", null, h("dt", null, name), h("dd", { class: style }, value))),
+  );
+
+/** columns: [{ name, cell(row), num?, wide? }]. A wide column is left out on narrow screens. */
+export function table(label, columns, rows) {
+  const style = ({ num, wide, style: own }) => [num && "num", wide && "wide", own].filter(Boolean).join(" ") || null;
+  return h(
+    "div",
+    { class: "scroll", role: "region", "aria-label": label, tabindex: "0" },
+    h(
+      "table",
+      null,
+      h("thead", null, h("tr", null, columns.map((column) => h("th", { scope: "col", class: style(column) }, column.name)))),
+      h("tbody", null, rows.map((row) => h("tr", null, columns.map((column) => h("td", { class: style(column) }, column.cell(row)))))),
+    ),
+  );
+}
+
+export const INCOMPLETE = "The storage holds more files than are read here, so something is missing.";
+
+/** Why figures are missing. The keys come from the server. */
+export const MISSING = {
+  prometheus_unreachable: "Prometheus does not answer, so the figures are unknown.",
+  no_pipeline_data: "The pipeline has not reported in this period, so the figures are unknown.",
+};

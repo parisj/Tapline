@@ -22,7 +22,7 @@ class JSONViewer:
     def viewer_type(self) -> str:
         return "json"
 
-    def can_view(self, *, mime: str, aggregation_mask: int) -> bool:
+    def can_view(self, *, mime: str) -> bool:
         """Check if this is a JSON artifact."""
         return mime in (
             "application/json",
@@ -35,7 +35,6 @@ class JSONViewer:
         *,
         data: bytes,
         mime: str,
-        aggregation_mask: int,
         metadata: dict[str, Any],
     ) -> ViewerResult:
         """Parse and return JSON data for display."""

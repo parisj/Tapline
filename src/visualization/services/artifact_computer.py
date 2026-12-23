@@ -41,20 +41,22 @@ class ArtifactComputer:
             Dictionary with counts, edges, and bins, or None if insufficient data.
 
         """
-        if bins is None:
-            bins = self.default_histogram_bins
-
         try:
-            nums = [v for v in values if isinstance(v, (int, float)) and not isinstance(v, bool)]
+            nums = [v for v in values if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)]
             if len(nums) < 2:
                 return None
 
             arr = np.array(nums)
-            counts, edges = np.histogram(arr, bins=bins)
+            span = int(arr.max() - arr.min()) + 1
+            if bins is None and span <= self.default_histogram_bins and np.all(arr == np.round(arr)):
+                # One bin per whole number. Narrower bins would leave gaps that are not in the data.
+                counts, edges = np.histogram(arr, bins=np.arange(span + 1) + arr.min() - 0.5)
+            else:
+                counts, edges = np.histogram(arr, bins=bins or self.default_histogram_bins)
             return {
                 "counts": counts.tolist(),
                 "bin_edges": edges.tolist(),
-                "bins": bins,
+                "bins": len(counts),
             }
         except (ValueError, TypeError) as e:
             logger.debug("Failed to compute histogram: %s", e)
@@ -252,7 +254,7 @@ class ArtifactComputer:
                     pts.append((float(v[0]), float(v[1])))
                 except (TypeError, ValueError):
                     continue
-        return pts
+        return [point for point in pts if all(map(math.isfinite, point))]
 
     def _z_score_for_confidence(self, confidence: float) -> float:
         """Get z-score for confidence level.

@@ -116,6 +116,8 @@ ignore = [
 "src/app/*.py" = ["PLC0415"]
 # Visualization modules with conditional imports and complex data processing
 "src/visualization/*.py" = ["PLC0415"]
+# The signature is given by Flask
+"src/visualization/json_provider.py" = ["ANN401"]
 "src/visualization/data/*.py" = ["PLC0415"]
 "tests/e2e/*.py" = ["PLC0415"]
 "tests/integration/*.py" = ["PLC0415"]

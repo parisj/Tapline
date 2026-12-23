@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>Tapline</title>
+    <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/static/css/tokens.css">
+    <link rel="stylesheet" href="/static/css/app.css">
+    <script type="module" src="/static/js/main.js"></script>
+  </head>
+  <body>
+    <a class="skip" id="skip" href="#main">Skip to content</a>
+    <header class="side">
+      <a class="brand" href="#/overview" aria-label="Tapline, overview">
+        <svg viewBox="4 4 56 56" aria-hidden="true"><path d="M5 39.98A34.98 34.98 0 0 0 39.98 5M59 24.02A34.98 34.98 0 0 0 24.02 59M5 29.38A24.38 24.38 0 0 0 29.38 5M59 34.62A24.38 24.38 0 0 0 34.62 59M5 18.78A13.78 13.78 0 0 0 18.78 5M59 45.22A13.78 13.78 0 0 0 45.22 59"/></svg>
+        <span>Tapline</span>
+      </a>
+      <nav class="pages" aria-label="Pages">
+        <a href="#/overview"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 6h4v4h-4zM10.5 2h4v4h-4zM10.5 10h4v4h-4zM5.5 8h2.5V4h2.5M8 8v4h2.5"/></svg>Overview</a>
+        <a href="#/tasks"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5h12M2 8h12M2 12.5h8"/></svg>Tasks</a>
+        <a href="#/metrics"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2v12h12M4.5 10.5l3-3.5 2.5 2 4-5"/></svg>Metrics</a>
+        <a href="#/processors"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4h8v8H4zM6.5 1.5V4M9.5 1.5V4M6.5 12v2.5M9.5 12v2.5M1.5 6.5H4M1.5 9.5H4M12 6.5h2.5M12 9.5h2.5"/></svg>Processors</a>
+        <a href="#/system"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2.5h12v4.5H2zM2 9h12v4.5H2zM4.5 4.75h1M4.5 11.25h1"/></svg>System</a>
+      </nav>
+      <nav class="sources" id="sources" aria-label="Tasks by processor"></nav>
+      <a class="health" id="health" href="#/system" aria-live="polite">Checking services</a>
+    </header>
+    <main id="main" tabindex="-1"><p class="empty">Loading</p></main>
+    <noscript><p class="notice">The dashboard needs JavaScript.</p></noscript>
+  </body>
+</html>

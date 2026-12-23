@@ -4,17 +4,17 @@ from __future__ import annotations
 
 import re
 
-# Allowed buckets for artifact access (security: prevent bucket enumeration)
+# Buckets the API may read (security: prevent bucket enumeration). These are the names used in the code; the names in
+# MinIO come from the configuration, through MinioStorageService.buckets.
 ALLOWED_BUCKETS = frozenset({"artifacts", "inputs", "aggregates", "metric-values"})
 
 # Rate limiting
 CLEANUP_CUTOFF_SECONDS = 300
 RATE_LIMIT_TOKENS_PER_SEC = 10.0
-RATE_LIMIT_BUCKET_CAPACITY = 50
+RATE_LIMIT_BUCKET_CAPACITY = 100  # a page of results asks for its previews at once
 
 # Pagination limits
 DEFAULT_LIST_LIMIT = 1000
-MAX_TOPICS_DISPLAY = 20
 DEFAULT_TASK_LIMIT = 50
 MAX_TASK_LIMIT = 200
 DEFAULT_ARTIFACT_LIMIT = 100
@@ -26,13 +26,11 @@ MINIO_MAX_OBJECTS = 10000
 # Time ranges
 MAX_TIME_RANGE_MINUTES = 43200  # 30 days
 
-# Default URLs
-PROMETHEUS_URL = "http://localhost:9091"
-
 # Input validation patterns
-METRIC_NAME_PATTERN = re.compile(r"^[a-zA-Z][a-zA-Z0-9_]{0,63}$")
-ALGORITHM_NAME_PATTERN = re.compile(r"^[a-zA-Z][a-zA-Z0-9_-]{0,63}$")
-VERSION_PATTERN = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,31}$")
+# Processors choose names and versions freely. A name is only compared with stored names, never used as a path.
+METRIC_NAME_PATTERN = re.compile(r"^[^\x00-\x1f\x7f]{1,200}$")
+ALGORITHM_NAME_PATTERN = METRIC_NAME_PATTERN
+VERSION_PATTERN = METRIC_NAME_PATTERN
 TASK_ID_PATTERN = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 
 # MIME type mapping

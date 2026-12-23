@@ -14,6 +14,7 @@ from src.visualization.routes.audit import (
     audit_bp,
     init_blueprint,
 )
+from src.visualization.services.prometheus_service import PrometheusQueryResult
 
 
 @pytest.fixture
@@ -38,6 +39,12 @@ def _reset_blueprint_state():
     init_blueprint(None)
 
 
+def prometheus_counting(events: int | None, *, reachable: bool = True) -> MagicMock:
+    rows = [] if events is None else [{"value": [0, str(events)]}]
+    answer = {"status": "success" if reachable else "error", "data": {"result": rows}}
+    return MagicMock(query=MagicMock(return_value=PrometheusQueryResult(success=reachable, data=answer)))
+
+
 class TestVerifyChainNotInitialized:
     def test_returns_503_when_storage_none(self, client) -> None:
         resp = client.get("/api/audit/verify")
@@ -45,11 +52,7 @@ class TestVerifyChainNotInitialized:
 
 
 class TestVerifyChainNoEvents:
-    @patch("src.visualization.routes.audit.requests")
-    def test_no_events_status(self, mock_requests, client) -> None:
-        # Prometheus returns no audit count
-        mock_requests.get.return_value.ok = False
-
+    def test_no_events_status(self, client) -> None:
         storage = MagicMock()
         storage.list_objects.return_value = []
         init_blueprint(storage)
@@ -61,21 +64,20 @@ class TestVerifyChainNoEvents:
         assert body["event_count"] == 0
         assert body["verified"] is False
 
-
-class TestVerifyChainKafkaOnly:
-    @patch("src.visualization.routes.audit.requests")
-    def test_returns_kafka_only_status(self, mock_requests, client) -> None:
-        mock_resp = MagicMock()
-        mock_resp.ok = True
-        mock_resp.json.return_value = {
-            "status": "success",
-            "data": {"result": [{"value": [0, "42"]}]},
-        }
-        mock_requests.get.return_value = mock_resp
-
+    @pytest.mark.parametrize("reachable", [True, False])
+    def test_a_count_nobody_answers_is_unknown_not_zero(self, client, reachable: bool) -> None:
         storage = MagicMock()
         storage.list_objects.return_value = []
-        init_blueprint(storage)
+        init_blueprint(storage, prometheus_counting(None, reachable=reachable))
+
+        assert client.get("/api/audit/verify").get_json()["kafka_events"] is None
+
+
+class TestVerifyChainKafkaOnly:
+    def test_returns_kafka_only_status(self, client) -> None:
+        storage = MagicMock()
+        storage.list_objects.return_value = []
+        init_blueprint(storage, prometheus_counting(42))
 
         resp = client.get("/api/audit/verify")
         assert resp.status_code == 200
@@ -86,10 +88,7 @@ class TestVerifyChainKafkaOnly:
 
 class TestVerifyChainWithStoredEvents:
     @patch("src.visualization.routes.audit.HashChainVerifier")
-    @patch("src.visualization.routes.audit.requests")
-    def test_invokes_chain_verifier(self, mock_requests, mock_verifier_cls, client) -> None:
-        mock_requests.get.return_value.ok = False  # No prometheus
-
+    def test_invokes_chain_verifier(self, mock_verifier_cls, client) -> None:
         # Audit doc with valid events list
         audit_doc = {
             "events": [
@@ -124,10 +123,7 @@ class TestVerifyChainWithStoredEvents:
         assert body["verified"] is True
         assert body["stored_events"] == 1
 
-    @patch("src.visualization.routes.audit.requests")
-    def test_handles_invalid_event_type(self, mock_requests, client) -> None:
-        mock_requests.get.return_value.ok = False
-
+    def test_handles_invalid_event_type(self, client) -> None:
         audit_doc = {
             "events": [
                 {
@@ -149,53 +145,25 @@ class TestVerifyChainWithStoredEvents:
         assert resp.status_code == 200
         body = resp.get_json()
         # No valid events ingested -> falls through to no_events or kafka_only
-        assert body["status"] in {"no_events", "kafka_only"}
+        assert body["status"] == "unknown"  # something is stored, and it cannot be read
         # Error should be reported
         assert any("Failed to parse" in e for e in body["errors"])
 
 
-class TestAuditStats:
-    def test_returns_503_when_storage_none(self, client) -> None:
-        resp = client.get("/api/audit/stats")
-        assert resp.status_code == 503
-
-    def test_returns_stats_with_no_objects(self, client) -> None:
+class TestWhatCannotBeVerified:
+    def test_storage_outage_is_not_an_empty_history(self, client) -> None:
         storage = MagicMock()
-        storage.list_objects.return_value = []
+        storage.list_objects.side_effect = ConnectionError
         init_blueprint(storage)
 
-        resp = client.get("/api/audit/stats")
-        assert resp.status_code == 200
-        body = resp.get_json()
-        assert body["audit_objects"] == 0
-        assert body["total_events"] == 0
-        assert body["last_event_time"] is None
+        assert client.get("/api/audit/verify").status_code == 503
 
-    def test_returns_stats_with_objects(self, client) -> None:
-        storage = MagicMock()
-        storage.list_objects.return_value = [
-            {"key": "audit/x", "last_modified": "2024-01-01"},
-            {"key": "audit/y", "last_modified": "2024-02-02"},
-        ]
-        init_blueprint(storage)
+    def test_partly_read_history_is_not_called_complete(self) -> None:
+        with patch("src.visualization.routes.audit.HashChainVerifier") as verifier:
+            for valid in (True, False):  # a missing event also breaks the chain of the others
+                verifier.return_value.verify_chain.return_value = MagicMock(valid=valid, errors=[])
 
-        resp = client.get("/api/audit/stats")
-        assert resp.status_code == 200
-        body = resp.get_json()
-        assert body["audit_objects"] == 2
-        assert body["last_event_time"] == "2024-02-02"
-
-    def test_handles_list_failure(self, client) -> None:
-        storage = MagicMock()
-        # First call inside the inner try raises
-        storage.list_objects.side_effect = RuntimeError("boom")
-        init_blueprint(storage)
-
-        resp = client.get("/api/audit/stats")
-        # Inner try/except catches it; outer returns 200 with default stats
-        assert resp.status_code == 200
-        body = resp.get_json()
-        assert body["audit_objects"] == 0
+                assert _verify_chain_status([MagicMock()], ["one object could not be read"], 0) == ("unknown", 1)
 
 
 class TestVerifyChainStatusHelper:
@@ -213,7 +181,7 @@ class TestVerifyChainStatusHelper:
 class TestChainStatusMessage:
     def test_valid(self) -> None:
         msg = _get_chain_status_message("valid", [], 0)
-        assert "verified" in msg
+        assert "match their hashes" in msg
 
     def test_invalid_includes_error_count(self) -> None:
         msg = _get_chain_status_message("invalid", ["e1", "e2"], 0)
@@ -226,7 +194,7 @@ class TestChainStatusMessage:
 
     def test_no_events(self) -> None:
         msg = _get_chain_status_message("no_events", [], 0)
-        assert "No audit events" in msg
+        assert "No event history is stored" in msg
 
     def test_unknown_status(self) -> None:
         msg = _get_chain_status_message("not-a-status", [], 0)

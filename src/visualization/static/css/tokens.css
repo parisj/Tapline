@@ -1,0 +1,71 @@
+/* The design system in values. Rules for using them: docs/design-system.md */
+
+@font-face { font-family: Geist; font-weight: 100 900; font-display: swap; src: url("/static/fonts/Geist/Geist-Variable.woff2") format("woff2"); }
+@font-face { font-family: "Geist Mono"; font-weight: 100 900; font-display: swap; src: url("/static/fonts/Geist/GeistMono-Variable.woff2") format("woff2"); }
+
+:root {
+  --surface: #ffffff;
+  --ground: #fafaf8;
+  --selected: #eeeeea;
+  --line: #e4e4df;
+  --edge: #cbcbc4;
+  --text: #161616;
+  --muted: #666661;
+  --accent: #1d3fd1;
+  --good: #17704a;
+  --warning: #8f5f00;
+  --danger: #bf2f1a;
+  --failed: #d6452b;
+
+  /* One marker per processor, in configured order. Red belongs to failures. */
+  --stream-1: #2f6bea;
+  --stream-2: #009a94;
+  --stream-3: #eba313;
+  --stream-4: #c2409f;
+  --stream-5: #7a4fc9;
+  --stream-6: #4f8f1a;
+  --stream-7: #1a86c2;
+  --stream-8: #8f5a1c;
+  --stream-other: #85857f;
+
+  --sans: Geist, system-ui, sans-serif;
+  --mono: "Geist Mono", ui-monospace, monospace;
+  --label: 0.8125rem;
+  --body: 0.9375rem;
+  --title: 1.125rem;
+  --figure: 2.125rem;
+
+  --s1: 0.25rem;
+  --s2: 0.5rem;
+  --s3: 0.75rem;
+  --s4: 1rem;
+  --s5: 1.5rem;
+  --s6: 2.5rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface: #171716;
+    --ground: #111110;
+    --selected: #262624;
+    --line: #2b2b29;
+    --edge: #454541;
+    --text: #ededea;
+    --muted: #a1a19a;
+    --accent: #93aaff;
+    --good: #4cc38a;
+    --warning: #e2ad4a;
+    --danger: #ff8f78;
+    --failed: #f0654a;
+
+    --stream-1: #5b8def;
+    --stream-2: #12a59b;
+    --stream-3: #c98d14;
+    --stream-4: #d96aa8;
+    --stream-5: #8f72e0;
+    --stream-6: #74a92a;
+    --stream-7: #36a6d4;
+    --stream-8: #b0762e;
+    --stream-other: #8c8c85;
+  }
+}

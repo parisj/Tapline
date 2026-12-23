@@ -387,3 +387,31 @@ class TestParse2DPoints:
         result = computer._parse_2d_points([{"x": "not_a_number", "y": 2.0}, (1.0, 2.0)])
 
         assert result == [(1.0, 2.0)]
+
+
+class TestHistogramOfWholeNumbers:
+    def test_each_number_gets_its_own_bin(self) -> None:
+        histogram = ArtifactComputer().compute_histogram([2, 3, 3, 5])
+
+        assert histogram == {"counts": [1, 2, 0, 1], "bin_edges": [1.5, 2.5, 3.5, 4.5, 5.5], "bins": 4}
+
+    def test_values_that_are_not_finite_are_left_out(self) -> None:
+        histogram = ArtifactComputer().compute_histogram([1, 1, float("inf"), float("nan")])
+
+        assert histogram is not None
+        assert histogram["counts"] == [2]
+
+    def test_wide_range_keeps_the_default_bins(self) -> None:
+        histogram = ArtifactComputer(default_histogram_bins=10).compute_histogram([0, 50, 100])
+
+        assert histogram is not None
+        assert histogram["bins"] == 10
+
+
+def test_points_that_are_not_finite_are_left_out() -> None:
+    points = [{"x": 100.0, "y": 200.0}, {"x": float("nan"), "y": 1.0}, (102.0, float("inf")), (102.0, 198.0)]
+
+    ellipse = ArtifactComputer().compute_ellipse(points)
+
+    assert ellipse is not None
+    assert ellipse["points"] == [[100.0, 200.0], [102.0, 198.0]]

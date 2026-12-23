@@ -1,11 +1,16 @@
 """Unit tests for Flask API server."""
 
 import json
+import os
+import socket
+import time
 from unittest.mock import MagicMock, patch
 
 import pytest
+from urllib3.exceptions import HTTPError
 
 from src.domain.evaluation import mask_to_kind_names
+from src.visualization import api_server
 from src.visualization.api_server import app
 from src.visualization.constants import ALLOWED_BUCKETS, MAX_TIME_RANGE_MINUTES
 
@@ -75,103 +80,130 @@ class TestDashboardRoutes:
     def test_serve_dashboard(self, client) -> None:
         response = client.get("/")
 
-        # Should return HTML (or 404 if file doesn't exist in test env)
-        assert response.status_code in [200, 404]
-
-
-class TestPrometheusEndpoints:
-    @patch("src.visualization.routes.prometheus._prometheus_service")
-    def test_prometheus_query_missing_param(self, mock_prom, client) -> None:
-        response = client.get("/api/prometheus/query")
-
-        assert response.status_code == 400
-        data = json.loads(response.data)
-        assert "error" in data
-
-    @patch("src.visualization.routes.prometheus._prometheus_service")
-    def test_prometheus_query_success(self, mock_prom, client) -> None:
-        mock_result = MagicMock()
-        mock_result.data = {"status": "success", "data": {"result": []}}
-        mock_prom.query.return_value = mock_result
-
-        response = client.get("/api/prometheus/query?query=up")
-
         assert response.status_code == 200
-
-    @patch("src.visualization.routes.prometheus._prometheus_service", None)
-    def test_prometheus_query_service_not_initialized(self, client) -> None:
-        response = client.get("/api/prometheus/query?query=up")
-
-        assert response.status_code == 503
-
-    @patch("src.visualization.routes.prometheus._prometheus_service")
-    def test_prometheus_query_range_missing_params(self, mock_prom, client) -> None:
-        response = client.get("/api/prometheus/query_range?query=up")
-
-        assert response.status_code == 400
-
-    @patch("src.visualization.routes.prometheus._prometheus_service")
-    def test_prometheus_query_range_success(self, mock_prom, client) -> None:
-        mock_result = MagicMock()
-        mock_result.data = {"status": "success", "data": {"result": []}}
-        mock_prom.query_range.return_value = mock_result
-
-        response = client.get(
-            "/api/prometheus/query_range?query=up&start=1000&end=2000&step=60",
-        )
-
-        assert response.status_code == 200
-
-    @patch("src.visualization.routes.prometheus._prometheus_service")
-    def test_prometheus_healthy(self, mock_prom, client) -> None:
-        mock_prom.is_healthy.return_value = True
-
-        response = client.get("/api/prometheus/healthy")
-
-        assert response.status_code == 200
-        data = json.loads(response.data)
-        assert data["healthy"] is True
+        assert b"<title>Tapline</title>" in response.data
 
 
-class TestJaegerEndpoints:
-    @patch("src.visualization.routes.prometheus._jaeger_service", None)
-    def test_jaeger_services_not_initialized(self, client) -> None:
-        response = client.get("/api/jaeger/services")
+class TestStartup:
+    def test_storage_is_retried_until_it_answers(self) -> None:
+        connect = MagicMock(side_effect=[ConnectionError, ConnectionError, None])
+        waits: list[float] = []
 
-        assert response.status_code == 503
+        api_server.keep_trying(connect, waits.append)
 
-    @patch("src.visualization.routes.prometheus._jaeger_service")
-    def test_jaeger_services_success(self, mock_jaeger, client) -> None:
-        mock_jaeger.get_services.return_value = {"healthy": True, "services": []}
-
-        response = client.get("/api/jaeger/services")
-
-        assert response.status_code == 200
+        assert connect.call_count == 3
+        assert waits == [10.0, 10.0]
 
 
-class TestPipelineStatusEndpoint:
-    @patch("src.visualization.routes.prometheus._prometheus_service", None)
-    def test_pipeline_status_not_initialized(self, client) -> None:
-        response = client.get("/api/pipeline/status")
+class TestJson:
+    def test_stored_documents_keep_their_order(self) -> None:
+        with app.app_context():
+            assert app.json.dumps({"b": 1, "a": 2}) == '{"b": 1, "a": 2}'
 
-        assert response.status_code == 503
+    def test_one_value_that_is_not_finite_does_not_break_the_answer(self) -> None:
+        with app.app_context():
+            assert app.json.dumps({"a": [float("nan"), 1.5], "b": (float("inf"),)}) == '{"a": [null, 1.5], "b": [null]}'
 
-    @patch("src.visualization.routes.prometheus._prometheus_service")
-    def test_pipeline_status_success(self, mock_prom, client) -> None:
-        mock_status = MagicMock()
-        mock_status.pipeline_running = True
-        mock_status.workers_active = 4
-        mock_status.worker_pool_size = 8
-        mock_status.status = "running"
-        mock_status.detail = "All workers active"
-        mock_prom.get_pipeline_status.return_value = mock_status
 
-        response = client.get("/api/pipeline/status")
+class TestAddress:
+    @pytest.mark.parametrize(("variables", "host"), [({}, "127.0.0.1"), ({"DASHBOARD_HOST": "192.0.2.7"}, "192.0.2.7")])
+    def test_only_the_local_machine_is_served_unless_configured(self, variables: dict[str, str], host: str) -> None:
+        with (
+            patch.dict(os.environ, variables),
+            patch.object(api_server, "configure"),
+            patch.object(api_server, "load_dotenv"),
+            patch.object(api_server.app, "run") as run,
+        ):
+            api_server.main()
 
-        assert response.status_code == 200
-        data = json.loads(response.data)
-        assert data["pipeline_running"] is True
-        assert data["workers_active"] == 4
+        assert run.call_args.kwargs["host"] == host
+
+
+class TestChecks:
+    def test_every_service_is_asked_with_its_own_check(self) -> None:
+        names = {"Pipeline": "check_pipeline", "Kafka": "check_kafka", "MinIO": "check_minio"}
+        names["Prometheus"] = "check_prometheus"
+        for name, function in names.items():
+            with patch.object(api_server, function, return_value=("up", function)) as asked:
+                checks = api_server.build_checks(MagicMock(), MagicMock(), MagicMock(security_protocol="PLAINTEXT"), {})
+                assert {check.name: check for check in checks}[name].ask() == ("up", function)
+                asked.assert_called_once()
+
+
+class TestImpatientClient:
+    def test_a_storage_that_hangs_is_given_up_before_the_page_gives_up(self) -> None:
+        with socket.create_server(("127.0.0.1", 0)) as silent:
+            client = api_server.impatient_client(read_timeout=0.1)
+            started = time.perf_counter()
+
+            with pytest.raises(HTTPError):
+                client.request("GET", f"http://127.0.0.1:{silent.getsockname()[1]}/")
+
+        assert time.perf_counter() - started < 1
+
+    def test_storage_uses_it(self) -> None:
+        with (
+            patch.object(api_server, "MinioStorageService") as storage,
+            patch.multiple(
+                api_server, init_metrics_bp=MagicMock(), init_artifacts_bp=MagicMock(), init_audit_bp=MagicMock()
+            ),
+        ):
+            api_server.connect_storage(MagicMock(), MagicMock(), {}, MagicMock())
+
+        timeout = storage.call_args.args[1].connection_pool_kw["timeout"]
+        assert (timeout.connect_timeout, timeout.read_timeout) == (2.0, 5.0)
+
+
+class TestLinks:
+    def test_links_come_from_the_configuration(self, tmp_path) -> None:
+        config = tmp_path / "dashboard.toml"
+        config.write_text('[links]\nkafka = "https://kafka.example"\nminio = ""\n')
+
+        assert api_server.load_links(config) == {"kafka": "https://kafka.example"}
+
+    def test_link_must_be_a_web_address(self, tmp_path) -> None:
+        config = tmp_path / "dashboard.toml"
+        config.write_text('[links]\nkafka = "javascript:alert(1)"\n')
+
+        with pytest.raises(ValueError, match="kafka"):
+            api_server.load_links(config)
+
+
+class TestNoWayAroundTheDashboard:
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "prometheus/query?query=up",
+            "prometheus/query_range?query=up&start=1&end=2",
+            "kafka/health",
+            "jaeger/services",
+            "audit/stats",
+        ],
+    )
+    def test_other_services_cannot_be_asked_through_it(self, client, path: str) -> None:
+        assert client.get(f"/api/{path}").status_code == 404
+
+
+class TestPrometheusAddress:
+    @pytest.mark.parametrize(
+        ("variables", "url"),
+        [
+            ({}, "http://localhost:9091"),
+            ({"PROMETHEUS_URL": "https://metrics.example/prom/"}, "https://metrics.example/prom"),
+        ],
+    )
+    def test_it_comes_from_the_environment(self, monkeypatch, variables: dict[str, str], url: str) -> None:
+        monkeypatch.delenv("PROMETHEUS_URL", raising=False)
+        for name, value in variables.items():
+            monkeypatch.setenv(name, value)
+
+        assert api_server.connect_prometheus().base_url == url
+
+    def test_it_must_be_a_web_address(self, monkeypatch) -> None:
+        monkeypatch.setenv("PROMETHEUS_URL", "localhost:9091")
+
+        with pytest.raises(ValueError, match="PROMETHEUS_URL"):
+            api_server.connect_prometheus()
 
 
 class TestDirectoriesEndpoint:
@@ -242,6 +274,7 @@ class TestMetricsEndpoint:
         mock_metric.aggregation_types = ["STATS"]
         mock_metric.summary = {"count": 10, "mean": 0.95}
         mock_metric.artifact_key = "aggregates/ab/cd/hash123"
+        mock_discovery.is_complete.return_value = True
         mock_discovery.discover_metrics_from_minio.return_value = [mock_metric]
 
         response = client.get("/api/metrics")
@@ -253,6 +286,7 @@ class TestMetricsEndpoint:
 
     @patch("src.visualization.routes.metrics._discovery")
     def test_metrics_with_time_range_filter(self, mock_discovery, client) -> None:
+        mock_discovery.is_complete.return_value = True
         mock_discovery.discover_metrics_from_minio.return_value = []
 
         response = client.get("/api/metrics?time_range=60")
@@ -263,6 +297,7 @@ class TestMetricsEndpoint:
 
     @patch("src.visualization.routes.metrics._discovery")
     def test_metrics_with_invalid_time_range(self, mock_discovery, client) -> None:
+        mock_discovery.is_complete.return_value = True
         mock_discovery.discover_metrics_from_minio.return_value = []
 
         response = client.get("/api/metrics?time_range=-1")
@@ -273,6 +308,7 @@ class TestMetricsEndpoint:
 
     @patch("src.visualization.routes.metrics._discovery")
     def test_metrics_with_excessive_time_range(self, mock_discovery, client) -> None:
+        mock_discovery.is_complete.return_value = True
         mock_discovery.discover_metrics_from_minio.return_value = []
 
         response = client.get(f"/api/metrics?time_range={MAX_TIME_RANGE_MINUTES + 100}")
@@ -292,6 +328,7 @@ class TestMetricDataEndpoint:
     @patch("src.visualization.routes.metrics._artifact_computer")
     @patch("src.visualization.routes.metrics._discovery")
     def test_metric_data_not_found(self, mock_discovery, mock_computer, client) -> None:
+        mock_discovery.is_complete.return_value = True
         mock_discovery.discover_metrics_from_minio.return_value = []
 
         response = client.get("/api/metrics/nonexistent/data")
@@ -439,57 +476,6 @@ class TestAuditEndpoints:
         assert response.status_code == 200
         data = json.loads(response.data)
         assert "status" in data
-
-    @patch("src.visualization.routes.audit._storage", None)
-    def test_audit_stats_not_initialized(self, client) -> None:
-        response = client.get("/api/audit/stats")
-
-        assert response.status_code == 503
-
-    @patch("src.visualization.routes.audit._storage")
-    def test_audit_stats_success(self, mock_storage, client) -> None:
-        mock_storage.list_objects.return_value = []
-
-        response = client.get("/api/audit/stats")
-
-        assert response.status_code == 200
-        data = json.loads(response.data)
-        assert "total_events" in data
-
-
-class TestKafkaHealthEndpoint:
-    @patch("src.visualization.routes.kafka.AdminClient")
-    def test_kafka_health_success(self, mock_admin_class, client) -> None:
-        mock_admin = MagicMock()
-        mock_metadata = MagicMock()
-        mock_metadata.topics = {"tapline.tasks": MagicMock(partitions={})}
-        mock_metadata.brokers = {"1": MagicMock()}
-        mock_admin.list_topics.return_value = mock_metadata
-        mock_admin_class.return_value = mock_admin
-
-        with patch("src.visualization.routes.kafka._prometheus_service") as mock_prom:
-            mock_prom.query.return_value = MagicMock(data={"status": "success", "data": {"result": []}})
-            response = client.get("/api/kafka/health")
-
-        assert response.status_code == 200
-        data = json.loads(response.data)
-        assert data["healthy"] is True
-
-
-class TestKafkaAuditLogCountEndpoint:
-    @patch("src.visualization.routes.kafka.Consumer")
-    def test_audit_log_count_topic_not_found(self, mock_consumer_class, client) -> None:
-        mock_consumer = MagicMock()
-        mock_metadata = MagicMock()
-        mock_metadata.topics = {}  # No audit-log topic
-        mock_consumer.list_topics.return_value = mock_metadata
-        mock_consumer_class.return_value = mock_consumer
-
-        response = client.get("/api/kafka/audit-log/count")
-
-        assert response.status_code == 200
-        data = json.loads(response.data)
-        assert data["exists"] is False
 
 
 class TestAllowedBuckets:

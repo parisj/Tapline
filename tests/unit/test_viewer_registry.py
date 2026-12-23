@@ -2,7 +2,7 @@
 
 Tests the ViewerRegistry class for:
 - Viewer registration and priority-based lookup
-- Viewer matching by MIME type and aggregation mask
+- Viewer matching by MIME type
 - Default registry configuration
 """
 
@@ -24,26 +24,22 @@ from src.visualization.viewers.registry import (
 class MockViewer:
     """Mock viewer for testing."""
 
-    def __init__(self, name: str, mime_pattern: str, mask: int = 0) -> None:
+    def __init__(self, name: str, mime_pattern: str) -> None:
         self._name = name
         self._mime_pattern = mime_pattern
-        self._mask = mask
 
     @property
     def viewer_type(self) -> str:
         return self._name
 
-    def can_view(self, *, mime: str, aggregation_mask: int) -> bool:
-        mime_match = self._mime_pattern == "*" or mime == self._mime_pattern
-        mask_match = self._mask == 0 or bool(aggregation_mask & self._mask)
-        return mime_match and mask_match
+    def can_view(self, *, mime: str) -> bool:
+        return self._mime_pattern in ("*", mime)
 
     def view(
         self,
         *,
         data: bytes,
         mime: str,
-        aggregation_mask: int,
         metadata: dict[str, Any],
     ) -> ViewerResult:
         return ViewerResult(
@@ -72,7 +68,7 @@ class TestViewerRegistry:
         registry.register(json_viewer)
         registry.register(image_viewer)
 
-        found = registry.find_viewer(mime="application/json", aggregation_mask=0)
+        found = registry.find_viewer(mime="application/json")
         assert found is json_viewer
 
     def test_find_viewer_returns_none_when_no_match(self) -> None:
@@ -80,7 +76,7 @@ class TestViewerRegistry:
         viewer = MockViewer("json", "application/json")
         registry.register(viewer)
 
-        found = registry.find_viewer(mime="image/png", aggregation_mask=0)
+        found = registry.find_viewer(mime="image/png")
         assert found is None
 
     def test_priority_ordering(self) -> None:
@@ -92,7 +88,7 @@ class TestViewerRegistry:
         registry.register(high_priority, priority=10)
 
         # High priority should be found first
-        found = registry.find_viewer(mime="anything", aggregation_mask=0)
+        found = registry.find_viewer(mime="anything")
         assert found is high_priority
 
     def test_view_uses_matching_viewer(self) -> None:
@@ -103,7 +99,6 @@ class TestViewerRegistry:
         result = registry.view(
             data=b"{}",
             mime="application/json",
-            aggregation_mask=0,
             metadata={},
         )
 
@@ -117,32 +112,12 @@ class TestViewerRegistry:
         result = registry.view(
             data=b"data",
             mime="unknown/type",
-            aggregation_mask=0,
             metadata={},
         )
 
         assert result.viewer_type == "unknown"
         assert result.render_type == "error"
         assert result.error is not None
-
-    def test_find_viewer_by_aggregation_mask(self) -> None:
-        registry = ViewerRegistry()
-        stats_viewer = MockViewer("stats", "application/x-npz", AggregationType.STATS.value)
-        histogram_viewer = MockViewer(
-            "histogram",
-            "application/x-npz",
-            AggregationType.HISTOGRAM.value,
-        )
-
-        registry.register(histogram_viewer, priority=10)
-        registry.register(stats_viewer, priority=20)
-
-        # With HISTOGRAM mask, should find histogram viewer
-        found = registry.find_viewer(
-            mime="application/x-npz",
-            aggregation_mask=AggregationType.HISTOGRAM.value,
-        )
-        assert found is histogram_viewer
 
     def test_viewer_types_property(self) -> None:
         registry = ViewerRegistry()
@@ -160,7 +135,7 @@ class TestBuildDefaultRegistry:
     def test_returns_registry_with_all_viewers(self) -> None:
         registry = build_default_registry()
 
-        expected_types = ["histogram", "stats", "scatter", "contour", "image", "json"]
+        expected_types = ["image", "json"]
         actual_types = registry.viewer_types
 
         for vtype in expected_types:
@@ -169,26 +144,16 @@ class TestBuildDefaultRegistry:
     def test_image_viewer_matches_png(self) -> None:
         registry = build_default_registry()
 
-        found = registry.find_viewer(mime="image/png", aggregation_mask=0)
+        found = registry.find_viewer(mime="image/png")
         assert found is not None
         assert found.viewer_type == "image"
 
     def test_json_viewer_matches_json(self) -> None:
         registry = build_default_registry()
 
-        found = registry.find_viewer(mime="application/json", aggregation_mask=0)
+        found = registry.find_viewer(mime="application/json")
         assert found is not None
         assert found.viewer_type == "json"
-
-    def test_histogram_viewer_matches_npz_with_histogram_mask(self) -> None:
-        registry = build_default_registry()
-
-        found = registry.find_viewer(
-            mime="application/x-npz",
-            aggregation_mask=AggregationType.HISTOGRAM.value,
-        )
-        assert found is not None
-        assert found.viewer_type == "histogram"
 
 
 class TestGetDefaultViewerRegistry:
@@ -204,4 +169,4 @@ class TestGetDefaultViewerRegistry:
         registry = get_default_viewer_registry()
 
         # Should have at least 6 default viewers
-        assert len(registry.viewer_types) >= 6
+        assert len(registry.viewer_types) >= 2

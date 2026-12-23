@@ -4,7 +4,6 @@ on:
   push:
     branches: [master, dev]
   pull_request:
-    branches: [master]
 
 jobs:
   lint:
@@ -22,7 +21,8 @@ jobs:
         run: pixi run lint
 
       - name: Format check
-        run: pixi run ruff format --check src tests
+        run: pixi run format-check
+
 
   typecheck:
     runs-on: ubuntu-latest
@@ -58,6 +58,38 @@ jobs:
         with:
           files: coverage.xml
           fail_ci_if_error: false
+
+  interface:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install pixi
+        uses: prefix-dev/setup-pixi@v0.8.3
+        with:
+          cache: true
+          environments: ui
+
+      - name: Test the interface logic
+        run: pixi run -e ui test-js
+
+      - name: Install the browser
+        run: pixi run -e ui playwright install --with-deps chromium-headless-shell
+
+      - name: Install promtool
+        env:
+          VERSION: 3.17.0
+          SHA256: 9a73a05033c76ccec9dba2285eabdd897d347186908fa79417356f915fdb9427
+        run: |
+          curl -sSfLo prometheus.tar.gz "https://github.com/prometheus/prometheus/releases/download/v$VERSION/prometheus-$VERSION.linux-amd64.tar.gz"
+          echo "$SHA256  prometheus.tar.gz" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar xzf prometheus.tar.gz --strip-components=1 -C "$RUNNER_TEMP/bin" "prometheus-$VERSION.linux-amd64/promtool"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Test the interface in a browser
+        run: pixi run -e ui test-ui
 
   security:
     runs-on: ubuntu-latest

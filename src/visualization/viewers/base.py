@@ -16,8 +16,8 @@ class ViewerResult:
 
     Attributes:
         viewer_type: Identifier for the type of viewer that produced this result
-        render_type: How to render in frontend ('plotly', 'image', 'json', 'html')
-        data: The rendered data (Plotly config, base64 image, JSON, or HTML string)
+        render_type: How to render in frontend ('image', 'json', 'error')
+        data: The rendered data (base64 image or JSON)
         metadata: Additional metadata about the artifact
         error: Error message if rendering failed
 
@@ -34,8 +34,7 @@ class Viewer(Protocol):
     """Protocol for artifact viewers.
 
     A viewer knows how to render specific types of artifacts for visualization
-    in the dashboard. Viewers are matched to artifacts based on MIME type
-    and/or aggregation mask.
+    in the dashboard. Viewers are matched to artifacts based on MIME type.
     """
 
     @property
@@ -47,13 +46,11 @@ class Viewer(Protocol):
         self,
         *,
         mime: str,
-        aggregation_mask: int,
     ) -> bool:
         """Check if this viewer can handle the given artifact.
 
         Args:
             mime: MIME type of the artifact
-            aggregation_mask: Bitmask of AggregationType values
 
         Returns:
             True if this viewer can render the artifact
@@ -66,7 +63,6 @@ class Viewer(Protocol):
         *,
         data: bytes,
         mime: str,
-        aggregation_mask: int,
         metadata: dict[str, Any],
     ) -> ViewerResult:
         """Render the artifact data for visualization.
@@ -74,7 +70,6 @@ class Viewer(Protocol):
         Args:
             data: Raw artifact bytes
             mime: MIME type of the artifact
-            aggregation_mask: Bitmask of AggregationType values
             metadata: Additional metadata from storage
 
         Returns:
