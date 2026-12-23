@@ -150,10 +150,12 @@ class EventConsumer:
         """Commit what was processed on the revoked partitions, then forget them: they belong to someone else now."""
         revoked = {(p.topic, p.partition) for p in partitions}
         logger.info("Partitions revoked: %s", sorted(revoked))
-        try:
-            self._commit(revoked)
-        except KafkaException as e:
-            logger.warning("Commit during revoke failed, the next owner repeats the work: %s", e)
+        # close() has committed already, and a second commit while the client shuts down can abort librdkafka
+        if not self._closed:
+            try:
+                self._commit(revoked)
+            except KafkaException as e:
+                logger.warning("Commit during revoke failed, the next owner repeats the work: %s", e)
         self._forget(revoked)
 
     def _on_lost(self, consumer: Consumer, partitions: list[TopicPartition]) -> None:

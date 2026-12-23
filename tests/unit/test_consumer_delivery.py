@@ -212,7 +212,8 @@ class TestFailedCommit:
 
         assert client.commits == [{("tasks", 0): 1}, {("tasks", 1): 1}]
 
-    def test_close_survives_a_failed_commit(self) -> None:
+    def test_close_tries_a_failing_commit_once(self) -> None:
+        """A commit from the revoke callback during close can abort the process inside librdkafka."""
         client = FakeConsumerClient([_message(0)])
         consumer = event_consumer(client)
         consumer.poll()
@@ -221,6 +222,7 @@ class TestFailedCommit:
 
         consumer.close()
 
+        assert client.commit_attempts == 1
         with pytest.raises(RuntimeError, match="closed"):
             consumer.poll()
 

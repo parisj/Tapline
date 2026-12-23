@@ -133,6 +133,7 @@ class FakeConsumerClient:
         self._callbacks: dict[str, Any] = {}
         self._assigned = False
         self.commits: list[dict[tuple[str, int], int]] = []
+        self.commit_attempts = 0
         self.refuse_commits = False
         self.refused_partitions: set[int] = set()
 
@@ -153,6 +154,7 @@ class FakeConsumerClient:
 
     def commit(self, *, offsets: list[TopicPartition], asynchronous: bool) -> list[TopicPartition]:
         assert not asynchronous
+        self.commit_attempts += 1
         if self.refuse_commits:
             raise KafkaException(KafkaError(KafkaError.REBALANCE_IN_PROGRESS))
         accepted = [tp for tp in offsets if tp.partition not in self.refused_partitions]
@@ -166,7 +168,8 @@ class FakeConsumerClient:
         self._callbacks["on_lost"](self, [TopicPartition("tasks", p) for p in partitions])
 
     def close(self) -> None:
-        """Nothing to release."""
+        """Closing gives all partitions back, like the real client."""
+        self.revoke(*range(PARTITIONS))
 
 
 class _RefusedPartition:
