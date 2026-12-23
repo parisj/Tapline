@@ -149,9 +149,33 @@ class TestVerifyChainWithStoredEvents:
         assert resp.status_code == 200
         body = resp.get_json()
         # No valid events ingested -> falls through to no_events or kafka_only
-        assert body["status"] in {"no_events", "kafka_only"}
+        assert body["status"] == "unknown"  # something is stored, and it cannot be read
         # Error should be reported
         assert any("Failed to parse" in e for e in body["errors"])
+
+
+@pytest.fixture
+def no_prometheus():
+    with patch("src.visualization.routes.audit.requests"):
+        yield
+
+
+class TestWhatCannotBeVerified:
+    @pytest.mark.req("AC-UI-1.1")
+    @pytest.mark.usefixtures("no_prometheus")
+    def test_storage_outage_is_not_an_empty_history(self, client) -> None:
+        storage = MagicMock()
+        storage.list_objects.side_effect = ConnectionError
+        init_blueprint(storage)
+
+        assert client.get("/api/audit/verify").status_code == 503
+
+    @pytest.mark.req("AC-UI-1.1")
+    def test_partly_read_history_is_not_called_complete(self) -> None:
+        with patch("src.visualization.routes.audit.HashChainVerifier") as verifier:
+            verifier.return_value.verify_chain.return_value = MagicMock(valid=True, errors=[])
+
+            assert _verify_chain_status([MagicMock()], ["one object could not be read"], 0) == ("unknown", 1)
 
 
 class TestAuditStats:

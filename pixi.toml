@@ -48,11 +48,11 @@ run-flink-job = "python src/flink/jobs/submit_job.py"
 pipeline = "python -m src.app.pipeline_runner"
 run-flink-agg = "python -m src.app.flink_aggregation"
 
-test = "pytest -q --cov=src --cov-report=term-missing"
+test = "pytest -q --ignore=tests/ui --cov=src --cov-report=term-missing"
 test-unit = "pytest tests/unit -q"
 test-e2e = "pytest tests/e2e -v --timeout=300"
 test-all = "pytest tests/ -v"
-test-cov = "pytest -q --cov=src --cov-report=xml"
+test-cov = "pytest -q --ignore=tests/ui --cov=src --cov-report=xml"
 
 lint = "ruff check ."
 format = "ruff format ."
@@ -71,6 +71,20 @@ benchmark = "python -m benchmarks.load_generator"
 benchmark-kafka = "python -m benchmarks.kafka_benchmark"
 
 dashboard = "python -m src.visualization.api_server"
+demo = "python -m tools.demo"
+
+[feature.ui]
+platforms = ["linux-64"]
+
+[feature.ui.dependencies]
+nodejs = ">=22,<23"
+
+[feature.ui.pypi-dependencies]
+playwright = ">=1.50"
+
+[feature.ui.tasks]
+test-js = "node --test tests/js/*.test.js"
+test-ui = "pytest tests/ui -q"
 
 [feature.gpu]
 platforms = ["linux-64"]
@@ -97,6 +111,7 @@ test-yolo = "python -c \"from ultralytics import YOLO; print('YOLO available')\"
 
 [environments]
 default = { features = [], solve-group = "default" }
+ui = { features = ["ui"], solve-group = "default" }
 gpu = { features = ["gpu"], solve-group = "default" }
 ml = { features = ["ml"], solve-group = "default" }
 gpu-ml = { features = ["gpu", "ml"], solve-group = "default" }

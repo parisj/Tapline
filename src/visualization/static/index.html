@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>Tapline</title>
+    <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/static/css/tokens.css">
+    <link rel="stylesheet" href="/static/css/app.css">
+    <script type="module" src="/static/js/main.js"></script>
+  </head>
+  <body>
+    <a class="skip" id="skip" href="#main">Skip to content</a>
+    <header class="top">
+      <a class="brand" href="#/overview" aria-label="Tapline, overview">
+        <svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <path d="M4.5 6.5h23M16 6.5V17" stroke-width="5" stroke-linecap="square"/>
+          <circle cx="16" cy="26" r="4"/>
+        </svg>
+        <span>Tapline</span>
+      </a>
+      <nav class="pages" aria-label="Pages">
+        <a href="#/overview">Overview</a>
+        <a href="#/tasks">Tasks</a>
+        <a href="#/metrics">Metrics</a>
+        <a href="#/processors">Processors</a>
+        <a href="#/system">System</a>
+      </nav>
+      <a class="health" id="health" href="#/system" aria-live="polite">Checking services</a>
+    </header>
+    <main id="main" tabindex="-1"><p class="muted">Loading</p></main>
+    <noscript><p class="notice">The dashboard needs JavaScript.</p></noscript>
+  </body>
+</html>

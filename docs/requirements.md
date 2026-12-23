@@ -96,22 +96,22 @@ table. How to write one: [process/planner.md](process/planner.md).
 
 ### REQ-UI-1: The dashboard never invents a value
 
-- **AC-UI-1.1** A value that cannot be read is shown as unknown, never as zero. *(open: dashboard-redesign)*
-- **AC-UI-1.2** The state of each service comes from asking that service. *(open: dashboard-redesign)*
-- **AC-UI-1.3** Success rate and duration per processor come from recorded results. *(open: dashboard-redesign)*
-- **AC-UI-1.4** A metric stored by two writers is counted once. *(open: dashboard-redesign)*
+- **AC-UI-1.1** A value that cannot be read is shown as unknown, never as zero.
+- **AC-UI-1.2** The state of each service comes from asking that service.
+- **AC-UI-1.3** Success rate and duration per processor come from recorded results.
+- **AC-UI-1.4** A metric stored by two writers is counted once.
 
 ### REQ-UI-2: The interface is quick to read and easy to use
 
-- **AC-UI-2.1** Every page has its own address, and addresses from version 0.1.0 still lead to the right page. *(open: dashboard-redesign)*
-- **AC-UI-2.2** Text and controls reach a contrast of 4.5:1 in the light and the dark theme. *(open: dashboard-redesign)*
-- **AC-UI-2.3** No page scrolls sideways at 390 px. *(open: dashboard-redesign)*
-- **AC-UI-2.4** Everything can be reached and used with the keyboard. *(open: dashboard-redesign)*
+- **AC-UI-2.1** Every page has its own address, and addresses from version 0.1.0 still lead to the right page.
+- **AC-UI-2.2** Text and controls reach a contrast of 4.5:1 in the light and the dark theme.
+- **AC-UI-2.3** No page scrolls sideways at 390 px.
+- **AC-UI-2.4** Everything can be reached and used with the keyboard.
 
 ### REQ-UI-3: The dashboard is safe to open
 
-- **AC-UI-3.1** Names and content from stored data are shown as text and never run as code. *(open: dashboard-redesign)*
-- **AC-UI-3.2** The page loads nothing from other servers and allows no inline script. *(open: dashboard-redesign)*
+- **AC-UI-3.1** Names and content from stored data are shown as text and never run as code.
+- **AC-UI-3.2** The page loads nothing from other servers and allows no inline script.
 - **AC-UI-3.3** The dashboard requires a sign-in before it listens beyond the local machine. *(open: dashboard-access)*
 
 ## Operations

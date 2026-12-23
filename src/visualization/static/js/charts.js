@@ -1,0 +1,228 @@
+/** Draws charts as SVG. Each chart has a tooltip for pointer and keyboard, and the same data as a table. */
+
+import { h, svg } from "./dom.js";
+import { axis, count, number } from "./format.js";
+import { table } from "./parts.js";
+import { density, extent, linear, ticks } from "./scale.js";
+
+const HEIGHT = 240;
+const MARGIN = { top: 8, right: 20, bottom: 28, left: 48 };
+const SLOT_PER_LABEL = 72;
+
+/** Redraws when the width changes, so that text keeps its size. */
+function responsive(label, draw) {
+  const tip = h("div", { class: "tip", hidden: true });
+  const canvas = h("div");
+  const chart = h("div", { class: "chart", role: "group", "aria-label": label }, canvas, tip);
+  let width = 0;
+  new ResizeObserver(([entry]) => {
+    const next = Math.floor(entry.contentRect.width);
+    if (next === width || next === 0) return;
+    width = next;
+    canvas.replaceChildren(draw(width, pointer(chart, tip, () => width)));
+  }).observe(chart);
+  return chart;
+}
+
+function pointer(chart, tip, widthOf) {
+  return {
+    show(x, ...content) {
+      tip.replaceChildren(...content.map((part) => (part instanceof Node ? part : document.createTextNode(part))));
+      tip.hidden = false;
+      const left = Math.min(Math.max(0, x + 12), widthOf() - tip.offsetWidth);
+      tip.style.left = `${left}px`;
+    },
+    hide() {
+      tip.hidden = true;
+    },
+  };
+}
+
+function frame(width, xTicks, yTicks, x, y, formatX = axis(xTicks), formatY = axis(yTicks)) {
+  const bottom = HEIGHT - MARGIN.bottom;
+  return [
+    yTicks.map((value) => [
+      svg("line", { class: "grid", x1: MARGIN.left, x2: width - MARGIN.right, y1: y(value), y2: y(value) }),
+      svg("text", { x: MARGIN.left - 8, y: y(value) + 4, "text-anchor": "end" }, formatY(value)),
+    ]),
+    xTicks.map((value) => svg("text", { x: x(value), y: bottom + 20, "text-anchor": "middle" }, formatX(value))),
+  ];
+}
+
+const plot = (width, ...content) =>
+  svg("svg", { viewBox: `0 0 ${width} ${HEIGHT}`, height: HEIGHT, "aria-hidden": "true" }, content);
+
+const span = (width) => [MARGIN.left, width - MARGIN.right];
+const rise = [HEIGHT - MARGIN.bottom, MARGIN.top];
+
+const every = (items, width) => {
+  const step = Math.max(1, Math.ceil(items.length / (width / SLOT_PER_LABEL)));
+  return items.filter((_, i) => i % step === 0);
+};
+
+const asTable = (label, columns, rows) => h("details", { id: `table-${label}` }, h("summary", null, "Show as table"), table(label, columns, rows));
+
+/**
+ * Lines over one shared x axis.
+ * series: [{ name, style, values }], x: numbers, formatX: value -> text
+ */
+export function lines({ label, x: positions, xName, series, formatX }) {
+  const legend =
+    series.length > 1 &&
+    h(
+      "ul",
+      { class: "legend" },
+      series.map(({ name, style }) =>
+        h("li", null, svg("svg", { class: "chart", viewBox: "0 0 16 2" }, svg("line", { class: `line ${style}`, x2: 16, y1: 1, y2: 1 })), name),
+      ),
+    );
+
+  const chart = responsive(label, (width, tip) => {
+    const all = series.flatMap(({ values }) => values);
+    const yTicks = ticks(...extent([0, ...all]), 4);
+    const x = linear([positions[0], positions.at(-1)], span(width));
+    const y = linear([yTicks[0], yTicks.at(-1)], rise);
+    // A value nobody recorded breaks the line. A single value between two breaks becomes a dot.
+    const path = (values) =>
+      values.map((value, i) => (value === null ? "" : `${(values[i - 1] ?? null) === null ? "M" : "L"}${x(positions[i])} ${y(value)}h0`)).join("");
+    const cursor = svg("line", { class: "cursor", y1: MARGIN.top, y2: rise[0], visibility: "hidden" });
+
+    let index = positions.length - 1;
+    const point = (next) => {
+      index = Math.min(positions.length - 1, Math.max(0, next));
+      const at = x(positions[index]);
+      cursor.setAttribute("x1", at);
+      cursor.setAttribute("x2", at);
+      cursor.setAttribute("visibility", "visible");
+      const readings = series.flatMap(({ name, values }) => [h("strong", null, number(values[index])), ` ${name}`, h("br")]);
+      tip.show(at, ...readings, formatX(positions[index]));
+    };
+    const leave = () => {
+      cursor.setAttribute("visibility", "hidden");
+      tip.hide();
+    };
+    const step = (positions.length - 1) / (width - MARGIN.left - MARGIN.right);
+
+    const drawing = plot(
+      width,
+      frame(width, every(positions, width), yTicks, x, y, formatX),
+      series.map(({ style, values }) => svg("path", { class: `line ${style}`, d: path(values) })),
+      cursor,
+    );
+    return h(
+      "div",
+      {
+        role: "img",
+        tabindex: "0",
+        "aria-label": `${label}. Use the arrow keys to read values.`,
+        onpointermove: (event) => point(Math.round((event.offsetX - MARGIN.left) * step)),
+        onpointerleave: leave,
+        onfocus: () => point(index),
+        onblur: leave,
+        onkeydown: (event) => {
+          const move = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+          if (!move) return;
+          event.preventDefault();
+          point(index + move);
+        },
+      },
+      drawing,
+    );
+  });
+
+  const columns = [
+    { name: xName, cell: (i) => formatX(positions[i]) },
+    ...series.map(({ name, values }) => ({ name, num: true, cell: (i) => number(values[i]) })),
+  ];
+  return h("figure", null, legend, chart, asTable(label, columns, [...positions.keys()]));
+}
+
+/** Columns for a histogram or for categories. */
+export function bars({ label, labels, values, xName, formatX = String }) {
+  const chart = responsive(label, (width, tip) => {
+    const yTicks = ticks(0, extent(values)[1], 4);
+    const y = linear([0, yTicks.at(-1)], rise);
+    const slot = (width - MARGIN.left - MARGIN.right) / values.length;
+    const thick = Math.min(slot - 2, 48);
+    const center = (i) => MARGIN.left + slot * (i + 0.5);
+    const column = (value, i) => {
+      const top = y(value);
+      const left = center(i) - thick / 2;
+      const round = Math.min(4, thick / 2, rise[0] - top);
+      return `M${left} ${rise[0]}V${top + round}q0 ${-round} ${round} ${-round}h${thick - 2 * round}q${round} 0 ${round} ${round}V${rise[0]}Z`;
+    };
+    const show = (i) => tip.show(center(i), h("strong", null, count(values[i])), ` at ${formatX(labels[i])}`);
+    return plot(
+      width,
+      frame(width, every([...labels.keys()], width), yTicks, center, y, (i) => formatX(labels[i]), count),
+      values.map((value, i) => [
+        svg("rect", { class: "hit", x: center(i) - slot / 2, y: MARGIN.top, width: slot, height: rise[0] - MARGIN.top, onpointerenter: () => show(i), onpointerleave: tip.hide }),
+        svg("path", { class: "bar", d: column(value, i), onpointerenter: () => show(i), onpointerleave: tip.hide }),
+      ]),
+      svg("line", { class: "axis", x1: MARGIN.left, x2: width - MARGIN.right, y1: rise[0], y2: rise[0] }),
+    );
+  });
+  const columns = [
+    { name: xName, cell: (i) => formatX(labels[i]) },
+    { name: "Count", num: true, cell: (i) => count(values[i]) },
+  ];
+  return h("figure", null, chart, asTable(label, columns, [...labels.keys()]));
+}
+
+/** Points, and optionally the outline of their spread. */
+export function scatter({ label, points, outline, note }) {
+  const chart = responsive(label, (width, tip) => {
+    const all = outline ? [...points, ...outline] : points;
+    const bounds = (side) => extent(all.map((point) => point[side]));
+    const xTicks = ticks(...bounds(0), Math.floor(width / 120));
+    const yTicks = ticks(...bounds(1), 4);
+    const x = linear([xTicks[0], xTicks.at(-1)], span(width));
+    const y = linear([yTicks[0], yTicks.at(-1)], rise);
+    const show = ([px, py]) => () => tip.show(x(px), h("strong", null, `${number(px)}, ${number(py)}`));
+    return plot(
+      width,
+      frame(width, xTicks, yTicks, x, y),
+      points.map((point) => svg("circle", { class: "dot", cx: x(point[0]), cy: y(point[1]), r: 4, onpointerenter: show(point), onpointerleave: tip.hide })),
+      outline && svg("path", { class: "outline", d: `M${outline.map(([px, py]) => `${x(px)} ${y(py)}`).join("L")}` }),
+    );
+  });
+  const columns = ["x", "y"].map((name, side) => ({ name, num: true, cell: (point) => number(point[side]) }));
+  return h("figure", null, chart, outline && h("p", { class: "small muted" }, note), asTable(label, columns, points));
+}
+
+/** Counts on a grid: the darker, the more. */
+export function heatmap({ label, rows, x: xEdges, y: yEdges }) {
+  const [, max] = extent(rows.flat());
+  const chart = responsive(label, (width, tip) => {
+    const xTicks = ticks(xEdges[0], xEdges.at(-1), Math.floor(width / 120)).filter((t) => t >= xEdges[0] && t <= xEdges.at(-1));
+    const yTicks = ticks(yEdges[0], yEdges.at(-1), 4).filter((t) => t >= yEdges[0] && t <= yEdges.at(-1));
+    const x = linear([xEdges[0], xEdges.at(-1)], span(width));
+    const y = linear([yEdges[0], yEdges.at(-1)], rise);
+    const cellWidth = (width - MARGIN.left - MARGIN.right) / rows[0].length;
+    const cellHeight = (rise[0] - rise[1]) / rows.length;
+    const cells = rows.flatMap((row, r) =>
+      row.map((value, c) => {
+        if (value <= 0) return null;
+        const left = MARGIN.left + c * cellWidth;
+        return svg("rect", {
+          class: "cell",
+          x: left,
+          y: rise[0] - (r + 1) * cellHeight,
+          width: cellWidth,
+          height: cellHeight,
+          "fill-opacity": density(value, max),
+          onpointerenter: () => tip.show(left, h("strong", null, number(value))),
+          onpointerleave: tip.hide,
+        });
+      }),
+    );
+    return plot(width, frame(width, xTicks, yTicks, x, y), cells);
+  });
+  const filled = rows.flatMap((row, r) => row.map((value, c) => ({ value, r, c }))).filter(({ value }) => value > 0);
+  const columns = [
+    { name: "x from", num: true, cell: ({ c }) => number(xEdges[c]) },
+    { name: "y from", num: true, cell: ({ r }) => number(yEdges[r]) },
+    { name: "Count", num: true, cell: ({ value }) => number(value) },
+  ];
+  return h("figure", null, chart, h("p", { class: "small muted" }, `Darker means more. Highest: ${number(max)}`), asTable(label, columns, filled));
+}

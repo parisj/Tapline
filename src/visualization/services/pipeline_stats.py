@@ -1,0 +1,181 @@
+"""Pipeline figures for the dashboard, read from Prometheus.
+
+Every figure is either measured or ``None``. ``None`` means unknown and must never be shown as zero.
+"""
+
+from __future__ import annotations
+
+import math
+import time
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Protocol
+
+if TYPE_CHECKING:
+    from src.visualization.services.prometheus_service import PrometheusQueryResult
+
+_HEARTBEAT = "tapline_pipeline_up"
+_COMPLETED = "tapline_tasks_completed_total"
+_FAILED = "tapline_tasks_failed_total"
+_DURATION_SUM = "tapline_task_duration_seconds_sum"
+_DURATION_COUNT = "tapline_task_duration_seconds_count"
+
+_SERIES_STEPS = 60
+_MIN_STEP_SECONDS = 60
+
+
+class Prometheus(Protocol):
+    """The part of the Prometheus service this module needs."""
+
+    def query(self, promql: str) -> PrometheusQueryResult: ...
+
+    def query_range(self, promql: str, start: str, end: str, step: str = "60") -> PrometheusQueryResult: ...
+
+
+@dataclass(frozen=True)
+class ProcessorStats:
+    """Recorded results of one processor."""
+
+    completed: int | None
+    failed: int | None
+    duration_ms: float | None
+
+    @property
+    def success_rate(self) -> float | None:
+        """Share of finished tasks that completed, or None when nothing finished."""
+        return _success_rate(self.completed, self.failed)
+
+
+def count_in_window(metric: str, seconds: int) -> str:
+    """PromQL for how much a counter grew in the window, per series.
+
+    ``increase`` ignores the value a series is born with. A counter with an ``error_type`` label is born with its
+    first failure, so that failure would never be seen. The first value is therefore added for series born in the
+    window. A series only counts as born when the pipeline was already seen without it, or started in the window.
+    Otherwise Prometheus missed the beginning, and the first value holds an unknown amount of history.
+    """
+    grown = f"increase({metric}[{seconds}s])"
+    seen_before = f"{_HEARTBEAT} offset {seconds}s"
+    started_in_window = f"process_start_time_seconds > time() - {seconds}"
+    born = (
+        f"((min_over_time({metric}[{seconds}s]) unless {metric} offset {seconds}s)"
+        f" and on (instance, job) ({seen_before} or {started_in_window}))"
+    )
+    # With a single sample in the window there is no increase yet, only the first value.
+    return f"(({grown} + {born}) or {born} or {grown})"
+
+
+class PipelineStats:
+    """Answers how many tasks ran, how many failed and how long they took."""
+
+    def __init__(self, prometheus: Prometheus) -> None:
+        self._prometheus = prometheus
+
+    def overview(self, seconds: int, now: float | None = None) -> dict[str, Any]:
+        """Return the figures and the time series for the last ``seconds``."""
+        reason = self._reason_for_no_data(seconds)
+        if reason:
+            stats, series = ProcessorStats(None, None, None), []
+        else:
+            stats = self._total(seconds)
+            series = self._series(seconds, time.time() if now is None else now)
+        return {
+            "available": reason is None,
+            "reason": reason,
+            "completed": stats.completed,
+            "failed": stats.failed,
+            "success_rate": stats.success_rate,
+            "duration_ms": stats.duration_ms,
+            "series": series,
+        }
+
+    def by_processor(self, seconds: int) -> dict[str, ProcessorStats] | None:
+        """Return the figures per processor name, or None when they are unknown."""
+        if self._reason_for_no_data(seconds):
+            return None
+        completed, failed, duration_sum, duration_count = (
+            self._grouped(metric, seconds) for metric in (_COMPLETED, _FAILED, _DURATION_SUM, _DURATION_COUNT)
+        )
+        if completed is None or failed is None or duration_sum is None or duration_count is None:
+            return None
+        return {
+            name: ProcessorStats(
+                completed=_whole(completed.get(name, 0.0)),
+                failed=_whole(failed.get(name, 0.0)),
+                duration_ms=_mean_ms(duration_sum.get(name), duration_count.get(name)),
+            )
+            for name in completed.keys() | failed.keys()
+        }
+
+    def _reason_for_no_data(self, seconds: int) -> str | None:
+        rows = self._rows(self._prometheus.query(f"count_over_time({_HEARTBEAT}[{seconds}s])"))
+        if rows is None:
+            return "prometheus_unreachable"
+        return None if rows else "no_pipeline_data"
+
+    def _total(self, seconds: int) -> ProcessorStats:
+        return ProcessorStats(
+            completed=_whole(self._sum(_COMPLETED, seconds, empty=0.0)),
+            failed=_whole(self._sum(_FAILED, seconds, empty=0.0)),
+            duration_ms=_mean_ms(self._sum(_DURATION_SUM, seconds), self._sum(_DURATION_COUNT, seconds)),
+        )
+
+    def _sum(self, metric: str, seconds: int, empty: float | None = None) -> float | None:
+        rows = self._rows(self._prometheus.query(f"sum({count_in_window(metric, seconds)})"))
+        if rows is None:
+            return None
+        return _number(rows[0]["value"][1]) if rows else empty
+
+    def _grouped(self, metric: str, seconds: int) -> dict[str, float | None] | None:
+        promql = f"sum by (processor_name) ({count_in_window(metric, seconds)})"
+        rows = self._rows(self._prometheus.query(promql))
+        if rows is None:
+            return None
+        return {row["metric"].get("processor_name", "unknown"): _number(row["value"][1]) for row in rows}
+
+    def _series(self, seconds: int, now: float) -> list[dict[str, float | None]]:
+        """Return tasks per minute for every step. A step nobody reported on is None and not zero."""
+        step = max(_MIN_STEP_SECONDS, seconds // _SERIES_STEPS)
+        end = int(now)
+        completed = self._per_minute(_COMPLETED, seconds, step, end)
+        failed = self._per_minute(_FAILED, seconds, step, end)
+        return [
+            {"time": at, "completed": completed.get(at), "failed": failed.get(at)}
+            for at in range(end - seconds, end + 1, step)
+        ]
+
+    def _per_minute(self, metric: str, seconds: int, step: int, now: int) -> dict[float, float]:
+        reporting = f"0 * max(present_over_time({_HEARTBEAT}[{step}s]))"
+        promql = f"sum({count_in_window(metric, step)}) or {reporting}"
+        rows = self._rows(self._prometheus.query_range(promql, str(now - seconds), str(now), str(step)))
+        if not rows:
+            return {}
+        numbers = ((at, _number(value)) for at, value in rows[0]["values"])
+        return {at: value * 60 / step for at, value in numbers if value is not None}
+
+    @staticmethod
+    def _rows(result: PrometheusQueryResult) -> list[dict[str, Any]] | None:
+        if not result.success or result.data.get("status") != "success":
+            return None
+        rows: list[dict[str, Any]] = result.data["data"]["result"]
+        return rows
+
+
+def _number(text: str) -> float | None:
+    value = float(text)
+    return value if math.isfinite(value) else None
+
+
+def _whole(value: float | None) -> int | None:
+    return None if value is None else round(value)
+
+
+def _mean_ms(total_seconds: float | None, count: float | None) -> float | None:
+    if total_seconds is None or not count:
+        return None
+    return total_seconds / count * 1000
+
+
+def _success_rate(completed: int | None, failed: int | None) -> float | None:
+    if completed is None or failed is None or completed + failed == 0:
+        return None
+    return completed / (completed + failed)

@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from src.domain.evaluation import mask_to_kind_names
+from src.visualization import api_server
 from src.visualization.api_server import app
 from src.visualization.constants import ALLOWED_BUCKETS, MAX_TIME_RANGE_MINUTES
 
@@ -75,8 +76,57 @@ class TestDashboardRoutes:
     def test_serve_dashboard(self, client) -> None:
         response = client.get("/")
 
-        # Should return HTML (or 404 if file doesn't exist in test env)
-        assert response.status_code in [200, 404]
+        assert response.status_code == 200
+        assert b"<title>Tapline</title>" in response.data
+
+
+class TestStartup:
+    def test_storage_is_retried_until_it_answers(self) -> None:
+        connect = MagicMock(side_effect=[ConnectionError, ConnectionError, None])
+        waits: list[float] = []
+
+        api_server.keep_trying(connect, waits.append)
+
+        assert connect.call_count == 3
+        assert waits == [10.0, 10.0]
+
+
+class TestJson:
+    def test_stored_documents_keep_their_order(self) -> None:
+        with app.app_context():
+            assert app.json.dumps({"b": 1, "a": 2}) == '{"b": 1, "a": 2}'
+
+    @pytest.mark.req("AC-UI-1.1")
+    def test_one_value_that_is_not_finite_does_not_break_the_answer(self) -> None:
+        with app.app_context():
+            assert app.json.dumps({"a": [float("nan"), 1.5], "b": (float("inf"),)}) == '{"a": [null, 1.5], "b": [null]}'
+
+
+class TestChecks:
+    @pytest.mark.req("AC-UI-1.2")
+    def test_every_service_is_asked_with_its_own_check(self) -> None:
+        names = {"Pipeline": "check_pipeline", "Kafka": "check_kafka", "MinIO": "check_minio"}
+        names["Prometheus"] = "check_prometheus"
+        for name, function in names.items():
+            with patch.object(api_server, function, return_value=("up", function)) as asked:
+                checks = api_server.build_checks(MagicMock(), MagicMock(), MagicMock(security_protocol="PLAINTEXT"), {})
+                assert {check.name: check for check in checks}[name].ask() == ("up", function)
+                asked.assert_called_once()
+
+
+class TestLinks:
+    def test_links_come_from_the_configuration(self, tmp_path) -> None:
+        config = tmp_path / "dashboard.toml"
+        config.write_text('[links]\nkafka = "https://kafka.example"\nminio = ""\n')
+
+        assert api_server.load_links(config) == {"kafka": "https://kafka.example"}
+
+    def test_link_must_be_a_web_address(self, tmp_path) -> None:
+        config = tmp_path / "dashboard.toml"
+        config.write_text('[links]\nkafka = "javascript:alert(1)"\n')
+
+        with pytest.raises(ValueError, match="kafka"):
+            api_server.load_links(config)
 
 
 class TestPrometheusEndpoints:

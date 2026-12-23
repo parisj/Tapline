@@ -97,9 +97,9 @@ The aggregation and the collector of raw values (`src/app/metric_values_collecto
 
 Flask-based REST API and dashboard.
 
-- Auto-discovers metrics from MinIO
-- On-demand artifact computation
-- Prometheus integration
+- Task figures come from Prometheus, stored results from MinIO
+- A value that cannot be read is `null` in the API and a dash on the page
+- The page is plain ES modules in `static/js`: see [design-system.md](design-system.md)
 
 ## Data Flow
 

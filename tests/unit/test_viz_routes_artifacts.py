@@ -7,7 +7,8 @@ from unittest.mock import MagicMock
 
 import pytest
 from flask import Flask
-from minio.error import S3Error
+from minio.error import S3Error, ServerError
+from urllib3.exceptions import MaxRetryError
 
 from src.visualization.routes import artifacts as artifacts_module
 from src.visualization.routes.artifacts import (
@@ -132,6 +133,39 @@ class TestGetArtifactSuccess:
         assert resp.content_type == "image/png"
         assert resp.data == b"\x89PNGdata"
 
+    @pytest.mark.req("AC-UI-3.1")
+    def test_stored_html_is_downloaded_and_never_opened(self, client) -> None:
+        storage = MagicMock()
+        storage.get_object_info.return_value = {"content_type": "text/html", "metadata": {}}
+        storage.retrieve_by_key.return_value = b"<script>alert(1)</script>"
+        init_blueprint(storage, MagicMock(), MagicMock())
+
+        resp = client.get("/api/artifact/artifacts/ab/cd/hash?raw=true")
+
+        assert resp.headers["Content-Disposition"] == "attachment; filename=hash"
+        assert resp.headers["Content-Security-Policy"] == "sandbox"
+
+    def test_download_has_the_stored_name(self, client) -> None:
+        storage = MagicMock()
+        storage.get_object_info.return_value = {
+            "content_type": "image/png",
+            "metadata": {"x-amz-meta-name": 'a "b".png'},
+        }
+        storage.retrieve_by_key.return_value = b"data"
+        init_blueprint(storage, MagicMock(), MagicMock())
+
+        resp = client.get("/api/artifact/artifacts/ab/cd/hash?raw=true")
+
+        assert resp.headers["Content-Disposition"] == 'attachment; filename="a \\"b\\".png"'
+
+    @pytest.mark.parametrize("error", [MaxRetryError(None, "/"), ConnectionError(), ServerError("down", 503)])
+    def test_storage_outage_is_told_apart_from_our_own_fault(self, client, error: Exception) -> None:
+        discovery = MagicMock()
+        discovery.list_recent_tasks.side_effect = error
+        init_blueprint(MagicMock(), discovery, MagicMock())
+
+        assert client.get("/api/tasks").status_code == 503
+
     def test_returns_500_when_storage_raises(self, client) -> None:
         storage = MagicMock()
         storage.get_object_info.side_effect = RuntimeError("boom")
@@ -149,6 +183,7 @@ class TestListTasks:
 
     def test_returns_task_list(self, client) -> None:
         discovery = MagicMock()
+        discovery.tasks_are_complete = True
         discovery.list_recent_tasks.return_value = [
             {"task_id": "t1", "processor_name": "p"},
         ]
@@ -162,6 +197,7 @@ class TestListTasks:
 
     def test_passes_processor_filter(self, client) -> None:
         discovery = MagicMock()
+        discovery.tasks_are_complete = True
         discovery.list_recent_tasks.return_value = []
         init_blueprint(None, discovery, None)
 
@@ -172,6 +208,7 @@ class TestListTasks:
 
     def test_clamps_limit_to_max(self, client) -> None:
         discovery = MagicMock()
+        discovery.tasks_are_complete = True
         discovery.list_recent_tasks.return_value = []
         init_blueprint(None, discovery, None)
 
@@ -181,6 +218,7 @@ class TestListTasks:
 
     def test_invalid_limit_falls_back_to_default(self, client) -> None:
         discovery = MagicMock()
+        discovery.tasks_are_complete = True
         discovery.list_recent_tasks.return_value = []
         init_blueprint(None, discovery, None)
 
@@ -190,6 +228,7 @@ class TestListTasks:
 
     def test_negative_limit_falls_back_to_default(self, client) -> None:
         discovery = MagicMock()
+        discovery.tasks_are_complete = True
         discovery.list_recent_tasks.return_value = []
         init_blueprint(None, discovery, None)
 
@@ -199,6 +238,7 @@ class TestListTasks:
 
     def test_negative_offset_clamped_to_zero(self, client) -> None:
         discovery = MagicMock()
+        discovery.tasks_are_complete = True
         discovery.list_recent_tasks.return_value = []
         init_blueprint(None, discovery, None)
 
@@ -335,6 +375,7 @@ class TestListProcessors:
 
     def test_collects_unique_processors(self, client) -> None:
         discovery = MagicMock()
+        discovery.tasks_are_complete = True
         discovery.list_recent_tasks.return_value = [
             {"processor_name": "p1", "processor_version": "1"},
             {"processor_name": "p1", "processor_version": "1"},

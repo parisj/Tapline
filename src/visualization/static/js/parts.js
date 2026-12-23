@@ -1,0 +1,74 @@
+/** The building blocks shared by the pages. */
+
+import { h } from "./dom.js";
+import { ago } from "./format.js";
+import { address } from "./router.js";
+
+export const heading = (title, ...rest) => h("div", { class: "head" }, h("h1", { tabindex: "-1" }, title), rest);
+
+export const notice = (text) => h("p", { class: "notice", role: "status" }, text);
+
+export const empty = (text) => h("p", { class: "empty" }, text);
+
+export const loading = () => h("p", { class: "empty" }, "Loading");
+
+/** A time that stays current without drawing the page again: see refreshTimes. */
+export const when = (time) => h("time", { datetime: time }, ago(time));
+
+export function refreshTimes(root) {
+  for (const element of root.querySelectorAll("time")) element.textContent = ago(element.getAttribute("datetime"));
+}
+
+export const link = (page, params, ...content) => h("a", { href: address(page, params) }, content);
+
+/** Links of which one is chosen, such as a time range. */
+export function choice(label, options, chosen, hrefOf) {
+  return h(
+    "nav",
+    { class: "choice", "aria-label": label },
+    options.map(([value, text]) => h("a", { href: hrefOf(value), "aria-current": value === chosen && "true" }, text)),
+  );
+}
+
+export function select(id, label, options, chosen, onchoose) {
+  return h(
+    "label",
+    { for: id },
+    label,
+    h(
+      "select",
+      { id, onchange: (event) => onchoose(event.target.value) },
+      // An address can name something that no longer exists. Show it, so that the filter explains the empty list.
+      (options.some(([value]) => value === chosen) ? options : [...options, [chosen, chosen]]).map(([value, text]) => h("option", { value, selected: value === chosen }, text)),
+    ),
+  );
+}
+
+/** Named numbers: [[name, text, class?], ...] */
+export const figures = (items, kind = "") =>
+  h(
+    "dl",
+    { class: `figures ${kind}` },
+    items.map(([name, value, style]) => h("div", null, h("dt", null, name), h("dd", { class: style }, value))),
+  );
+
+/** columns: [{ name, cell(row), num?, wide? }]. A wide column is left out on narrow screens. */
+export function table(label, columns, rows) {
+  const style = ({ num, wide }) => [num && "num", wide && "wide"].filter(Boolean).join(" ") || null;
+  return h(
+    "div",
+    { class: "scroll", role: "region", "aria-label": label, tabindex: "0" },
+    h(
+      "table",
+      null,
+      h("thead", null, h("tr", null, columns.map((column) => h("th", { scope: "col", class: style(column) }, column.name)))),
+      h("tbody", null, rows.map((row) => h("tr", null, columns.map((column) => h("td", { class: style(column) }, column.cell(row)))))),
+    ),
+  );
+}
+
+/** Why figures are missing. The keys come from the server. */
+export const MISSING = {
+  prometheus_unreachable: "Prometheus does not answer, so the figures are unknown.",
+  no_pipeline_data: "The pipeline has not reported in this period, so the figures are unknown.",
+};

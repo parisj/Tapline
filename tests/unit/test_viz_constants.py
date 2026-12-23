@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 
+import pytest
+
 from src.visualization import constants
 
 
@@ -101,24 +103,13 @@ class TestValidateMetricName:
     def test_accepts_letters_and_digits(self) -> None:
         assert constants.validate_metric_name("metric123") is True
 
-    def test_rejects_leading_digit(self) -> None:
-        assert constants.validate_metric_name("1metric") is False
+    @pytest.mark.parametrize("name", ["f1-score", "1st", "metric/path", "a b", "größe", "a" * 200])
+    def test_accepts_what_processors_choose(self, name: str) -> None:
+        assert constants.validate_metric_name(name) is True
 
-    def test_rejects_hyphen(self) -> None:
-        assert constants.validate_metric_name("my-metric") is False
-
-    def test_rejects_empty_string(self) -> None:
-        assert constants.validate_metric_name("") is False
-
-    def test_rejects_too_long(self) -> None:
-        assert constants.validate_metric_name("a" * 65) is False
-
-    def test_accepts_max_length(self) -> None:
-        assert constants.validate_metric_name("a" + "b" * 63) is True
-
-    def test_rejects_special_chars(self) -> None:
-        assert constants.validate_metric_name("metric/path") is False
-        assert constants.validate_metric_name("metric.name") is False
+    @pytest.mark.parametrize("name", ["", "a" * 201, "a\nb", "a\x00"])
+    def test_rejects_empty_long_and_control_characters(self, name: str) -> None:
+        assert constants.validate_metric_name(name) is False
 
 
 class TestValidateAlgorithmName:

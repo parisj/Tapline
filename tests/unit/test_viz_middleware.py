@@ -112,11 +112,16 @@ class TestRegisterMiddlewareSecurityHeaders:
         resp = client.get("/api/ping")
         assert "geolocation=()" in resp.headers["Permissions-Policy"]
 
-    def test_csp_header_contains_default_src(self, client) -> None:
-        resp = client.get("/api/ping")
-        csp = resp.headers["Content-Security-Policy"]
-        assert "default-src 'self'" in csp
-        assert "cdn.plot.ly" in csp
+    @pytest.mark.req("AC-UI-3.2")
+    def test_only_own_files_are_loaded_and_inline_script_is_blocked(self, client) -> None:
+        policy = client.get("/api/ping").headers["Content-Security-Policy"]
+        directives = dict(part.strip().split(" ", 1) for part in policy.split(";"))
+
+        assert directives["default-src"] == "'self'"
+        assert directives["script-src"] == "'self'"
+        assert directives["style-src"] == "'self'"
+        assert "unsafe" not in policy
+        assert "http" not in policy
 
 
 class TestRegisterMiddlewareCacheHeaders:

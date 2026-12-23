@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 from unittest.mock import MagicMock
+from urllib.parse import quote
 
 import pytest
 from flask import Flask
 
+from src.visualization.constants import MINIO_MAX_OBJECTS
+from src.visualization.discovery import MetricInfo
 from src.visualization.routes.metrics import (
     _parse_time_range,
     init_blueprint,
     metrics_bp,
 )
+from src.visualization.services import ArtifactComputer
 
 
 @pytest.fixture
@@ -187,7 +191,7 @@ class TestGetMetrics:
 class TestGetMetricData:
     def test_invalid_name_returns_400(self, client) -> None:
         # No init needed - validation happens first
-        resp = client.get("/api/metrics/1bad/data")
+        resp = client.get(f"/api/metrics/{'a' * 201}/data")
         assert resp.status_code == 400
 
     def test_503_when_discovery_none(self, client) -> None:
@@ -249,17 +253,70 @@ class TestBuckets:
         assert first["object_count"] == 2
         assert first["total_size_bytes"] == 300
 
-    def test_failed_bucket_listing_falls_back(self, client) -> None:
+    @pytest.mark.req("AC-UI-1.1")
+    def test_bucket_that_cannot_be_listed_is_unknown_not_empty(self, client) -> None:
         storage = MagicMock()
         storage.list_objects.side_effect = RuntimeError("err")
         init_blueprint(storage, None, None)
 
-        body = client.get("/api/buckets").get_json()
-        # All buckets should have error key and zero counts
-        for b in body["buckets"]:
-            assert b["object_count"] == 0
-            assert b["total_size_bytes"] == 0
-            assert "error" in b
+        for bucket in client.get("/api/buckets").get_json()["buckets"]:
+            assert bucket["object_count"] is None
+            assert bucket["total_size_bytes"] is None
+            assert "error" in bucket
+
+    @pytest.mark.req("AC-UI-1.1")
+    def test_count_that_hits_the_listing_limit_is_marked(self, client) -> None:
+        storage = MagicMock()
+        storage.list_objects.side_effect = lambda _bucket, limit: [{"size": 1}] * limit
+        init_blueprint(storage, None, None)
+
+        bucket = client.get("/api/buckets").get_json()["buckets"][0]
+
+        assert bucket["truncated"] is True
+        assert bucket["object_count"] == MINIO_MAX_OBJECTS
+
+
+class TestStatisticsFromValues:
+    def _get(self, client, values: list, summary: dict | None = None) -> dict:
+        metric = MetricInfo("m", "p", "1", 1, summary=summary or {})
+        discovery = MagicMock()
+        discovery.discover_metrics_from_minio.return_value = [metric]
+        discovery.get_metric_artifact.return_value = None
+        discovery.get_metric_values_with_meta.return_value = {"values": values, "aggregation_mask": 1, "meta": None}
+        init_blueprint(None, discovery, ArtifactComputer())
+        return client.get("/api/metrics/m/data").get_json()
+
+    def test_spread_is_computed_from_the_raw_values(self, client) -> None:
+        body = self._get(client, [1, 2, 3, 4, 10])
+
+        assert body["median"] == 3
+        assert body["p95"] == pytest.approx(8.8)  # 4 + 0.8 * (10 - 4)
+        assert body["std"] == pytest.approx(3.5355339)  # sample: sqrt(50 / 4)
+
+    @pytest.mark.req("AC-UI-1.1")
+    def test_spread_is_unknown_without_numbers(self, client) -> None:
+        body = self._get(client, [True, "a", {"x": 1, "y": 2}])
+
+        assert body["median"] is None
+        assert body["std"] is None
+
+    def test_one_value_has_no_spread(self, client) -> None:
+        body = self._get(client, [4])
+
+        assert (body["median"], body["std"]) == (4, None)
+
+    @pytest.mark.parametrize("name", ["f1-score", "map/50", "größe"])
+    def test_any_stored_name_can_be_opened(self, client, name: str) -> None:
+        discovery = MagicMock()
+        discovery.discover_metrics_from_minio.return_value = []
+        init_blueprint(None, discovery, None)
+
+        body = client.get(f"/api/metrics/{quote(name, safe='')}/data").get_json()
+
+        assert body["metric_name"] == name
+
+    def test_mean_of_zero_is_a_value(self, client) -> None:
+        assert self._get(client, [0, 0], {"count": 2, "sum": 0, "avg": 0.0})["avg"] == 0.0
 
 
 class TestClearCache:
