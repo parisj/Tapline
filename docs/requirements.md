@@ -64,8 +64,8 @@ table. How to write one: [process/planner.md](process/planner.md).
 
 ### REQ-AGG-2: The statistics are right
 
-- **AC-AGG-2.1** Percentiles and standard deviation match NumPy's `percentile` and `std(ddof=1)`. *(open: aggregation-delivery)*
-- **AC-AGG-2.2** Values that are not finite are left out, counted, and never written as invalid JSON. *(open: aggregation-delivery)*
+- **AC-AGG-2.1** Percentiles and standard deviation match NumPy's `percentile` and `std(ddof=1)`.
+- **AC-AGG-2.2** Values that are not finite are left out, counted, and never written as invalid JSON.
 
 ## Storage
 

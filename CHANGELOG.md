@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Aggregation, storage and configuration
 
+- Percentiles and standard deviation match NumPy's `percentile` and `std(ddof=1)`; before, p95 of 1 to 100 was 96 and the deviation was too small for few values
+- NaN and infinite values are left out of an aggregate and counted in `summary.non_finite_count`; before, one of them made the stored document invalid JSON
 - Storing an object is repeated after a network error; a permanent error such as `AccessDenied` fails at once
 - `KAFKA_BOOTSTRAP_SERVERS`, `KAFKA_SASL_USERNAME` and `KAFKA_SASL_PASSWORD` override `kafka.toml`; passwords no longer appear when the Kafka configuration is printed
 

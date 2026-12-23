@@ -31,8 +31,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
 from dotenv import load_dotenv
 
+from src.app.finite import is_finite, non_finite_to_none
 from src.domain.events import EventType
 from src.flink.config import FlinkConfig, load_flink_config
 from src.observability.config import load_observability_config
@@ -49,12 +51,12 @@ from src.streaming.producer import EventProducer
 from src.utils.logging import configure_logging, get_logger
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from types import FrameType
 
 logger = get_logger("pipeline.app.flink_aggregation")
 
 # Constants
-_MIN_VALUES_FOR_STD = 2
 _LOG_INTERVAL_SEC = 30.0
 
 
@@ -71,7 +73,8 @@ class MetricAggregate:
     metric_name: str
     aggregation_mask: int
     meta: dict[str, Any] | None = None
-    values: list[Any] = field(default_factory=list)  # Can be float, bool, dict, etc.
+    values: list[Any] = field(default_factory=list)  # Can be float, bool, dict, etc. All numbers are finite.
+    non_finite_count: int = 0  # Measurements left out because they hold NaN, infinity or a number beyond float
 
     @property
     def count(self) -> int:
@@ -88,7 +91,7 @@ class MetricAggregate:
         return [
             {"x": float(v["x"]), "y": float(v["y"])}
             for v in self.values
-            if isinstance(v, dict) and "x" in v and "y" in v
+            if isinstance(v, dict) and all(isinstance(v.get(axis), (int, float)) for axis in ("x", "y"))
         ]
 
     @property
@@ -96,38 +99,10 @@ class MetricAggregate:
         """Check if this aggregate contains 2D point data."""
         return len(self.point_values) > 0
 
-    @property
-    def sum(self) -> float:
-        nums = self.numeric_values
-        return sum(nums) if nums else 0.0
-
-    @property
-    def mean(self) -> float:
-        nums = self.numeric_values
-        return self.sum / len(nums) if nums else 0.0
-
-    @property
-    def min(self) -> float | None:
-        nums = self.numeric_values
-        return min(nums) if nums else None
-
-    @property
-    def max(self) -> float | None:
-        nums = self.numeric_values
-        return max(nums) if nums else None
-
-    @property
-    def std(self) -> float:
-        nums = self.numeric_values
-        if len(nums) < _MIN_VALUES_FOR_STD:
-            return 0.0
-        mean = self.mean
-        variance = sum((v - mean) ** 2 for v in nums) / len(nums)
-        return float(variance**0.5)
-
     def to_summary(self) -> dict[str, Any]:
         """Generate summary statistics.
 
+        `count` covers the values in the document, `non_finite_count` those left out.
         Includes numeric stats and 2D point stats when applicable.
         """
         nums = self.numeric_values
@@ -136,47 +111,53 @@ class MetricAggregate:
         summary: dict[str, Any] = {
             "count": self.count,
             "numeric_count": len(nums),
-            "sum": self.sum,
-            "mean": self.mean,
-            "std": self.std,
-            "min": self.min,
-            "max": self.max,
-            "median": self._median(),
-            "p95": self._percentile(95),
-            "p99": self._percentile(99),
+            "non_finite_count": self.non_finite_count,
+            **summarize(nums),
         }
 
         # Add 2D point summary if we have point data
         if points:
-            xs = [p["x"] for p in points]
-            ys = [p["y"] for p in points]
             summary["point_count"] = len(points)
-            summary["x_mean"] = sum(xs) / len(xs) if xs else None
-            summary["y_mean"] = sum(ys) / len(ys) if ys else None
-            summary["x_min"] = min(xs) if xs else None
-            summary["x_max"] = max(xs) if xs else None
-            summary["y_min"] = min(ys) if ys else None
-            summary["y_max"] = max(ys) if ys else None
+            for axis in ("x", "y"):
+                axis_summary = summarize([point[axis] for point in points])
+                for statistic in ("mean", "min", "max"):
+                    summary[f"{axis}_{statistic}"] = axis_summary[statistic]
 
         return summary
 
-    def _median(self) -> float | None:
-        nums = self.numeric_values
-        if not nums:
-            return None
-        sorted_vals = sorted(nums)
-        mid = len(sorted_vals) // 2
-        if len(sorted_vals) % 2 == 0:
-            return (sorted_vals[mid - 1] + sorted_vals[mid]) / 2
-        return sorted_vals[mid]
 
-    def _percentile(self, p: int) -> float | None:
-        nums = self.numeric_values
-        if not nums:
-            return None
-        sorted_vals = sorted(nums)
-        idx = int(len(sorted_vals) * p / 100)
-        return sorted_vals[min(idx, len(sorted_vals) - 1)]
+def summarize(values: Sequence[float]) -> dict[str, float | None]:
+    """Compute the statistics of finite numbers.
+
+    Matches NumPy's `percentile` and `std(ddof=1)`. A single value has no spread, so its standard deviation is 0. A
+    result beyond the float range is None: unknown, and valid JSON.
+    """
+    if not values:
+        return {
+            "sum": 0.0,
+            "mean": 0.0,
+            "std": 0.0,
+            "min": None,
+            "max": None,
+            "median": None,
+            "p95": None,
+            "p99": None,
+        }
+
+    data = np.asarray(values, dtype=np.float64)
+    with np.errstate(over="ignore", invalid="ignore"):
+        median, p95, p99 = np.percentile(data, [50, 95, 99])
+        statistics = {
+            "sum": data.sum(),
+            "mean": data.mean(),
+            "std": data.std(ddof=1) if len(data) > 1 else 0.0,
+            "min": data.min(),
+            "max": data.max(),
+            "median": median,
+            "p95": p95,
+            "p99": p99,
+        }
+    return {name: float(value) if np.isfinite(value) else None for name, value in statistics.items()}
 
 
 class TumblingWindowAggregator:
@@ -213,12 +194,13 @@ class TumblingWindowAggregator:
         - Dict with x,y: For ELLIPSE_2D, CONTOUR_2D (2D point data)
         """
         try:
-            processor_name = event_payload.get("processor_name", "unknown")
-            processor_version = event_payload.get("processor_version", "0.0.0")
-            metric_name = event_payload.get("metric_name", "unknown")
             value = event_payload.get("value")
-            aggregation_mask = event_payload.get("aggregation_mask", 0)
-            meta = event_payload.get("meta")
+            description = non_finite_to_none({k: v for k, v in event_payload.items() if k != "value"})
+            processor_name = description.get("processor_name", "unknown")
+            processor_version = description.get("processor_version", "0.0.0")
+            metric_name = description.get("metric_name", "unknown")
+            aggregation_mask = description.get("aggregation_mask", 0)
+            meta = description.get("meta")
 
             # Skip None values
             if value is None:
@@ -248,7 +230,9 @@ class TumblingWindowAggregator:
                     )
 
                 # Store value as appropriate type
-                if isinstance(value, bool):
+                if not is_finite(value):
+                    self._current_window[key].non_finite_count += 1
+                elif isinstance(value, bool):
                     # Convert boolean to int for counting
                     self._current_window[key].values.append(1 if value else 0)
                 elif isinstance(value, (int, float)):
@@ -295,7 +279,7 @@ class TumblingWindowAggregator:
             return
 
         for aggregate in self._current_window.values():
-            if aggregate.count == 0:
+            if aggregate.count == 0 and aggregate.non_finite_count == 0:
                 continue
 
             # Create aggregate document
@@ -316,7 +300,7 @@ class TumblingWindowAggregator:
 
             # Store to MinIO
             try:
-                aggregate_bytes = json.dumps(aggregate_doc, indent=2).encode("utf-8")
+                aggregate_bytes = json.dumps(aggregate_doc, indent=2, allow_nan=False).encode("utf-8")
                 object_ref = self._storage.store(
                     data=aggregate_bytes,
                     bucket="aggregates",

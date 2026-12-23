@@ -72,6 +72,8 @@ Time-windowed metric aggregation.
 
 - 1-minute tumbling windows
 - Preserves raw values for all types
+- Percentiles and standard deviation as in NumPy (`percentile`, `std(ddof=1)`)
+- NaN and infinite values are left out and counted in `summary.non_finite_count`
 - Writes directly to MinIO
 
 ### Visualization (`src/visualization/`)
