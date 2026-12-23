@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Dashboard
 
-- New design, logo and colours, with a light and a dark theme that follow the system. Five pages instead of seven: Overview, Tasks, Metrics, Processors, System. Addresses of 0.1.0 still work
+- New design and logo, with a light and a dark theme that follow the system. Every processor has its own colour on every page, the overview shows the pipeline as a river, and results are shown as pictures. Five pages instead of seven: Overview, Tasks, Metrics, Processors, System. Addresses of 0.1.0 still work
 - Values that cannot be read are shown as unknown. Before, they were shown as 0, and every processor that had run showed 100 % success
 - The state of Kafka, MinIO, Prometheus and the pipeline comes from asking each of them
 - Task counts use counters the pipeline updates, include the first failure of a processor, and leave out history Prometheus did not see. The chart breaks where nothing was recorded

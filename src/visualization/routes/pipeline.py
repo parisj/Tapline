@@ -49,7 +49,7 @@ def overview() -> FlaskResponse:
     seconds = _range_seconds()
     if seconds is None:
         return _bad_range()
-    return jsonify(_services().stats.overview(seconds))
+    return jsonify({**_services().stats.overview(seconds), "processors": _processors(seconds)[1]})
 
 
 @pipeline_bp.get("/status")
@@ -67,6 +67,11 @@ def processors() -> FlaskResponse:
     seconds = _range_seconds()
     if seconds is None:
         return _bad_range()
+    available, rows = _processors(seconds)
+    return jsonify({"available": available, "processors": rows})
+
+
+def _processors(seconds: int) -> tuple[bool, list[dict[str, Any]]]:
     services = _services()
     stats = services.stats.by_processor(seconds)
     rows: dict[str, dict[str, Any]] = {}
@@ -81,7 +86,7 @@ def processors() -> FlaskResponse:
         if route.version not in row["versions"]:
             row["versions"].append(route.version)
         row["directories"].append({"key": key, "path": str(path)})
-    return jsonify({"available": stats is not None, "processors": list(rows.values())})
+    return stats is not None, list(rows.values())
 
 
 def _figures(stats: dict[str, ProcessorStats] | None, name: str) -> dict[str, float | int | None]:

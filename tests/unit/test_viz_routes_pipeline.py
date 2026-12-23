@@ -40,7 +40,12 @@ def client(services: PipelineServices):
 def test_overview_passes_the_range(client, services: PipelineServices, query: str, seconds: int) -> None:
     services.stats.overview.return_value = {"available": True}
 
-    assert client.get(f"/api/overview{query}").get_json() == {"available": True}
+    services.stats.by_processor.return_value = {}
+
+    body = client.get(f"/api/overview{query}").get_json()
+
+    assert body["available"] is True
+    assert [row["name"] for row in body["processors"]] == ["blob", "edge"]  # in the configured order
     services.stats.overview.assert_called_once_with(seconds)
 
 

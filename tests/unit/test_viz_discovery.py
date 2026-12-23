@@ -311,6 +311,7 @@ class TestDiscoverMetricsFromMinio:
         )
 
         assert [summary[key] for key in ("count", "avg", "min", "max")] == [4, 1.0, -1.0, 4.0]
+        assert summary["trend"] == [4.0, 0.0]
 
     def test_document_that_is_not_an_object_is_skipped(self) -> None:
         storage = _make_storage(objects_by_bucket={"aggregates": [{"key": "k"}]}, docs_by_key={"k": []})

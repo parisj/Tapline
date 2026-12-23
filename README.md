@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="src/visualization/static/favicon.svg" alt="" width="72">
+<img src="src/visualization/static/logo.svg" alt="" width="96">
 
 # Tapline
 

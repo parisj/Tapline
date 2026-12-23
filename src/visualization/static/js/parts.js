@@ -3,6 +3,7 @@
 import { h } from "./dom.js";
 import { ago } from "./format.js";
 import { address } from "./router.js";
+import { streamOf } from "./streams.js";
 
 export const heading = (title, ...rest) => h("div", { class: "head" }, h("h1", { tabindex: "-1" }, title), rest);
 
@@ -18,6 +19,14 @@ export const when = (time) => h("time", { datetime: time }, ago(time));
 export function refreshTimes(root) {
   for (const element of root.querySelectorAll("time")) element.textContent = ago(element.getAttribute("datetime"));
 }
+
+/** Long names may break after an underscore, a dot or a dash, and only then in the middle of a word. */
+export const breakable = (name) => name.split(/(?<=[_.-])/).flatMap((part, i) => (i ? [h("wbr"), part] : [part]));
+
+/** A processor name with its colour. The name is always there, so colour is never the only sign. */
+export const processor = (name, ...rest) => h("span", { class: `key ${streamOf(name)}` }, h("i"), h("span", null, breakable(name), rest));
+
+export const panel = (title, ...content) => h("section", { class: "panel" }, title && h("h2", null, title), content);
 
 export const link = (page, params, ...content) => h("a", { href: address(page, params) }, content);
 

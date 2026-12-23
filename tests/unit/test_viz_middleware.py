@@ -148,13 +148,11 @@ class TestRegisterMiddlewareCacheHeaders:
     def test_api_has_no_cache_headers(self, client) -> None:
         resp = client.get("/api/ping")
         assert "no-cache" in resp.headers["Cache-Control"]
-        assert resp.headers["Pragma"] == "no-cache"
-        assert resp.headers["Expires"] == "0"
+        assert "no-store" in resp.headers["Cache-Control"]
 
     def test_non_api_does_not_set_no_cache(self, client) -> None:
         resp = client.get("/static-asset")
-        # Cache-Control may or may not be set, but Pragma should not be no-cache
-        assert resp.headers.get("Pragma") != "no-cache"
+        assert "Cache-Control" not in resp.headers
 
 
 class TestRegisterMiddlewareRateLimiting:

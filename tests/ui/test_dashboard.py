@@ -23,6 +23,7 @@ def test_unreachable_services_show_unknown_figures(open_page) -> None:
     page = open_page("#/overview", state="down")
 
     assert page.locator(".figures dd").all_inner_texts() == [UNKNOWN] * 4
+    expect(page.locator(".river .tasks")).to_have_text([UNKNOWN] * 5)
     expect(page.get_by_text("Prometheus does not answer")).to_be_visible()
     expect(page.locator("#health")).to_have_text("3 services are down")
 
@@ -48,7 +49,41 @@ def test_metric_without_numbers_shows_no_statistics(open_page) -> None:
     row.get_by_role("link").click()
 
     expect(page.locator("h1")).to_have_text("centroid")
-    assert page.locator(".figures dt").all_inner_texts() == ["Values"]
+    expect(page.locator(".figures dt")).to_have_text(["Values"])
+
+
+def test_every_stream_leads_to_its_tasks(open_page) -> None:
+    page = open_page("#/overview")
+    expect(page.locator(".river .tasks")).to_have_text(["45", "63", "75", "90", "105"])
+    expect(page.locator(".river").get_by_text("3 failed")).to_be_visible()
+
+    page.locator(".river a").nth(1).focus()
+    page.keyboard.press("Enter")
+
+    page.wait_for_url("**/#/tasks?processor=edge_detection")
+
+
+def test_results_are_shown_as_pictures(open_page) -> None:
+    page = open_page("#/overview")
+    first = page.locator(".tile img").first
+    first.scroll_into_view_if_needed()
+
+    expect(first).to_have_js_property("complete", value=True)
+    assert first.evaluate("(image) => image.naturalWidth") == 360
+
+    first.click()
+
+    expect(page.locator(".detail img")).to_be_visible()
+
+
+def test_motion_stops_for_readers_who_ask_for_it(open_page) -> None:
+    page = open_page("#/overview")
+    animation = "getComputedStyle(document.querySelector('.drift')).animationName"
+    assert page.evaluate(animation) == "drift"
+
+    page.emulate_media(reduced_motion="reduce")
+
+    assert page.evaluate(animation) == "none"
 
 
 def test_new_installation_says_what_to_do(open_page) -> None:
@@ -74,7 +109,9 @@ def test_no_sideways_scrolling_on_a_phone(open_page, address: str, width: int) -
 
 # The contrast of every visible text with the ground behind it, worst first.
 CONTRAST = """() => {
-  const channels = (colour) => colour.match(/[\\d.]+/g).map(Number);
+  // Browsers write a mixed colour as color(srgb 0.9 0.9 0.8), with channels from 0 to 1.
+  const scale = (colour) => (colour.startsWith("color") ? 255 : 1);
+  const channels = (colour) => colour.match(/[\\d.]+/g).map((n, i) => (i < 3 ? n * scale(colour) : +n));
   const luminance = ([r, g, b]) =>
     [r, g, b].map((c) => (c /= 255) <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
       .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
@@ -128,7 +165,7 @@ def test_chart_values_can_be_read_with_the_keyboard(open_page) -> None:
     page.keyboard.press("ArrowLeft")
 
     assert page.locator(".tip").inner_text() != last
-    assert re.search(r"\d completed", last)
+    assert "blob_detection" in last
 
 
 @pytest.mark.req("AC-UI-2.4")
@@ -162,9 +199,11 @@ class Clock:
         self.page.clock.run_for(500)
 
 
-def minute_before(time_of_day: str) -> str:
+def about(time_of_day: str) -> re.Pattern[str]:
+    """The same minute or one next to it: the steps of the axis move with the clock, the reader's moment does not."""
     hour, minute = map(int, time_of_day.split(":"))
-    return "{:02}:{:02}".format(*divmod((hour * 60 + minute - 1) % 1440, 60))
+    minutes = [(hour * 60 + minute + offset) % 1440 for offset in (-1, 0, 1)]
+    return re.compile("|".join(f"{m // 60:02}:{m % 60:02}" for m in minutes))
 
 
 @pytest.mark.req("AC-UI-2.4")
@@ -176,7 +215,7 @@ def test_refresh_keeps_the_place_of_the_reader(open_page) -> None:
     chart.focus()
     for _ in range(10):
         page.keyboard.press("ArrowLeft")
-    read = page.locator(".tip").inner_text().split("\n")[-1]
+    read = page.locator(".moment").inner_text()
     page.evaluate("document.querySelector('.figures').dataset.old = 'yes'")
     time.sleep(1.1)  # The series starts at the current second, so the next answer differs.
 
@@ -184,7 +223,11 @@ def test_refresh_keeps_the_place_of_the_reader(open_page) -> None:
 
     expect(page.locator(".figures[data-old]")).to_have_count(0)  # drawn again
     expect(chart).to_be_focused()
-    expect(page.locator(".tip")).to_contain_text(re.compile(rf"{read}|{minute_before(read)}"))
+    expect(page.locator(".moment")).to_have_text(about(read))
+    for _ in range(3):  # and it does not wander off with every refresh
+        time.sleep(1.1)
+        clock.next_refresh()
+    expect(page.locator(".moment")).to_have_text(about(read))
     expect(page.locator("details")).to_have_attribute("open", "")
 
 
@@ -238,14 +281,20 @@ def test_a_partial_answer_is_marked(open_page) -> None:
 def test_the_line_breaks_where_nothing_was_recorded(open_page) -> None:
     def forget(body: dict) -> None:
         body["failed"] = None
-        for point in body["series"][20:30]:
-            point["completed"] = point["failed"] = None
+        for point in body["series"]:
+            point["failed"] = None
+        for step in range(20, 30):
+            body["series"][step]["completed"] = None
+            for values in body["streams"].values():
+                values[step] = None
 
     page = open_page("#/overview", prepare=lambda page: answer_with(page, "**/api/overview?*", forget))
 
-    path = page.locator(".chart path.first").get_attribute("d")
-    assert path.count("M") == 2
-    assert path.count("L") == 61 - 10 - 2
+    # Every stream has two pieces: before and after the gap.
+    assert {
+        path.count("M")
+        for path in page.locator(".chart .area").evaluate_all("(all) => all.map((a) => a.getAttribute('d'))")
+    } == {2}
     expect(page.get_by_text("Some figures could not be read")).to_be_visible()
 
 

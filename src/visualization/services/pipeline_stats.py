@@ -23,6 +23,9 @@ _SERIES_STEPS = 60
 _MIN_STEP_SECONDS = 60
 
 
+Point = dict[str, float | None]
+
+
 class Prometheus(Protocol):
     """The part of the Prometheus service this module needs."""
 
@@ -50,17 +53,17 @@ def count_in_window(metric: str, seconds: int) -> str:
 
     ``increase`` ignores the value a series is born with. A counter with an ``error_type`` label is born with its
     first failure, so that failure would never be seen. The first value is therefore added for series born in the
-    window. A series is born in the window when it has fewer samples there than the heartbeat of the same process, or
-    when that process started in the window. A series that is as old as the heartbeat was only missed by Prometheus,
-    and its first value holds an unknown amount of history.
+    window: series first seen after the heartbeat of the same process, or while that process started in the window. A
+    series that is as old as the heartbeat was only missed by Prometheus, and its first value holds an unknown amount
+    of history.
     """
+    step = max(15, seconds // 240)
     grown = f"increase({metric}[{seconds}s])"
     first = f"(min_over_time({metric}[{seconds}s]) unless {metric} offset {seconds}s)"
-    younger = (
-        f"count_over_time({metric}[{seconds}s])"
-        f" < on (instance, job) group_left () count_over_time({_HEARTBEAT}[{seconds}s])"
-    )
-    started = f"on (instance, job) (process_start_time_seconds > time() - {seconds})"
+    seen = f"min_over_time(timestamp({metric})[{seconds}s:{step}s])"
+    up = f"min_over_time(timestamp({_HEARTBEAT})[{seconds}s:{step}s])"
+    younger = f"{seen} > on (instance, job) group_left () {up}"
+    started = f"{seen} >= on (instance, job) group_left () (process_start_time_seconds > time() - {seconds})"
     born = f"(({first} and {younger}) or ({first} and {started}))"
     # With a single sample in the window there is no increase yet, only the first value.
     return f"(({grown} + {born}) or {born} or {grown})"
@@ -80,11 +83,12 @@ class PipelineStats:
     def overview(self, seconds: int, now: float | None = None) -> dict[str, Any]:
         """Return the figures and the time series for the last ``seconds``."""
         reason = self._reason_for_no_data(seconds)
-        if reason:
-            stats, series = ProcessorStats(None, None, None), []
-        else:
+        stats = ProcessorStats(None, None, None)
+        series: list[Point] = []
+        streams: dict[str, list[float | None]] = {}
+        if reason is None:
             stats = self._total(seconds)
-            series = self._series(seconds, time.time() if now is None else now)
+            series, streams = self._series(seconds, time.time() if now is None else now)
         return {
             "available": reason is None,
             "reason": reason,
@@ -93,6 +97,7 @@ class PipelineStats:
             "success_rate": stats.success_rate,
             "duration_ms": stats.duration_ms,
             "series": series,
+            "streams": streams,
         }
 
     def by_processor(self, seconds: int) -> dict[str, ProcessorStats] | None:
@@ -139,24 +144,33 @@ class PipelineStats:
             return None
         return {row["metric"].get("processor_name", "unknown"): _number(row["value"][1]) for row in rows}
 
-    def _series(self, seconds: int, now: float) -> list[dict[str, float | None]]:
-        """Return tasks per minute for every step. A step nobody reported on is None and not zero."""
-        step = max(_MIN_STEP_SECONDS, seconds // _SERIES_STEPS)
-        end = int(now)
-        completed = self._per_minute(_COMPLETED, seconds, step, end)
-        failed = self._per_minute(_FAILED, seconds, step, end)
-        return [
-            {"time": at, "completed": completed.get(at), "failed": failed.get(at)}
-            for at in range(end - seconds, end + 1, step)
-        ]
+    def _series(self, seconds: int, now: float) -> tuple[list[Point], dict[str, list[float | None]]]:
+        """Return tasks per minute for every step, in total and completed per processor.
 
-    def _per_minute(self, metric: str, seconds: int, step: int, now: int) -> dict[float, float]:
-        promql = f"sum({count_in_window(metric, step)}) or 0 * {_was_up(step)}"
-        rows = self._rows(self._prometheus.query_range(promql, str(now - seconds), str(now), str(step)))
-        if not rows:
-            return {}
-        numbers = ((at, _number(value)) for at, value in rows[0]["values"])
-        return {at: value * 60 / step for at, value in numbers if value is not None}
+        A step nobody reported on is None and not zero.
+        """
+        step = max(_MIN_STEP_SECONDS, seconds // _SERIES_STEPS)
+        times = range(int(now) - seconds, int(now) + 1, step)
+        reporting = f"0 * {_was_up(step)}"
+        completed = self._per_minute(f"sum({count_in_window(_COMPLETED, step)}) or {reporting}", times).get("", {})
+        failed = self._per_minute(f"sum({count_in_window(_FAILED, step)}) or {reporting}", times).get("", {})
+        streams = self._per_minute(f"sum by (processor_name) ({count_in_window(_COMPLETED, step)})", times)
+        points: list[Point] = [{"time": at, "completed": completed.get(at), "failed": failed.get(at)} for at in times]
+        # A processor without a series at a step did nothing there, provided the pipeline reported at all.
+        return points, {
+            name: [values.get(at, 0.0 if at in completed else None) for at in times] for name, values in streams.items()
+        }
+
+    def _per_minute(self, promql: str, times: range) -> dict[str, dict[float, float]]:
+        """Evaluate the query at every step and return the results by processor name."""
+        rows = self._rows(self._prometheus.query_range(promql, str(times[0]), str(times[-1]), str(times.step)))
+        result: dict[str, dict[float, float]] = {}
+        for row in rows or []:
+            numbers = ((at, _number(value)) for at, value in row["values"])
+            result[row["metric"].get("processor_name", "")] = {
+                at: value * 60 / times.step for at, value in numbers if value is not None
+            }
+        return result
 
     @staticmethod
     def _rows(result: PrometheusQueryResult) -> list[dict[str, Any]] | None:

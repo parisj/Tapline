@@ -44,3 +44,10 @@ builder.
 New development dependencies, both permissive: Playwright (Apache 2.0) and Node.js (MIT) for its built-in test runner.
 They live in the pixi environment `ui`, so the application does not carry them. `pixi run demo` serves the same made-up
 data the tests use. Logged by the builder.
+
+### D-2026-12-23-09: Colour carries the interface
+
+Supersedes the look of D-2026-12-23-05, not its goals. The owner found the first design monotone and its logo bad: "it
+will be something people look at for a long time, it needs to still be visually engaging". Every processor now has a
+colour of its own on every page, the overview shows the pipeline as a river, and results are shown as pictures. The
+logo is the same idea: four streams that become one line.

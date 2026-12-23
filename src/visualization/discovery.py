@@ -23,6 +23,8 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
+MAX_TREND = 60  # windows shown in the list of metrics
+
 
 @dataclass(frozen=True)
 class DirectoryInfo:
@@ -149,7 +151,15 @@ class DiscoveryService:
                     processor_name=name,
                     processor_version=version,
                     aggregation_mask=doc.get("aggregation_mask", 0),
-                    summary={"count": 0, "numeric_count": 0, "sum": None, "avg": None, "min": None, "max": None},
+                    summary={
+                        "count": 0,
+                        "numeric_count": 0,
+                        "sum": None,
+                        "avg": None,
+                        "min": None,
+                        "max": None,
+                        "trend": [],
+                    },
                 )
             metrics[identity].artifact_key = key
             _merge_summary(metrics[identity].summary, doc.get("summary", {}))
@@ -341,6 +351,8 @@ def _merge_summary(total: dict[str, Any], window: dict[str, Any]) -> None:
     if numbers == 0:
         return
     total["numeric_count"] += numbers
+    if window.get("sum") is not None:
+        total["trend"] = [*total["trend"], window["sum"] / numbers][-MAX_TREND:]
     for key, choose in (("sum", sum), ("min", min), ("max", max)):
         known = [value for value in (total[key], window.get(key)) if value is not None]
         total[key] = choose(known) if known else None

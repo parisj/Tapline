@@ -3,7 +3,7 @@
 import { artifactPath, failure, get } from "../api.js";
 import { h } from "../dom.js";
 import { bytes, plural, shortId } from "../format.js";
-import { INCOMPLETE, choice, empty, heading, loading, notice, select, when } from "../parts.js";
+import { INCOMPLETE, choice, empty, heading, loading, notice, processor as key, select, when } from "../parts.js";
 import { address } from "../router.js";
 
 const PAGE = 25;
@@ -35,7 +35,7 @@ export function render({ tasks, processors, artifacts, preview }, params) {
     h("div", { class: `filters ${task ? "wide" : ""}` }, filter),
     h(
       "div",
-      { class: `split ${task ? "open" : ""}` },
+      { class: `panel split ${task ? "open" : ""}` },
       h("div", { class: "tasks" }, tasks ? list(tasks, params) : loading()),
       task && detail(artifacts, preview, params),
     ),
@@ -46,7 +46,7 @@ export function render({ tasks, processors, artifacts, preview }, params) {
 function list(result, params) {
   if (!result.ok) return notice(failure(result, "The tasks are"));
   const { tasks, complete } = result.data;
-  if (!tasks.length) return empty("No results yet.");
+  if (!tasks.length) return [!complete && notice(INCOMPLETE), empty("No results yet.")];
   const limit = Number(params.limit ?? PAGE);
   const row = (task) =>
     h(
@@ -55,9 +55,9 @@ function list(result, params) {
       h(
         "a",
         { href: address("tasks", { ...params, task: task.task_id, file: null }), "aria-current": task.task_id === params.task && "true" },
-        h("span", { class: "mono", title: task.task_id }, shortId(task.task_id)),
+        key(task.processor_name),
         h("span", { class: "small muted" }, when(task.timestamp)),
-        h("span", { class: "small muted" }, task.processor_name),
+        h("span", { class: "mono muted", title: task.task_id }, shortId(task.task_id)),
         h("span", { class: "small muted" }, plural(task.artifacts.length, "file")),
       ),
     );

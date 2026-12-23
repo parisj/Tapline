@@ -144,8 +144,6 @@ def register_middleware(app: Flask) -> None:
 
         # No-cache headers for API responses to prevent stale data
         if request.path.startswith("/api/"):
-            response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
-            response.headers["Pragma"] = "no-cache"
-            response.headers["Expires"] = "0"
+            response.headers.setdefault("Cache-Control", "no-cache, no-store, must-revalidate")
 
         return response

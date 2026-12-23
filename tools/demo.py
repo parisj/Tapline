@@ -107,6 +107,8 @@ class DemoPrometheus:
 
     def query_range(self, promql: str, start: str, end: str, step: str = "60") -> PrometheusQueryResult:
         width = int(step)
+        if "by (processor_name)" in promql:
+            return self._answer([self._stream(name, range(int(start), int(end) + 1, width)) for name in PROCESSORS])
         times = range(int(start), int(end) + 1, width)
         values = []
         for i, at in enumerate(times):
@@ -115,6 +117,15 @@ class DemoPrometheus:
             value = burst if "failed" in promql else load
             values.append([at, str(value * width / _MINUTE)])
         return self._answer([{"metric": {}, "values": values}])
+
+    @staticmethod
+    def _stream(name: str, times: range) -> dict[str, Any]:
+        """Each processor has its own rhythm. Together they are about the total."""
+        place = PROCESSORS.index(name)
+        share = (place + 3) / sum(range(3, 3 + len(PROCESSORS)))
+        rhythm = [1 + 0.45 * math.sin(i / (3 + place) + place * 2) for i in range(len(times))]
+        values = [[at, str(7 * share * beat * times.step / _MINUTE)] for at, beat in zip(times, rhythm, strict=True)]
+        return {"metric": {"processor_name": name}, "values": values}
 
     @staticmethod
     def _amount(promql: str, name: str, window: int) -> float:

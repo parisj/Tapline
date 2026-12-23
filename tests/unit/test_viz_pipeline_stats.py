@@ -112,6 +112,19 @@ def test_series_is_tasks_per_minute() -> None:
     ]
 
 
+def test_streams_share_the_time_axis_and_tell_idle_from_unknown() -> None:
+    prometheus = FakePrometheus(
+        {
+            "range sum by (processor_name)": [{"metric": {"processor_name": "blob"}, "values": [[120, "8"]]}],
+            **ranges([[0, "0"], [120, "8"]], [[0, "0"], [120, "0"]]),
+        },
+    )
+
+    streams = PipelineStats(prometheus).overview(7200, now=7200)["streams"]
+
+    assert streams["blob"][:3] == [0.0, 4.0, None]  # idle, 8 tasks in 2 minutes, nobody reported
+
+
 @pytest.mark.req("AC-UI-1.1")
 def test_steps_without_a_report_are_unknown_in_the_series() -> None:
     prometheus = FakePrometheus(ranges([[0, "4"], [240, "4"]], None))

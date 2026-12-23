@@ -19,6 +19,7 @@ from src.visualization.constants import (
     validate_task_id,
 )
 from src.visualization.routes.errors import failure_response
+from src.visualization.services.thumbnails import thumbnail
 
 if TYPE_CHECKING:
     from src.storage.minio_service import MinioStorageService
@@ -117,6 +118,27 @@ def get_artifact(bucket: str, key: str) -> FlaskResponse:
         )
     except Exception as e:
         return failure_response(e, "get artifact")
+
+
+@artifacts_bp.route("/thumbnail/<bucket>/<path:key>", methods=["GET"])
+def get_thumbnail(bucket: str, key: str) -> FlaskResponse:
+    """Return a small preview of a stored image."""
+    if _storage is None:
+        return jsonify({"error": "Storage service not initialized"}), 503
+    if bucket not in ALLOWED_BUCKETS or ".." in key or key.startswith("/"):
+        return jsonify({"error": "Invalid bucket or key"}), 400
+    try:
+        small = thumbnail(_storage.retrieve_by_key(bucket, key))
+    except FileNotFoundError:
+        return jsonify({"error": "Artifact not found"}), 404
+    except Exception as e:
+        return failure_response(e, "make a thumbnail")
+    if small is None:
+        return jsonify({"error": "Not an image"}), 415
+    response = Response(small, mimetype="image/webp")
+    # The key is the hash of the content, so a preview never changes.
+    response.headers["Cache-Control"] = "private, max-age=86400, immutable"
+    return response
 
 
 @artifacts_bp.route("/tasks", methods=["GET"])

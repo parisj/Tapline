@@ -1,4 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" role="img" aria-label="Tapline">
-  <path d="M4.5 6.5h23M16 6.5V17" stroke="#15181b" stroke-width="5" stroke-linecap="square"/>
-  <circle cx="16" cy="26" r="4" fill="#1f5fa8"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" stroke-width="6.6" role="img" aria-label="Tapline">
+  <path d="M3 9.25H13.75A15 15 0 0 1 28.75 24.25V61" stroke="#3a6be0"/>
+  <path d="M3 15.75H13.75A8.5 8.5 0 0 1 22.25 24.25V61" stroke="#009a94"/>
+  <path d="M61 9.25H50.25A15 15 0 0 0 35.25 24.25V61" stroke="#e4572e"/>
+  <path d="M61 15.75H50.25A8.5 8.5 0 0 0 41.75 24.25V61" stroke="#e9a11b"/>
 </svg>

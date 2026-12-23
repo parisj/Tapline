@@ -53,6 +53,13 @@ RUNNING_FOR_LONG = "-86400x360"
         pytest.param(
             "_x339 1x20", "_x239 1x120", "_x239 -86400x120", 1, id="first failure soon after Prometheus started"
         ),
+        pytest.param(
+            "_x239 500+0x80 500+0x40",
+            "_x239 1x120",
+            "_x239 -86400x79 4800x40",
+            0,
+            id="old failures, a restart, and a young Prometheus",
+        ),
         pytest.param("7+1x239 0+1x120", UP, RUNNING_FOR_LONG, 240, id="restart sets the counter to 0"),
     ],
 )

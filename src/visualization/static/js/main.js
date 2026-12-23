@@ -3,6 +3,7 @@
 import { failure, get } from "./api.js";
 import { refreshTimes } from "./parts.js";
 import { parse } from "./router.js";
+import { setStreams } from "./streams.js";
 import * as metrics from "./views/metrics.js";
 import * as overview from "./views/overview.js";
 import * as processors from "./views/processors.js";
@@ -147,5 +148,9 @@ document.getElementById("skip").addEventListener("click", (event) => {
 
 addEventListener("hashchange", open);
 setInterval(refresh, REFRESH_MS);
-open();
+
+get("pipeline/processors").then(({ data }) => {
+  setStreams((data?.processors ?? []).map(({ name }) => name));
+  open();
+});
 showHealth();

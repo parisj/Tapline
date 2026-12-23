@@ -1,11 +1,11 @@
-/** Draws charts as SVG. Each chart has a tooltip for pointer and keyboard, and the same data as a table. */
+/** Draws charts as SVG, in the colour of the stream they are inside. Each chart has a tooltip for pointer and keyboard, and the same data as a table. */
 
 import { h, svg } from "./dom.js";
 import { axis, count, number } from "./format.js";
 import { table } from "./parts.js";
 import { density, extent, linear, ticks } from "./scale.js";
 
-const HEIGHT = 240;
+const HEIGHT = 260;
 const MARGIN = { top: 8, right: 20, bottom: 28, left: 48 };
 const SLOT_PER_LABEL = 72;
 
@@ -29,8 +29,9 @@ function pointer(chart, tip, widthOf) {
     show(x, ...content) {
       tip.replaceChildren(...content.map((part) => (part instanceof Node ? part : document.createTextNode(part))));
       tip.hidden = false;
-      const left = Math.min(Math.max(0, x + 12), widthOf() - tip.offsetWidth);
-      tip.style.left = `${left}px`;
+      tip.style.maxWidth = `${widthOf()}px`;
+      const right = x + 14 + tip.offsetWidth <= widthOf() ? x + 14 : x - 14 - tip.offsetWidth;
+      tip.style.left = `${Math.max(0, right)}px`;
     },
     hide() {
       tip.hidden = true;
@@ -62,84 +63,133 @@ const every = (items, width) => {
 
 const asTable = (label, columns, rows) => h("details", { id: `table-${label}` }, h("summary", null, "Show as table"), table(label, columns, rows));
 
-/** Where the reader last read each chart, so that a refresh does not move them. */
-const lastRead = new Map();
+/** The moment the reader chose in each chart. A refresh returns to it, even when the time axis has moved on. */
+const chosen = new Map();
 
 /**
- * Lines over one shared x axis.
- * series: [{ name, style, values }], x: numbers, formatX: value -> text
+ * A chart over one shared x axis that can be read with the pointer and the arrow keys.
+ * highest: the largest value (or lowest, if negative), marks: (x, y) -> shapes, readings: index -> [[value, name, stream?]]
  */
-export function lines({ label, x: positions, xName, series, formatX }) {
-  const legend =
-    series.length > 1 &&
-    h(
-      "ul",
-      { class: "legend" },
-      series.map(({ name, style }) =>
-        h("li", null, svg("svg", { class: "chart", viewBox: "0 0 16 2" }, svg("line", { class: `line ${style}`, x2: 16, y1: 1, y2: 1 })), name),
-      ),
-    );
-
-  const chart = responsive(label, (width, tip) => {
-    const all = series.flatMap(({ values }) => values);
-    const yTicks = ticks(...extent([0, ...all]), 4);
+function timeline({ label, x: positions, bounds, marks, readings, formatX }) {
+  return responsive(label, (width, tip) => {
+    const yTicks = ticks(...bounds, 4);
     const x = linear([positions[0], positions.at(-1)], span(width));
     const y = linear([yTicks[0], yTicks.at(-1)], rise);
-    // A value nobody recorded breaks the line. A single value between two breaks becomes a dot.
-    const path = (values) =>
-      values.map((value, i) => (value === null ? "" : `${(values[i - 1] ?? null) === null ? "M" : "L"}${x(positions[i])} ${y(value)}h0`)).join("");
     const cursor = svg("line", { class: "cursor", y1: MARGIN.top, y2: rise[0], visibility: "hidden" });
+    const nearest = (moment) =>
+      positions.reduce((best, position, i) => (Math.abs(position - moment) < Math.abs(positions[best] - moment) ? i : best), 0);
 
-    const before = lastRead.has(label) ? positions.findLastIndex((position) => position <= lastRead.get(label)) : -1;
-    let index = before < 0 ? positions.length - 1 : before;
-    const point = (next) => {
-      index = Math.min(positions.length - 1, Math.max(0, next));
-      lastRead.set(label, positions[index]);
+    let index = chosen.has(label) ? nearest(chosen.get(label)) : positions.length - 1;
+    const show = () => {
       const at = x(positions[index]);
       cursor.setAttribute("x1", at);
       cursor.setAttribute("x2", at);
       cursor.setAttribute("visibility", "visible");
-      const readings = series.flatMap(({ name, values }) => [h("strong", null, number(values[index])), ` ${name}`, h("br")]);
-      tip.show(at, ...readings, formatX(positions[index]));
+      const rows = readings(index).map(([value, name, stream]) =>
+        h("div", { class: `reading ${stream ?? ""}` }, h("i"), h("strong", null, number(value)), h("span", null, name)),
+      );
+      tip.show(at, h("div", { class: "moment" }, formatX(positions[index])), ...rows);
+    };
+    const choose = (next) => {
+      index = Math.min(positions.length - 1, Math.max(0, next));
+      chosen.set(label, positions[index]);
+      show();
     };
     const leave = () => {
       cursor.setAttribute("visibility", "hidden");
       tip.hide();
     };
     const step = (positions.length - 1) / (width - MARGIN.left - MARGIN.right);
-
-    const drawing = plot(
-      width,
-      frame(width, every(positions, width), yTicks, x, y, formatX),
-      series.map(({ style, values }) => svg("path", { class: `line ${style}`, d: path(values) })),
-      cursor,
-    );
     return h(
       "div",
       {
         role: "img",
         tabindex: "0",
         "aria-label": `${label}. Use the arrow keys to read values.`,
-        onpointermove: (event) => point(Math.round((event.offsetX - MARGIN.left) * step)),
+        onpointermove: (event) => choose(Math.round((event.offsetX - MARGIN.left) * step)),
         onpointerleave: leave,
-        onfocus: () => point(index),
+        onfocus: show,
         onblur: leave,
         onkeydown: (event) => {
           const move = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
           if (!move) return;
           event.preventDefault();
-          point(index + move);
+          choose(index + move);
         },
       },
-      drawing,
+      plot(width, frame(width, every(positions, width), yTicks, x, y, formatX), marks(x, y), cursor),
     );
   });
+}
 
-  const columns = [
-    { name: xName, cell: (i) => formatX(positions[i]) },
-    ...series.map(({ name, values }) => ({ name, num: true, cell: (i) => number(values[i]) })),
-  ];
-  return h("figure", null, legend, chart, asTable(label, columns, [...positions.keys()]));
+const timeTable = (label, positions, xName, formatX, series) =>
+  asTable(
+    label,
+    [
+      { name: xName, cell: (i) => formatX(positions[i]) },
+      ...series.map(({ name, values }) => ({ name, num: true, cell: (i) => number(values[i]) })),
+    ],
+    [...positions.keys()],
+  );
+
+/** One line. A value nobody recorded breaks it, and a single value between two breaks becomes a dot. */
+export function line({ label, x: positions, xName, values, formatX }) {
+  const path = (x, y) =>
+    values.map((value, i) => (value === null ? "" : `${(values[i - 1] ?? null) === null ? "M" : "L"}${x(positions[i])} ${y(value)}h0`)).join("");
+  const chart = timeline({
+    label,
+    x: positions,
+    bounds: extent([0, ...values]),
+    marks: (x, y) => svg("path", { class: "line", d: path(x, y) }),
+    readings: (i) => [[values[i], "value"]],
+    formatX,
+  });
+  return h("figure", null, chart, timeTable(label, positions, xName, formatX, [{ name: "value", values }]));
+}
+
+/**
+ * Streams on top of each other, so that the outline is the total.
+ * series: [{ name, stream, values }]; where one value of a step is unknown, the step stays empty.
+ */
+export function stacked({ label, x: positions, xName, series, formatX }) {
+  const known = positions.map((_, i) => series.every(({ values }) => values[i] !== null));
+  const edges = [positions.map(() => 0)];
+  for (const { values } of series) edges.push(edges.at(-1).map((below, i) => below + (values[i] ?? 0)));
+
+  const runs = [];
+  known.forEach((isKnown, i) => {
+    if (isKnown && known[i - 1]) runs.at(-1).push(i);
+    else if (isKnown) runs.push([i]);
+  });
+  const area = (layer, run, x, y) => {
+    const along = (edge, indexes) => indexes.map((i) => `${x(positions[i])} ${y(edge[i])}`).join("L");
+    return `M${along(edges[layer + 1], run)}L${along(edges[layer], [...run].reverse())}Z`;
+  };
+  const chart = timeline({
+    label,
+    x: positions,
+    bounds: extent([0, ...edges.at(-1)]),
+    marks: (x, y) =>
+      series.map(({ stream }, layer) => svg("path", { class: `area ${stream}`, d: runs.map((run) => area(layer, run, x, y)).join("") })),
+    readings: (i) =>
+      series
+        .map(({ name, stream, values }) => [values[i], name, stream])
+        .filter(([value]) => value !== 0)
+        .reverse(),
+    formatX,
+  });
+  return h("figure", null, chart, timeTable(label, positions, xName, formatX, series));
+}
+
+/** A small line without axes, for a row of a table. */
+export function sparkline(values, label) {
+  const known = values.filter((value) => value !== null);
+  if (known.length < 2) return null;
+  const [min, max] = extent(known);
+  const x = linear([0, values.length - 1], [2, 118]);
+  const y = min === max ? () => 14 : linear([min, max], [25, 3]);
+  const path = values.map((value, i) => (value === null ? "" : `${(values[i - 1] ?? null) === null ? "M" : "L"}${x(i)} ${y(value)}`)).join("");
+  return svg("svg", { class: "spark", viewBox: "0 0 120 28", role: "img", "aria-label": label }, svg("path", { class: "line", d: path }));
 }
 
 /** Columns for a histogram or for categories. */

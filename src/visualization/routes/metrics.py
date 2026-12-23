@@ -177,6 +177,7 @@ def get_metrics() -> FlaskResponse:
                     "min": summary.get("min"),
                     "max": summary.get("max"),
                     "std": summary.get("std"),
+                    "trend": summary.get("trend", []),
                     "artifact_key": m.artifact_key,
                 },
             )
@@ -421,6 +422,7 @@ def _build_metric_data_response(metric: MetricInfo, time_range_minutes: int | No
         "p95": summary.get("p95"),
         "p99": summary.get("p99"),
         "artifacts": artifacts,
+        "complete": _discovery is None or _discovery.is_complete("aggregates"),
     }
 
     # Try to get raw values from the metric-values bucket first

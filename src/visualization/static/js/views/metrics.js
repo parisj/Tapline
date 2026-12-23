@@ -1,11 +1,12 @@
 /** What did the processors measure? A list of metrics, and one metric in detail. */
 
 import { failure, get } from "../api.js";
-import { bars, heatmap, lines, scatter } from "../charts.js";
+import { bars, heatmap, line, scatter, sparkline } from "../charts.js";
 import { h } from "../dom.js";
 import { UNKNOWN, axis, count, number, percent } from "../format.js";
-import { INCOMPLETE, choice, empty, figures, heading, link, loading, notice, select, table } from "../parts.js";
+import { INCOMPLETE, breakable, choice, empty, figures, heading, link, loading, notice, panel, processor as key, select, table } from "../parts.js";
 import { address } from "../router.js";
+import { streamOf } from "../streams.js";
 
 const RANGES = [["60", "1 hour"], ["1440", "24 hours"], ["", "All"]];
 const LATEST = 500;
@@ -53,14 +54,14 @@ function list(result, params) {
     !data.complete && notice(INCOMPLETE),
     filters,
     rows.length
-      ? h(
-          "section",
+      ? panel(
           null,
           table(
             "Metrics",
             [
-              { name: "Metric", cell: (metric) => link("metrics", open(metric), metric.metric_name) },
-              { name: "Processor", cell: (metric) => h("span", { class: "muted" }, metric.processor_name) },
+              { name: "Metric", cell: (metric) => link("metrics", open(metric), breakable(metric.metric_name)) },
+              { name: "Processor", cell: (metric) => key(metric.processor_name) },
+              { name: "Mean per minute", wide: true, cell: (metric) => h("span", { class: streamOf(metric.processor_name) }, sparkline(metric.trend, `Course of ${metric.metric_name}`)) },
               { name: "Values", num: true, wide: true, cell: (metric) => count(metric.count) },
               { name: "Mean", num: true, cell: (metric) => number(metric.avg) },
               { name: "Min", num: true, wide: true, cell: (metric) => number(metric.min) },
@@ -75,13 +76,14 @@ function list(result, params) {
 
 function detail(result, params) {
   const back = h("a", { class: "back", href: address("metrics", { range: params.range }) }, "All metrics");
-  const head = [back, heading(params.metric, ranges(params)), h("p", { class: "muted" }, [params.processor, params.version].filter(Boolean).join(" "))];
+  const head = [back, heading(breakable(params.metric), ranges(params)), h("p", null, key(params.processor ?? "", " ", h("span", { class: "muted" }, params.version)))];
   if (!result) return [head, loading()];
   if (!result.ok) return [head, notice(failure(result, "The values are"))];
   const { data } = result;
   if (data.no_data) return [head, empty("No values in this period.")];
   return [
     head,
+    data.complete === false && notice(INCOMPLETE),
     figures(
       [
         ["Values", count(data.count)],
@@ -90,7 +92,7 @@ function detail(result, params) {
       ],
       "compact",
     ),
-    charts(data.artifacts).map(([name, chart]) => h("section", null, h("h2", null, name), chart)),
+    h("div", { class: `views ${streamOf(params.processor)}` }, charts(data.artifacts).map(([name, chart]) => panel(name, chart))),
   ];
 }
 
@@ -142,7 +144,7 @@ function charts({ rate, categories, histogram, ellipse, contour, values = [] }) 
     const first = numbers.length - latest.length + 1;
     found.push([
       name,
-      lines({ label: name, x: latest.map((_, i) => first + i), xName: "Number", formatX: count, series: [{ name: "value", style: "first", values: latest }] }),
+      line({ label: name, x: latest.map((_, i) => first + i), xName: "Number", formatX: count, values: latest }),
     ]);
   }
   return found;

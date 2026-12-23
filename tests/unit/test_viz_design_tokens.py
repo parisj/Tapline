@@ -12,7 +12,7 @@ LIGHT, DARK = TOKENS.split("@media (prefers-color-scheme: dark)")
 
 
 def colours(css: str) -> dict[str, str]:
-    return dict(re.findall(r"--(\w+): (#[0-9a-f]{6});", css))
+    return dict(re.findall(r"--([\w-]+): (#[0-9a-f]{6});", css))
 
 
 def luminance(colour: str) -> float:
@@ -33,7 +33,7 @@ def test_contrast_of_black_on_white_is_21() -> None:
 @pytest.mark.req("AC-UI-2.2")
 @pytest.mark.parametrize("theme", [LIGHT, DARK], ids=["light", "dark"])
 @pytest.mark.parametrize("ink", ["text", "muted", "accent", "warning", "danger"])
-@pytest.mark.parametrize("ground", ["surface", "raised"])
+@pytest.mark.parametrize("ground", ["surface", "raised", "ground"])
 def test_text_is_readable(theme: str, ink: str, ground: str) -> None:
     palette = colours(theme)
 
@@ -41,4 +41,12 @@ def test_text_is_readable(theme: str, ink: str, ground: str) -> None:
 
 
 def test_both_themes_define_the_same_colours() -> None:
-    assert colours(LIGHT).keys() == colours(DARK).keys()
+    same_in_both = {"bar-text", "bar-muted"}
+
+    assert colours(LIGHT).keys() - same_in_both == colours(DARK).keys()
+
+
+@pytest.mark.req("AC-UI-2.2")
+def test_text_in_the_bar_is_readable() -> None:
+    for bar in (colours(LIGHT)["bar"], colours(DARK)["bar"]):
+        assert contrast(colours(LIGHT)["bar-muted"], bar) >= 4.5

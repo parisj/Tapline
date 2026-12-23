@@ -3,7 +3,7 @@
 import { failure, get } from "../api.js";
 import { h } from "../dom.js";
 import { bytes, count } from "../format.js";
-import { heading, loading, notice, table } from "../parts.js";
+import { heading, loading, notice, panel, table } from "../parts.js";
 
 const STATES = { up: ["Up", null], down: ["Down", "danger"], unknown: ["Unknown", "warning"] };
 const AUDIT = {
@@ -32,7 +32,7 @@ export const render = ({ status, buckets, audit }) => [
 
 function section(name, result, subject, show) {
   const content = !result ? loading() : result.ok ? show(result.data) : notice(failure(result, subject));
-  return h("section", null, h("h2", null, name), content);
+  return panel(name, content);
 }
 
 const serviceTable = (rows) =>
@@ -40,7 +40,7 @@ const serviceTable = (rows) =>
     "Services",
     [
       { name: "Service", cell: ({ name, url }) => (url ? h("a", { href: url, target: "_blank", rel: "noreferrer" }, name) : name) },
-      { name: "State", cell: ({ state }) => h("span", { class: STATES[state][1] }, STATES[state][0]) },
+      { name: "State", cell: ({ state }) => h("span", { class: `state ${state} ${STATES[state][1] ?? ""}` }, h("i"), STATES[state][0]) },
       { name: "Detail", cell: ({ detail }) => h("span", { class: "muted" }, detail) },
     ],
     rows,

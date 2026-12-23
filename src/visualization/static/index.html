@@ -13,10 +13,13 @@
   <body>
     <a class="skip" id="skip" href="#main">Skip to content</a>
     <header class="top">
+      <div class="bar">
       <a class="brand" href="#/overview" aria-label="Tapline, overview">
-        <svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
-          <path d="M4.5 6.5h23M16 6.5V17" stroke-width="5" stroke-linecap="square"/>
-          <circle cx="16" cy="26" r="4"/>
+        <svg viewBox="0 0 64 64" fill="none" stroke-width="6.6" aria-hidden="true">
+          <path d="M3 9.25H13.75A15 15 0 0 1 28.75 24.25V61" class="mark-a"/>
+          <path d="M3 15.75H13.75A8.5 8.5 0 0 1 22.25 24.25V61" class="mark-b"/>
+          <path d="M61 9.25H50.25A15 15 0 0 0 35.25 24.25V61" class="mark-c"/>
+          <path d="M61 15.75H50.25A8.5 8.5 0 0 0 41.75 24.25V61" class="mark-d"/>
         </svg>
         <span>Tapline</span>
       </a>
@@ -28,6 +31,7 @@
         <a href="#/system">System</a>
       </nav>
       <a class="health" id="health" href="#/system" aria-live="polite">Checking services</a>
+      </div>
     </header>
     <main id="main" tabindex="-1"><p class="muted">Loading</p></main>
     <noscript><p class="notice">The dashboard needs JavaScript.</p></noscript>
