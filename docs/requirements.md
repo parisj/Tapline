@@ -43,7 +43,7 @@ table. How to write one: [process/planner.md](process/planner.md).
 
 - **AC-TASK-2.1** Any exception in a processor makes the task fail, with the original exception type. *(open: worker-delivery)*
 - **AC-TASK-2.2** A task whose artifact could not be stored fails. *(open: worker-delivery)*
-- **AC-TASK-2.3** Two directories can use the same processor with different settings. *(open: worker-delivery)*
+- **AC-TASK-2.3** Two directories can use the same processor with different settings.
 - **AC-TASK-2.4** An image that cannot be decoded fails the task and produces no metrics. *(open: processor-correctness)*
 - **AC-TASK-2.5** A processor rejects a setting it does not know. *(open: processor-correctness)*
 

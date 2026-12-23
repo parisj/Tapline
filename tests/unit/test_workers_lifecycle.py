@@ -28,7 +28,7 @@ class TestAlgoLifecycle:
     def test_initial_state_is_empty(self) -> None:
         lifecycle = AlgoLifecycle()
 
-        assert lifecycle._initialized == set()
+        assert lifecycle._initialized == {}
 
     def test_ensure_initialized_calls_initialize_first_time(self) -> None:
         lifecycle = AlgoLifecycle()
@@ -38,13 +38,13 @@ class TestAlgoLifecycle:
 
         plan.processor.initialize.assert_called_once_with(plan.settings)
 
-    def test_initialized_set_tracks_name_version_key(self) -> None:
+    def test_tracks_the_processor_instance(self) -> None:
         lifecycle = AlgoLifecycle()
         plan = _make_plan(name="alg_a", version="1.0")
 
         lifecycle.ensure_initialized(plan)
 
-        assert ("alg_a", "1.0") in lifecycle._initialized
+        assert id(plan.processor) in lifecycle._initialized
 
     def test_idempotent_does_not_initialize_twice(self) -> None:
         lifecycle = AlgoLifecycle()
@@ -66,8 +66,8 @@ class TestAlgoLifecycle:
 
         plan_v1.processor.initialize.assert_called_once()
         plan_v2.processor.initialize.assert_called_once()
-        assert ("alg_a", "1.0") in lifecycle._initialized
-        assert ("alg_a", "2.0") in lifecycle._initialized
+        assert id(plan_v1.processor) in lifecycle._initialized
+        assert id(plan_v2.processor) in lifecycle._initialized
 
     def test_different_names_initialized_separately(self) -> None:
         lifecycle = AlgoLifecycle()
@@ -79,8 +79,20 @@ class TestAlgoLifecycle:
 
         plan_a.processor.initialize.assert_called_once()
         plan_b.processor.initialize.assert_called_once()
-        assert ("alg_a", "1.0") in lifecycle._initialized
-        assert ("alg_b", "1.0") in lifecycle._initialized
+        assert id(plan_a.processor) in lifecycle._initialized
+        assert id(plan_b.processor) in lifecycle._initialized
+
+    @pytest.mark.req("AC-TASK-2.3")
+    def test_two_instances_of_one_processor_get_their_own_settings(self) -> None:
+        lifecycle = AlgoLifecycle()
+        strict = _make_plan(name="alg_a", version="1.0", settings={"threshold": 0.9})
+        loose = _make_plan(name="alg_a", version="1.0", settings={"threshold": 0.1})
+
+        for plan in (strict, loose, strict, loose):
+            lifecycle.ensure_initialized(plan)
+
+        strict.processor.initialize.assert_called_once_with({"threshold": 0.9})
+        loose.processor.initialize.assert_called_once_with({"threshold": 0.1})
 
     def test_initialize_propagates_exception(self) -> None:
         lifecycle = AlgoLifecycle()
@@ -91,7 +103,7 @@ class TestAlgoLifecycle:
             lifecycle.ensure_initialized(plan)
 
         # Failed init should NOT mark as initialized (so retry is possible)
-        assert ("alg_a", "1.0") not in lifecycle._initialized
+        assert id(plan.processor) not in lifecycle._initialized
 
     def test_retry_after_failed_initialize(self) -> None:
         lifecycle = AlgoLifecycle()
@@ -105,7 +117,7 @@ class TestAlgoLifecycle:
         lifecycle.ensure_initialized(plan)
 
         assert plan.processor.initialize.call_count == 2
-        assert ("alg_a", "1.0") in lifecycle._initialized
+        assert id(plan.processor) in lifecycle._initialized
 
     def test_passes_plan_settings_to_initialize(self) -> None:
         lifecycle = AlgoLifecycle()
@@ -141,7 +153,7 @@ class TestAlgoLifecycle:
 
         # Even with 10 concurrent callers, initialize must run exactly once
         assert plan.processor.initialize.call_count == 1
-        assert ("alg_a", "1.0") in lifecycle._initialized
+        assert id(plan.processor) in lifecycle._initialized
 
     def test_separate_lifecycle_instances_are_independent(self) -> None:
         lifecycle_a = AlgoLifecycle()
@@ -153,5 +165,5 @@ class TestAlgoLifecycle:
 
         # Each lifecycle tracks initialization independently
         assert plan.processor.initialize.call_count == 2
-        assert ("alg_a", "1.0") in lifecycle_a._initialized
-        assert ("alg_a", "1.0") in lifecycle_b._initialized
+        assert id(plan.processor) in lifecycle_a._initialized
+        assert id(plan.processor) in lifecycle_b._initialized

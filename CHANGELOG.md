@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Workers and ingest
 
 - Events written before the rename from job to task (`JOB_CREATED` and so on) are read again instead of raising
+- Two directories can use the same processor with different settings; the second one was never initialized
 - `tapline_tasks_created_total` counts every published task per directory
 
 ### Aggregation, storage and configuration
