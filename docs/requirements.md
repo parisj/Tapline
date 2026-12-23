@@ -56,9 +56,9 @@ table. How to write one: [process/planner.md](process/planner.md).
 
 ### REQ-AGG-1: Every measurement is counted once
 
-- **AC-AGG-1.1** A window whose write fails is kept and written once storage is back. *(open: aggregation-delivery)*
-- **AC-AGG-1.2** Offsets are committed after the window that contains them is stored, and only then. *(open: aggregation-delivery)*
-- **AC-AGG-1.3** The last window is written when it ends, even if no further measurement arrives. *(open: aggregation-delivery)*
+- **AC-AGG-1.1** A window whose write fails is kept and written once storage is back.
+- **AC-AGG-1.2** Offsets are committed after the window that contains them is stored, and only then.
+- **AC-AGG-1.3** The last window is written when it ends, even if no further measurement arrives.
 - **AC-AGG-1.4** A measurement belongs to the window of its own timestamp. *(open: event-time-windows)*
 - **AC-AGG-1.5** The collector process exits with an error when its worker thread dies. *(open: aggregation-delivery)*
 
@@ -72,7 +72,7 @@ table. How to write one: [process/planner.md](process/planner.md).
 ### REQ-STORE-1: Storage survives short outages and does not grow without limit
 
 - **AC-STORE-1.1** A network error is retried; a permission error is not.
-- **AC-STORE-1.2** Configured bucket names are used everywhere. *(open: aggregation-delivery)*
+- **AC-STORE-1.2** Configured bucket names are used everywhere.
 - **AC-STORE-1.3** Objects older than the configured retention are removed. *(open: storage-layout)*
 - **AC-STORE-1.4** Reading one metric lists only that metric's objects. *(open: storage-layout)*
 

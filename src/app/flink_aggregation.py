@@ -29,12 +29,14 @@ import time
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 import numpy as np
+from confluent_kafka import KafkaException
 from dotenv import load_dotenv
 
 from src.app.finite import is_finite, non_finite_to_none
+from src.app.unstored_windows import MAX_BUFFERED_MEASUREMENTS, UnstoredWindows, store_groups
 from src.domain.events import EventType
 from src.flink.config import FlinkConfig, load_flink_config
 from src.observability.config import load_observability_config
@@ -51,8 +53,10 @@ from src.streaming.producer import EventProducer
 from src.utils.logging import configure_logging, get_logger
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
     from types import FrameType
+
+    from src.domain.events import EventEnvelope
 
 logger = get_logger("pipeline.app.flink_aggregation")
 
@@ -74,6 +78,9 @@ class MetricAggregate:
     aggregation_mask: int
     meta: dict[str, Any] | None = None
     values: list[Any] = field(default_factory=list)  # Can be float, bool, dict, etc. All numbers are finite.
+    # First measurement of this aggregate. It keeps two documents apart that are otherwise equal, for example the two
+    # halves of a minute with a restart in between: storage keeps equal content only once.
+    first_event_id: str | None = None
     non_finite_count: int = 0  # Measurements left out because they hold NaN, infinity or a number beyond float
 
     @property
@@ -160,11 +167,30 @@ def summarize(values: Sequence[float]) -> dict[str, float | None]:
     return {name: float(value) if np.isfinite(value) else None for name, value in statistics.items()}
 
 
+@dataclass
+class ClosedWindow:
+    """A window that takes no more measurements, with the aggregates that are not stored yet."""
+
+    start: datetime
+    end: datetime
+    aggregates: dict[tuple[str, str, str], MetricAggregate]
+
+    @property
+    def measurement_count(self) -> int:
+        return sum(aggregate.count for aggregate in self.aggregates.values())
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
 class TumblingWindowAggregator:
     """Simple tumbling window aggregator for metrics.
 
     This is a lightweight Python implementation of what PyFlink would do.
     For production, consider using actual PyFlink with windowed operations.
+
+    A window that could not be stored is kept and tried again by the next flush.
     """
 
     def __init__(
@@ -172,20 +198,23 @@ class TumblingWindowAggregator:
         window_size_sec: int,
         storage: MinioStorageService,
         producer: EventProducer,
+        clock: Callable[[], datetime] = _utc_now,
     ) -> None:
         self._window_size_sec = window_size_sec
         self._storage = storage
         self._producer = producer
+        self._clock = clock
 
         # Current window state keyed by (processor_name, processor_version, metric_name)
         self._current_window: dict[tuple[str, str, str], MetricAggregate] = {}
         self._window_start: datetime | None = None
         self._window_end: datetime | None = None
+        self._unstored = UnstoredWindows(self._store_window)
 
         self._lock = threading.Lock()
         self._aggregates_produced = 0
 
-    def add_metric(self, event_payload: dict[str, Any]) -> None:
+    def add_metric(self, event_payload: dict[str, Any], event_id: str | None = None) -> None:
         """Add a metric event to the current window.
 
         Handles all value types:
@@ -207,16 +236,11 @@ class TumblingWindowAggregator:
                 return
 
             key = (processor_name, processor_version, metric_name)
-            now = datetime.now(UTC)
 
             with self._lock:
-                # Initialize window if needed
+                now = self._clock()
+                self._close_window_if_ended(now)
                 if self._window_start is None:
-                    self._init_window(now)
-
-                # Check if we need to flush and start new window
-                if self._window_end is not None and now >= self._window_end:
-                    self._flush_window()
                     self._init_window(now)
 
                 # Add to accumulator
@@ -227,6 +251,7 @@ class TumblingWindowAggregator:
                         metric_name=metric_name,
                         aggregation_mask=aggregation_mask,
                         meta=meta,
+                        first_event_id=event_id,
                     )
 
                 # Store value as appropriate type
@@ -237,14 +262,12 @@ class TumblingWindowAggregator:
                     self._current_window[key].values.append(1 if value else 0)
                 elif isinstance(value, (int, float)):
                     self._current_window[key].values.append(float(value))
-                elif isinstance(value, dict):
-                    # Preserve dict values (e.g., {x, y} for 2D points)
-                    self._current_window[key].values.append(value)
                 else:
-                    # Store other types as-is (strings, etc.)
+                    # Preserve other values as they are (e.g., {x, y} for 2D points)
                     self._current_window[key].values.append(value)
 
         except Exception as e:
+            # A malformed payload stays malformed; it must not stop the measurements after it.
             logger.warning("Failed to add metric: %s", e)
 
     def _init_window(self, now: datetime) -> None:
@@ -266,89 +289,231 @@ class TumblingWindowAggregator:
             self._window_end.isoformat(),
         )
 
-    def _flush_window(self) -> None:
-        """Flush current window aggregates to storage and Kafka."""
-        if not self._current_window or self._window_start is None:
-            return
+    def _close_window(self) -> None:
+        """Hand the current window over for storing."""
+        if self._window_start is not None and self._window_end is not None and self._current_window:
+            self._unstored.append(ClosedWindow(self._window_start, self._window_end, self._current_window))
+        self._current_window = {}
+        self._window_start = None
+        self._window_end = None
 
-        window_start = self._window_start
-        window_end = self._window_end
+    def _close_window_if_ended(self, now: datetime) -> None:
+        if self._window_end is not None and now >= self._window_end:
+            self._close_window()
 
-        # Ensure both window bounds are set
-        if window_start is None or window_end is None:
-            return
+    def flush_ended(self) -> bool:
+        """Store every window whose time is over, including those that failed before.
 
-        for aggregate in self._current_window.values():
-            if aggregate.count == 0 and aggregate.non_finite_count == 0:
-                continue
+        Returns:
+            True if at least one window was completed. Its offsets may be committed once `is_empty` holds too.
 
-            # Create aggregate document
-            aggregate_doc = {
-                "processor_name": aggregate.processor_name,
-                "processor_version": aggregate.processor_version,
-                "metric_name": aggregate.metric_name,
-                "aggregation_mask": aggregate.aggregation_mask,
-                "meta": aggregate.meta,
-                "window_start": window_start.isoformat(),
-                "window_end": window_end.isoformat(),
-                "window_start_unix": int(window_start.timestamp()),
-                "window_end_unix": int(window_end.timestamp()),
-                "window_size_sec": self._window_size_sec,
-                "summary": aggregate.to_summary(),
-                "values": aggregate.values,  # Include raw values for detailed analysis
-            }
-
-            # Store to MinIO
-            try:
-                aggregate_bytes = json.dumps(aggregate_doc, indent=2, allow_nan=False).encode("utf-8")
-                object_ref = self._storage.store(
-                    data=aggregate_bytes,
-                    bucket="aggregates",
-                    mime="application/json",
-                )
-
-                logger.info(
-                    "Stored aggregate: %s/%s/%s, count=%d, path=%s",
-                    aggregate.processor_name,
-                    aggregate.processor_version,
-                    aggregate.metric_name,
-                    aggregate.count,
-                    object_ref.full_path,
-                )
-
-                # Publish AGGREGATE_PRODUCED event
-                self._producer.publish_aggregate_produced(
-                    source_id="flink_aggregation",
-                    processor_name=aggregate.processor_name,
-                    processor_version=aggregate.processor_version,
-                    metric_name=aggregate.metric_name,
-                    window_start=window_start.isoformat(),
-                    window_end=window_end.isoformat(),
-                    count=aggregate.count,
-                    summary=aggregate.to_summary(),
-                    object_ref=object_ref.full_path,
-                )
-
-                self._aggregates_produced += 1
-                FLINK_AGGREGATIONS_PRODUCED.inc()
-
-            except Exception as e:
-                logger.exception("Failed to store aggregate: %s", e)
-
-        logger.info(
-            "Flushed window %s: %d aggregates",
-            window_start.isoformat(),
-            len(self._current_window),
-        )
+        """
+        with self._lock:
+            self._close_window_if_ended(self._clock())
+            return bool(self._unstored.store_waiting())
 
     def flush(self) -> None:
-        """Force flush current window (for graceful shutdown)."""
+        """Force flush all windows, also the running one (for graceful shutdown)."""
         with self._lock:
-            self._flush_window()
+            self._close_window()
+            self._unstored.store_waiting(force=True)
+
+    def _store_window(self, window: ClosedWindow, deadline: float) -> bool:
+        """Store what is left of a window; return True when it is complete."""
+        stored = store_groups(window.aggregates, lambda aggregate: self._store_aggregate(window, aggregate), deadline)
+        logger.info("Flushed window %s: %d aggregates", window.start.isoformat(), stored)
+        return not window.aggregates
+
+    def _store_aggregate(self, window: ClosedWindow, aggregate: MetricAggregate) -> None:
+        """Write one aggregate to storage and announce it in Kafka."""
+        if aggregate.count == 0 and aggregate.non_finite_count == 0:
+            return
+
+        summary = aggregate.to_summary()
+        aggregate_doc = {
+            "processor_name": aggregate.processor_name,
+            "processor_version": aggregate.processor_version,
+            "metric_name": aggregate.metric_name,
+            "aggregation_mask": aggregate.aggregation_mask,
+            "meta": aggregate.meta,
+            "window_start": window.start.isoformat(),
+            "window_end": window.end.isoformat(),
+            "window_start_unix": int(window.start.timestamp()),
+            "window_end_unix": int(window.end.timestamp()),
+            "window_size_sec": self._window_size_sec,
+            "first_event_id": aggregate.first_event_id,
+            "summary": summary,
+            "values": aggregate.values,  # Include raw values for detailed analysis
+        }
+        object_ref = self._storage.store(
+            data=json.dumps(aggregate_doc, indent=2, allow_nan=False).encode("utf-8"),
+            bucket=self._storage.buckets["aggregates"],
+            mime="application/json",
+        )
+        logger.info(
+            "Stored aggregate: %s/%s/%s, count=%d, path=%s",
+            aggregate.processor_name,
+            aggregate.processor_version,
+            aggregate.metric_name,
+            aggregate.count,
+            object_ref.full_path,
+        )
+        self._aggregates_produced += 1
+        FLINK_AGGREGATIONS_PRODUCED.inc()
+
+        try:
+            self._producer.publish_aggregate_produced(
+                source_id="flink_aggregation",
+                processor_name=aggregate.processor_name,
+                processor_version=aggregate.processor_version,
+                metric_name=aggregate.metric_name,
+                window_start=window.start.isoformat(),
+                window_end=window.end.isoformat(),
+                count=aggregate.count,
+                summary=summary,
+                object_ref=object_ref.full_path,
+            )
+        except Exception:
+            # The stored document is the result; the event only announces it. Repeating the window for a missing
+            # announcement would hold back measurements that are already safe.
+            logger.exception("Failed to announce aggregate %s", object_ref.full_path)
+
+    @property
+    def is_empty(self) -> bool:
+        """True when every measurement received so far is stored."""
+        return not self._current_window and not self._unstored
+
+    @property
+    def is_full(self) -> bool:
+        """True when storage fails and no more measurements may be taken in."""
+        if not self._unstored:
+            return False
+        in_current_window = sum(aggregate.count for aggregate in self._current_window.values())
+        return self._unstored.measurement_count + in_current_window >= MAX_BUFFERED_MEASUREMENTS
 
     @property
     def aggregates_produced(self) -> int:
         return self._aggregates_produced
+
+
+class MetricConsumer(Protocol):
+    """What the aggregation needs from a Kafka consumer (see `EventConsumer`)."""
+
+    def poll(self, timeout: float = 1.0) -> EventEnvelope | None:
+        """Return the next event, or None when there is none within the timeout."""
+        ...
+
+    def mark_processed(self) -> None:
+        """Mark the most recently polled message as processed."""
+        ...
+
+    def commit_processed(self) -> None:
+        """Commit the offsets of all marked messages; raise KafkaException if the broker refuses."""
+        ...
+
+    def get_assignment(self) -> list[tuple[str, int]]:
+        """Return the assigned (topic, partition) pairs."""
+        ...
+
+    def pause_partition(self, topic: str, partition: int) -> None:
+        """Deliver no messages of this partition until resumed."""
+        ...
+
+    def resume_all(self) -> None:
+        """Resume all paused partitions."""
+        ...
+
+    def close(self) -> None:
+        """Commit the marked messages and leave the consumer group."""
+        ...
+
+
+def aggregate_metrics(
+    consumer: MetricConsumer,
+    aggregator: TumblingWindowAggregator,
+    stop_event: threading.Event,
+) -> int:
+    """Feed metric events into windows until stopped, and commit what is stored.
+
+    A message is marked as processed when it enters a window. The marks are committed only while the aggregator is
+    empty, that is when every marked message is stored. The flush therefore comes before the new event is added.
+
+    Returns:
+        Number of metric events processed
+
+    """
+    events_processed = 0
+    last_log_time = time.time()
+    commit_due = False
+    paused = False
+    event: EventEnvelope | None = None
+
+    try:
+        while not stop_event.is_set():
+            # Polling goes on while paused, otherwise Kafka hands the partitions to somebody else.
+            if aggregator.is_full:
+                # An event despite the pause comes from a partition assigned since; pause that one too.
+                if not paused or event is not None:
+                    logger.warning("Storage fails and the buffer is full: not reading more metrics")
+                    for topic, partition in consumer.get_assignment():
+                        consumer.pause_partition(topic, partition)
+                    paused = True
+            elif paused:
+                consumer.resume_all()
+                paused = False
+
+            event = _poll(consumer)
+
+            commit_due |= aggregator.flush_ended()
+            if commit_due and aggregator.is_empty:
+                commit_due = not _commit(consumer)
+
+            if event is not None:
+                if event.event_type == EventType.METRIC_EMITTED:
+                    aggregator.add_metric(event.payload, event.event_id)
+                    events_processed += 1
+                consumer.mark_processed()
+
+            # Periodic logging
+            now = time.time()
+            if now - last_log_time >= _LOG_INTERVAL_SEC:
+                logger.info(
+                    "Aggregation status: events_processed=%d, aggregates_produced=%d",
+                    events_processed,
+                    aggregator.aggregates_produced,
+                )
+                last_log_time = now
+
+    finally:
+        aggregator.flush()
+        if aggregator.is_empty:
+            consumer.close()
+        else:
+            # close() would commit the marked messages, and the unstored ones among them would be lost.
+            logger.error("Stopped before all windows were stored; their metrics are read again after the next start")
+
+    return events_processed
+
+
+def _poll(consumer: MetricConsumer) -> EventEnvelope | None:
+    """Poll once; skip a message that cannot be decoded."""
+    try:
+        return consumer.poll(timeout=1.0)
+    except (ValueError, KeyError, TypeError) as e:
+        # It will never decode. Without the mark, every restart would stop at it again.
+        logger.warning("Skipped a metric message that cannot be decoded: %s", e)
+        consumer.mark_processed()
+        return None
+
+
+def _commit(consumer: MetricConsumer) -> bool:
+    try:
+        consumer.commit_processed()
+    except KafkaException as e:
+        # The marks remain, so a later commit covers them.
+        logger.warning("Failed to commit offsets: %s", e)
+        return False
+    return True
 
 
 def run_aggregation_job(
@@ -383,41 +548,15 @@ def run_aggregation_job(
         flink_config.kafka_consumer_group,
     )
 
-    events_processed = 0
-    last_log_time = time.time()
-
     try:
-        while not stop_event.is_set():
-            event = consumer.poll(timeout=1.0)
-
-            if event is None:
-                continue
-
-            if event.event_type == EventType.METRIC_EMITTED:
-                aggregator.add_metric(event.payload)
-                events_processed += 1
-
-            # Periodic logging
-            now = time.time()
-            if now - last_log_time >= _LOG_INTERVAL_SEC:
-                logger.info(
-                    "Aggregation status: events_processed=%d, aggregates_produced=%d",
-                    events_processed,
-                    aggregator.aggregates_produced,
-                )
-                last_log_time = now
-
-    finally:
-        # Flush remaining data
-        aggregator.flush()
-        consumer.close()
-        producer.close()
-
+        events_processed = aggregate_metrics(consumer, aggregator, stop_event)
         logger.info(
             "Aggregation job stopped: events_processed=%d, aggregates_produced=%d",
             events_processed,
             aggregator.aggregates_produced,
         )
+    finally:
+        producer.close()
 
 
 def main() -> None:

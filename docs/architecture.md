@@ -76,6 +76,13 @@ Time-windowed metric aggregation.
 - NaN and infinite values are left out and counted in `summary.non_finite_count`
 - Writes directly to MinIO
 
+The aggregation and the collector of raw values (`src/app/metric_values_collector.py`) deliver the same way:
+
+- A window is stored when its time is over, also when no further measurement arrives, and on a normal stop
+- Offsets are committed after the windows that contain them are stored, so a crash repeats work and loses nothing
+- A window that cannot be stored stays in memory and is tried again every 5 seconds
+  (`src/app/unstored_windows.py`). When 100,000 measurements wait, reading pauses and the rest stays in Kafka
+
 ### Visualization (`src/visualization/`)
 
 Flask-based REST API and dashboard.
