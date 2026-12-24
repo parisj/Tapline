@@ -54,6 +54,45 @@ def test_right_settings_have_no_problem() -> None:
     assert find_problems(DECLARED, {"detector": {"min_area": 0, "method": "Simple"}, "share": 1}) == []
 
 
+RANGE = (
+    Setting("low", 10, "Lowest", low=0, at_most="high"),
+    Setting("high", 200.0, "Highest", low=0),
+)
+
+
+@pytest.mark.parametrize(
+    ("settings", "problems"),
+    [
+        ({"low": 200, "high": 200}, []),
+        ({"low": 201, "high": 200}, ["low must not be above high, but 201 is above 200"]),
+        ({"low": 201}, ["low must not be above high, but 201 is above 200"]),  # above the default
+        ({"high": 5}, ["low must not be above high, but 10 is above 5"]),
+        ({"low": 201, "high": -1}, ["high must be at least 0, not -1"]),  # said once, not twice
+        ({"low": "x", "high": 5}, ["low must be a whole number, not 'x'"]),
+    ],
+)
+def test_a_lowest_value_above_the_highest_is_a_problem(settings: dict, problems: list[str]) -> None:
+    assert find_problems(RANGE, settings) == problems
+
+
+def test_included_processors_refuse_every_minimum_above_its_maximum() -> None:
+    registry = build_default_registry()
+    pairs = {
+        (setting.name, setting.at_most)
+        for name, version in registry.known()
+        for setting in registry.create(name, version).settings
+        if setting.at_most
+    }
+
+    assert pairs == {
+        ("detector.min_threshold", "detector.max_threshold"),
+        ("detector.min_area", "detector.max_area"),
+        ("detector.min_contour_area", "detector.max_contour_area"),
+        ("detector.canny_threshold1", "detector.canny_threshold2"),
+        ("thresholds.min_brightness", "thresholds.max_brightness"),
+    }
+
+
 def test_every_included_processor_describes_itself_and_its_settings() -> None:
     registry = build_default_registry()
     for name, version in registry.known():
@@ -95,7 +134,7 @@ def test_secrets_are_recognised(name: str, value: object, secret: bool) -> None:
 
 
 def test_an_even_filter_size_is_refused() -> None:
-    declared = build_default_registry().create("edge_detection", "1.0.0").settings
+    declared = build_default_registry().create("edge_detection", "2.0.0").settings
 
     assert find_problems(declared, {"detector": {"sobel_ksize": 4}}) == [
         "detector.sobel_ksize must be one of 1, 3, 5, 7, not 4",

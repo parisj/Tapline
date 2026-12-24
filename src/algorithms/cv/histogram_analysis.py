@@ -11,12 +11,14 @@ Analyzes color and intensity distributions in images:
 from __future__ import annotations
 
 import json
+from itertools import combinations
 from typing import TYPE_CHECKING, Any
 
 import cv2
 import numpy as np
 
 from src.algorithms.base import Processor
+from src.algorithms.image import decode_image
 from src.algorithms.settings import Setting
 from src.domain.evaluation import AggregationType
 from src.domain.results import Artifact, Measurement, ProcessorResult
@@ -38,7 +40,13 @@ class HistogramAnalysisProcessor(Processor):
     description = "Measures how brightness and colour are distributed in an image."
     settings = (
         Setting("histogram.num_bins", 256, "Steps the brightness is divided into", low=2, high=256),
-        Setting("histogram.peak_threshold", 0.1, "Lower peaks are ignored. 1 is the highest peak", low=0, high=1),
+        Setting(
+            "histogram.peak_threshold",
+            0.1,
+            "Peaks that rise less above what is beside them are ignored. 1 is the height of the highest peak",
+            low=0,
+            high=1,
+        ),
         Setting(
             "histogram.bimodal_threshold",
             0.3,
@@ -58,7 +66,7 @@ class HistogramAnalysisProcessor(Processor):
 
     @property
     def version(self) -> str:
-        return "1.0.0"
+        return "2.0.0"
 
     def initialize(self, settings: Mapping[str, Any]) -> None:
         """Initialize with histogram parameters from settings."""
@@ -86,24 +94,8 @@ class HistogramAnalysisProcessor(Processor):
         return hist
 
     def _count_peaks(self, hist: np.ndarray) -> int:
-        """Count significant peaks in histogram.
-
-        A peak is a local maximum above the threshold.
-        """
-        # Smooth histogram to reduce noise
-        kernel_size = max(3, self._num_bins // 32)
-        if kernel_size % 2 == 0:
-            kernel_size += 1
-        smoothed = np.convolve(hist, np.ones(kernel_size) / kernel_size, mode="same")
-
-        # Find local maxima
-        peaks = []
-        for i in range(1, len(smoothed) - 1):
-            is_local_max = smoothed[i] > smoothed[i - 1] and smoothed[i] > smoothed[i + 1]
-            if is_local_max and smoothed[i] >= self._peak_threshold * smoothed.max():
-                peaks.append(i)
-
-        return len(peaks)
+        """Count significant peaks in histogram."""
+        return len(_peaks(_smoothed(hist, self._num_bins // 32), self._peak_threshold))
 
     def _compute_spread(self, hist: np.ndarray) -> float:
         """Compute histogram spread as standard deviation of distribution."""
@@ -151,72 +143,16 @@ class HistogramAnalysisProcessor(Processor):
         return p1, p99, range_ratio
 
     def _is_bimodal(self, hist: np.ndarray) -> bool:
-        """Detect if histogram is bimodal (two distinct peaks).
-
-        Uses valley detection between peaks.
-        """
-        # Smooth histogram
-        kernel_size = max(3, self._num_bins // 16)
-        if kernel_size % 2 == 0:
-            kernel_size += 1
-        smoothed = np.convolve(hist, np.ones(kernel_size) / kernel_size, mode="same")
-
-        # Find peaks
-        peaks = []
-        for i in range(1, len(smoothed) - 1):
-            is_local_max = smoothed[i] > smoothed[i - 1] and smoothed[i] > smoothed[i + 1]
-            if is_local_max and smoothed[i] >= self._peak_threshold * smoothed.max():
-                peaks.append((i, smoothed[i]))
-
-        if len(peaks) < 2:
-            return False
-
-        # Sort by height and take top 2
-        peaks.sort(key=lambda x: x[1], reverse=True)
-        peak1_idx, peak1_val = peaks[0]
-        peak2_idx, peak2_val = peaks[1]
-
-        # Ensure peak1 is to the left
-        if peak1_idx > peak2_idx:
-            peak1_idx, peak2_idx = peak2_idx, peak1_idx
-            peak1_val, peak2_val = peak2_val, peak1_val
-
-        # Find minimum between peaks
-        valley_region = smoothed[peak1_idx:peak2_idx]
-        if len(valley_region) == 0:
-            return False
-
-        valley_min = valley_region.min()
-        smaller_peak = min(peak1_val, peak2_val)
-
-        # Bimodal if valley is significantly lower than both peaks
-        if smaller_peak > 0:
-            valley_ratio = valley_min / smaller_peak
-            return bool(valley_ratio < (1.0 - self._bimodal_threshold))
-
-        return False
+        """Say whether there are two peaks with a valley between them that is deep enough."""
+        smoothed = _smoothed(hist, self._num_bins // 16)
+        return any(
+            smoothed[left:right].min() < (1.0 - self._bimodal_threshold) * min(smoothed[left], smoothed[right])
+            for left, right in combinations(_peaks(smoothed, self._peak_threshold), 2)
+        )
 
     def run(self, image_bytes: bytes, settings: Mapping[str, Any]) -> ProcessorResult:  # noqa: ARG002
         """Analyze histogram and return metrics."""
-        # Decode image
-        nparr = np.frombuffer(image_bytes, np.uint8)
-        img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
-
-        if img is None:
-            return ProcessorResult(
-                metrics={
-                    "histogram_peaks": Measurement(
-                        value=0,
-                        aggregation=AggregationType.STATS | AggregationType.TALLY,
-                        meta={"error": "Failed to decode image"},
-                    ),
-                    "is_bimodal": Measurement(
-                        value=False,
-                        aggregation=AggregationType.TALLY | AggregationType.RATE,
-                        meta={"true_label": "bimodal", "false_label": "unimodal"},
-                    ),
-                },
-            )
+        img = decode_image(image_bytes)
 
         # Convert to grayscale for intensity histogram
         gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
@@ -324,6 +260,42 @@ class HistogramAnalysisProcessor(Processor):
                 ),
             ),
         )
+
+
+def _smoothed(hist: np.ndarray, width: int) -> np.ndarray:
+    """Return the mean of every bin and those around it. Beyond both ends the histogram is mirrored."""
+    reach = width // 2
+    window = np.ones(2 * reach + 1)  # Dividing later keeps equal bins exactly equal.
+    return np.convolve(np.pad(hist, reach, mode="reflect"), window, mode="valid") / len(window)
+
+
+def _peaks(hist: np.ndarray, threshold: float) -> list[int]:
+    """Return where the peaks are.
+
+    A peak falls by this share of the highest bin before the next one rises, so that ripples are none. It can be several
+    bins wide and can lie at either end: black and white are grey levels like the others. A flat histogram has no peak.
+    """
+    least = threshold * hist.max()
+    found: list[int] = []
+    top = 0
+    lowest = hist[0]
+    is_rising = True
+    for i, value in enumerate(hist):
+        if is_rising:
+            if value > hist[top]:
+                top = i
+            elif value < hist[top] and hist[top] - value >= least:
+                found.append(top)
+                lowest = value
+                is_rising = False
+        elif value > lowest and value - lowest >= least:
+            top = i
+            is_rising = True
+        else:
+            lowest = min(lowest, value)
+    if is_rising and hist[top] > lowest and hist[top] - lowest >= least:
+        found.append(top)
+    return found
 
 
 # Backwards compatibility alias

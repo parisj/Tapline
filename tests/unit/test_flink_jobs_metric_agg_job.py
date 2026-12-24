@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import sys
 import types
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -368,6 +369,46 @@ class TestCreateJob:
         # Expect two jars: flink-connector-kafka and kafka-clients
         assert any("flink-connector-kafka" in a for a in args)
         assert any("kafka-clients" in a for a in args)
+
+
+class _Builder:
+    """Collects what a builder of the Kafka connector is told."""
+
+    def __init__(self) -> None:
+        self.properties: dict[str, str] = {}
+
+    def set_property(self, name: str, value: str) -> _Builder:
+        self.properties[name] = value
+        return self
+
+    def build(self) -> dict[str, str]:
+        return self.properties
+
+    def __getattr__(self, _name: str) -> Any:
+        return lambda *_arguments: self
+
+
+class TestSecurity:
+    def test_source_and_sink_use_the_settings_of_kafka(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        text = Path("src/config/kafka.toml").read_text(encoding="utf-8")
+        config = tmp_path / "kafka.toml"
+        config.write_text(
+            text.replace('protocol = "PLAINTEXT"', 'protocol = "SASL_SSL"\nsasl_mechanism = "SCRAM-SHA-512"')
+        )
+        monkeypatch.setattr(mod, "_KAFKA", config)
+        monkeypatch.setenv("KAFKA_SASL_USERNAME", "ada")
+        monkeypatch.setenv("KAFKA_SASL_PASSWORD", "pw")
+        source, sink = _Builder(), _Builder()
+        monkeypatch.setattr(mod.KafkaSource, "builder", lambda: source)
+        monkeypatch.setattr(mod.KafkaSink, "builder", lambda: sink)
+
+        with patch.object(mod, "StreamExecutionEnvironment"):
+            create_job()
+
+        assert source.properties == sink.properties
+        assert source.properties["security.protocol"] == "SASL_SSL"
+        assert source.properties["sasl.mechanism"] == "SCRAM-SHA-512"
+        assert 'username="ada" password="pw"' in source.properties["sasl.jaas.config"]
 
 
 class TestMain:

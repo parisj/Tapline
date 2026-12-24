@@ -1,5 +1,5 @@
 # YOLO Segmentation Configuration
-# Algorithm: yolo_segmentation v1.0.0
+# Algorithm: model_yolo_segmentation v1.1.0
 #
 # Instance segmentation using Ultralytics YOLO
 # Requires: pixi install --environment ml

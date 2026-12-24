@@ -53,6 +53,7 @@ class FlinkConfig:
     kafka_consumer_group: str
     kafka_commit_on_checkpoints: bool
     kafka_start_from_earliest: bool
+    kafka_bootstrap_servers: str = ""  # Empty means the address in kafka.toml.
 
 
 def load_flink_config(path: Path) -> FlinkConfig:
@@ -100,4 +101,5 @@ def load_flink_config(path: Path) -> FlinkConfig:
         kafka_consumer_group=kafka.get("consumer_group", "tapline-flink"),
         kafka_commit_on_checkpoints=kafka.get("commit_on_checkpoints", True),
         kafka_start_from_earliest=kafka.get("start_from_earliest", True),
+        kafka_bootstrap_servers=kafka.get("bootstrap_servers", ""),
     )

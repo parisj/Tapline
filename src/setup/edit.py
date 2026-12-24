@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 from src.access.accounts import Role
-from src.algorithms.settings import HIDDEN, Setting, flatten, is_secret
+from src.algorithms.settings import HIDDEN, Setting, find_contradictions, flatten, is_secret
 from src.setup.review import review
 from src.utils.logging import get_logger
 
@@ -482,6 +482,7 @@ def _checked(known: dict[Place, tuple[Setting, Any]], changes: list[Change]) -> 
             problems[title] = "This is in the request twice"
         elif change.after != current:
             values[place] = rule.convert(change.after)
+    problems |= _contradictions(known, values)
     if problems:
         msg = "Nothing was saved"
         raise EditRefusedError(msg, problems, is_conflict=is_conflict)
@@ -489,6 +490,19 @@ def _checked(known: dict[Place, tuple[Setting, Any]], changes: list[Change]) -> 
         msg = "There is nothing to save"
         raise EditRefusedError(msg)
     return values
+
+
+def _contradictions(known: dict[Place, tuple[Setting, Any]], values: dict[Place, Any]) -> dict[str, str]:
+    """Say which new values contradict another setting of their file. What was contradictory before is no reason."""
+    problems: dict[str, str] = {}
+    for file in dict.fromkeys(file for file, _ in values):
+        rules = {name: rule for (other, name), (rule, _) in known.items() if other == file}
+        after = {name: values.get((file, name), known[file, name][1]) for name in rules}
+        for name, problem in find_contradictions(tuple(rules.values()), after).items():
+            changed = next((one for one in (name, rules[name].at_most) if (file, one) in values), None)
+            if changed:
+                problems[f"{file} {changed}"] = problem
+    return problems
 
 
 def _known(database: Connection) -> dict[Place, str]:

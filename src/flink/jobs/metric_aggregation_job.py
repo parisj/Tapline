@@ -11,10 +11,9 @@ The job provides:
 - Monitoring via Flink UI
 - Audit trail through Flink history server
 
-Usage:
-    pixi run run-flink-job
+The pipeline does not start this job. `pixi run run-flink-job` submits the SQL job instead.
 
-    Or submit directly:
+Usage:
     flink run -py src/flink/jobs/metric_aggregation_job.py
 """
 
@@ -42,6 +41,8 @@ from pyflink.datastream.connectors.kafka import (
 )
 from pyflink.datastream.functions import MapFunction, ProcessWindowFunction
 from pyflink.datastream.window import Time, TumblingProcessingTimeWindows
+
+_KAFKA = Path(__file__).parents[2] / "config" / "kafka.toml"
 
 
 def _setup_path() -> None:
@@ -202,19 +203,27 @@ def create_job() -> StreamExecutionEnvironment:
     ]
     env.add_jars(*jars)
 
+    # Import here: the project is in the path only now, when Flink runs this file by itself.
+    from src.flink.kafka_options import java_client_options  # noqa: PLC0415
+    from src.streaming.config import load_kafka_config  # noqa: PLC0415
+
+    security = java_client_options(load_kafka_config(_KAFKA)).items()
+
     # Create Kafka source
-    kafka_source = (
+    source_builder = (
         KafkaSource.builder()
         .set_bootstrap_servers(kafka_bootstrap)
         .set_topics(metrics_topic)
         .set_group_id(kafka_group_id)
         .set_starting_offsets(KafkaOffsetsInitializer.earliest())
         .set_value_only_deserializer(SimpleStringSchema())
-        .build()
     )
+    for name, value in security:
+        source_builder = source_builder.set_property(name, value)
+    kafka_source = source_builder.build()
 
     # Create Kafka sink
-    kafka_sink = (
+    sink_builder = (
         KafkaSink.builder()
         .set_bootstrap_servers(kafka_bootstrap)
         .set_record_serializer(
@@ -224,8 +233,10 @@ def create_job() -> StreamExecutionEnvironment:
             .build(),
         )
         .set_delivery_guarantee(DeliveryGuarantee.AT_LEAST_ONCE)
-        .build()
     )
+    for name, value in security:
+        sink_builder = sink_builder.set_property(name, value)
+    kafka_sink = sink_builder.build()
 
     # Build the streaming pipeline
     (

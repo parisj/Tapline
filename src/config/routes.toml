@@ -9,25 +9,25 @@
 
 [route.blob_detection]
 algorithm = "blob_detection"
-version = "1.0.0"
+version = "1.1.0"
 settings = "algorithms/blob_detection.toml"
 
 [route.edge_detection]
 algorithm = "edge_detection"
-version = "1.0.0"
+version = "2.0.0"
 settings = "algorithms/edge_detection.toml"
 
 [route.image_quality]
 algorithm = "image_quality"
-version = "1.0.0"
+version = "2.0.0"
 settings = "algorithms/image_quality.toml"
 
 [route.histogram_analysis]
 algorithm = "histogram_analysis"
-version = "1.0.0"
+version = "2.0.0"
 settings = "algorithms/histogram_analysis.toml"
 
 [route.contour_analysis]
 algorithm = "contour_analysis"
-version = "1.0.0"
+version = "2.0.0"
 settings = "algorithms/contour_analysis.toml"

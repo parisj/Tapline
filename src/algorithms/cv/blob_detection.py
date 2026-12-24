@@ -4,9 +4,9 @@ import json
 from typing import TYPE_CHECKING, Any
 
 import cv2
-import numpy as np
 
 from src.algorithms.base import Processor
+from src.algorithms.image import decode_image
 from src.algorithms.settings import Setting
 from src.domain.evaluation import AggregationType
 from src.domain.results import Artifact, Measurement, ProcessorResult
@@ -16,7 +16,11 @@ from src.utils.logging import get_logger
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    import numpy as np
+
 logger = get_logger(__name__)
+
+_JUST_ABOVE = 0.01
 
 
 class BlobDetectionProcessor(Processor):
@@ -30,16 +34,23 @@ class BlobDetectionProcessor(Processor):
 
     description = "Counts blobs in an image and measures their size and position."
     settings = (
-        Setting("detector.min_threshold", 10.0, "Lowest grey level tried to separate blobs", low=0, high=255),
+        Setting(
+            "detector.min_threshold",
+            10.0,
+            "Lowest grey level tried to separate blobs",
+            low=0,
+            high=255,
+            at_most="detector.max_threshold",
+        ),
         Setting("detector.max_threshold", 200.0, "Highest grey level tried", low=0, high=255),
         Setting("detector.threshold_step", 10.0, "Distance between two tried grey levels", low=1),
-        Setting("detector.min_area", 100.0, "Smallest blob, in square pixels", low=0),
+        Setting("detector.min_area", 100.0, "Smallest blob, in square pixels", low=0, at_most="detector.max_area"),
         Setting("detector.max_area", 50000.0, "Largest blob, in square pixels", low=0),
         Setting("detector.min_circularity", 0.1, "How round a blob must be. 1 is a circle", low=0, high=1),
         Setting("detector.min_convexity", 0.5, "How few dents a blob may have. 1 is none", low=0, high=1),
         Setting("detector.min_inertia_ratio", 0.1, "How stretched a blob may be. 1 is not at all", low=0, high=1),
         Setting("detector.filter_by_color", True, "Look only for blobs of one brightness"),  # noqa: FBT003
-        Setting("detector.blob_color", 0, "That brightness: 0 is dark, 255 is light", low=0, high=255),
+        Setting("detector.blob_color", 0, "That brightness: 0 is dark, 255 is light", choices=("0", "255")),
         Setting("algorithm.min_blob_count", 1, "Blobs an image needs to pass", low=0),
     )
 
@@ -53,7 +64,7 @@ class BlobDetectionProcessor(Processor):
 
     @property
     def version(self) -> str:
-        return "1.0.0"
+        return "1.1.0"
 
     def initialize(self, settings: Mapping[str, Any]) -> None:
         """Initialize the blob detector with parameters from settings."""
@@ -63,13 +74,17 @@ class BlobDetectionProcessor(Processor):
 
         # Thresholding
         params.minThreshold = options["detector.min_threshold"]
-        params.maxThreshold = options["detector.max_threshold"]
+        # OpenCV stops before the highest level.
+        params.maxThreshold = options["detector.max_threshold"] + _JUST_ABOVE
         params.thresholdStep = options["detector.threshold_step"]
+        # A blob has to be there at two levels, unless only one is tried.
+        is_one_level = params.minThreshold + params.thresholdStep >= params.maxThreshold
+        params.minRepeatability = 1 if is_one_level else 2
 
         # Filter by area
         params.filterByArea = True
         params.minArea = options["detector.min_area"]
-        params.maxArea = options["detector.max_area"]
+        params.maxArea = options["detector.max_area"] + _JUST_ABOVE
 
         # Filter by circularity
         params.filterByCircularity = True
@@ -155,25 +170,7 @@ class BlobDetectionProcessor(Processor):
         """Detect blobs in the image and return metrics."""
         min_blob_count = self.values(settings)["algorithm.min_blob_count"]
 
-        # Decode image
-        nparr = np.frombuffer(image_bytes, np.uint8)
-        img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
-
-        if img is None:
-            return ProcessorResult(
-                metrics={
-                    "blob_count": Measurement(
-                        value=0,
-                        aggregation=AggregationType.STATS | AggregationType.HISTOGRAM,
-                        meta={"error": "Failed to decode image"},
-                    ),
-                    "detection_passed": Measurement(
-                        value=False,
-                        aggregation=AggregationType.TALLY | AggregationType.RATE,
-                        meta={"true_label": "pass", "false_label": "fail"},
-                    ),
-                },
-            )
+        img = decode_image(image_bytes)
 
         # Preprocess image (GPU or CPU path)
         assert self._gpu_context is not None
@@ -198,17 +195,10 @@ class BlobDetectionProcessor(Processor):
 
         # Calculate blob metrics
         sizes = [kp.size for kp in keypoints]
-        avg_size = sum(sizes) / len(sizes) if sizes else 0.0
+        avg_size = sum(sizes) / len(sizes) if sizes else None
 
         # Build blob data for artifact
         blob_data = [{"x": float(kp.pt[0]), "y": float(kp.pt[1]), "size": float(kp.size)} for kp in keypoints]
-
-        # Calculate centroid of all blobs (for spatial aggregation)
-        if keypoints:
-            centroid_x = sum(kp.pt[0] for kp in keypoints) / len(keypoints)
-            centroid_y = sum(kp.pt[1] for kp in keypoints) / len(keypoints)
-        else:
-            centroid_x, centroid_y = 0.0, 0.0
 
         # Build metrics dict
         metrics: dict[str, Measurement] = {
@@ -216,11 +206,6 @@ class BlobDetectionProcessor(Processor):
                 value=blob_count,
                 aggregation=AggregationType.STATS | AggregationType.HISTOGRAM,
                 meta={"units": "count"},
-            ),
-            "avg_blob_size": Measurement(
-                value=avg_size,
-                aggregation=AggregationType.STATS | AggregationType.HISTOGRAM | AggregationType.OUTLIERS,
-                meta={"units": "pixels", "range": [0.0, max(sizes) if sizes else 0.0]},
             ),
             "detection_passed": Measurement(
                 value=detection_passed,
@@ -233,18 +218,29 @@ class BlobDetectionProcessor(Processor):
                     "avg_blob_size": avg_size,
                 },
             ),
+        }
+
+        # Without a blob there is no size and no position.
+        if keypoints:
+            metrics["avg_blob_size"] = Measurement(
+                value=avg_size,
+                aggregation=AggregationType.STATS | AggregationType.HISTOGRAM | AggregationType.OUTLIERS,
+                meta={"units": "pixels", "range": [0.0, max(sizes)], "description": "Mean diameter"},
+            )
             # Single 2D metric: centroid of all detected blobs per image
             # Aggregates across images to show spatial distribution of blob centroids
-            "blob_centroid_xy": Measurement(
-                value={"x": centroid_x, "y": centroid_y},
+            metrics["blob_centroid_xy"] = Measurement(
+                value={
+                    "x": sum(kp.pt[0] for kp in keypoints) / blob_count,
+                    "y": sum(kp.pt[1] for kp in keypoints) / blob_count,
+                },
                 aggregation=AggregationType.SCATTER_ELLIPSE | AggregationType.DENSITY_MAP,
                 meta={
                     "coordinate_system": "image",
                     "units": "pixels",
                     "blob_count": blob_count,
                 },
-            ),
-        }
+            )
 
         # Generate JSON artifact with detection results
         artifact_data = {

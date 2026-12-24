@@ -16,7 +16,9 @@ class ModelInferenceProcessor(Processor):
     """A place for a model of your own. The score is derived from the first bytes of the file and means nothing."""
 
     description = "A placeholder for a model of your own. Its score means nothing."
-    settings = (Setting("model_path", "model.onnx", "File of the model", only_in_file=True),)
+    settings = (
+        Setting("model_path", "model.onnx", "File of your model. The placeholder does not open it", only_in_file=True),
+    )
 
     @property
     def name(self) -> str:
