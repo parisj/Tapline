@@ -48,7 +48,7 @@ function filesOf(name, { series, streams, failures, step }) {
 }
 
 function list(result, ranges) {
-  const head = heading("Processors", [ranges, h("a", { class: "button", href: address("processors", { add: "1" }) }, "Add a processor")]);
+  const head = heading("Processors", [ranges, h("a", { class: "button wide", href: address("processors", { add: "1" }) }, "Add a processor")]);
   if (!result) return [head, loading()];
   if (!result.ok) return [head, notice(failure(result, "The processors are"))];
   const { data } = result;

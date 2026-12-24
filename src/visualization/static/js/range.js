@@ -5,7 +5,6 @@ import { choice } from "./parts.js";
 export const RANGES = [["1h", "1 hour"], ["6h", "6 hours"], ["24h", "24 hours"]];
 export const ALL = "all"; // only for metrics: figures about files end with what Prometheus keeps
 export const MINUTES = { "1h": 60, "6h": 360, "24h": 1440 };
-export const SPOKEN = { "1h": "hour", "6h": "6 hours", "24h": "24 hours" };
 
 const KEY = "tapline.range";
 

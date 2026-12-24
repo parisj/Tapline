@@ -312,16 +312,16 @@ def test_a_developer_reads_code_and_an_editor_does_not(signed_in) -> None:
     expect(page.get_by_role("link", name="Code", exact=True)).to_have_count(0)
 
 
-def test_on_a_phone_the_navigation_is_behind_a_button(open_page) -> None:
+def test_on_a_phone_the_rest_of_the_navigation_is_behind_a_button(open_page) -> None:
     page = open_page("#/overview", width=390)
-    metrics = page.locator(".pages").get_by_role("link", name="Metrics")
-    expect(metrics).to_be_hidden()
+    system = page.locator(".pages").get_by_role("link", name="System")
+    expect(system).to_be_hidden()
 
     page.get_by_role("button", name="Menu").click()
-    metrics.click()
+    system.click()
 
-    expect(page.locator("h1")).to_have_text("Metrics")
-    expect(metrics).to_be_hidden()
+    expect(page.locator("h1")).to_have_text("System")
+    expect(system).to_be_hidden()
 
 
 def test_where_there_is_room_the_newest_file_is_open(open_page) -> None:

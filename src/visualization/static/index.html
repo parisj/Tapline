@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="color-scheme" content="light dark">
     <title>Tapline</title>
     <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
@@ -50,7 +50,6 @@
         <svg viewBox="4 4 56 56" aria-hidden="true"><path d="M5 39.98A34.98 34.98 0 0 0 39.98 5M59 24.02A34.98 34.98 0 0 0 24.02 59M5 29.38A24.38 24.38 0 0 0 29.38 5M59 34.62A24.38 24.38 0 0 0 34.62 59M5 18.78A13.78 13.78 0 0 0 18.78 5M59 45.22A13.78 13.78 0 0 0 45.22 59"/></svg>
         <span>Tapline</span>
       </a>
-      <button class="menu" id="menu" type="button" aria-expanded="false" aria-controls="navigation">Menu</button>
       <div class="navigation" id="navigation">
         <button class="find" id="search" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7 11.500a4.500 4.500 0 1 0 0-9 4.500 4.500 0 0 0 0 9zM10.250 10.250L14 14"/></svg>Search<kbd>Ctrl K</kbd></button>
         <nav class="pages" aria-label="Results">
@@ -58,8 +57,9 @@
           <a href="#/files"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5h12M2 8h12M2 12.5h8"/></svg>Files</a>
           <a href="#/metrics"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2v12h12M4.5 10.5l3-3.5 2.5 2 4-5"/></svg>Metrics</a>
         </nav>
-        <nav class="pages" aria-label="Processors">
-          <h2><a href="#/processors">Processors</a><a class="add" href="#/processors?add=1" aria-label="Add a processor" title="Add a processor"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></a></h2>
+        <nav class="pages tree" aria-label="Processors">
+          <a href="#/processors"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4h8v8H4zM6.5 1.5V4M9.5 1.5V4M6.5 12v2.5M9.5 12v2.5M1.5 6.5H4M1.5 9.5H4M12 6.5h2.5M12 9.5h2.5"/></svg>Processors</a>
+          <a class="add" href="#/processors?add=1" aria-label="Add a processor" title="Add a processor"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></a>
           <div class="sources" id="sources"></div>
         </nav>
         <nav class="pages" aria-label="Administration">
@@ -77,6 +77,13 @@
       </div>
     </header>
     <main id="main" tabindex="-1"><p class="empty">Loading</p></main>
+    <nav class="dock" aria-label="Main">
+      <a href="#/overview"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 6h4v4h-4zM10.5 2h4v4h-4zM10.5 10h4v4h-4zM5.5 8h2.5V4h2.5M8 8v4h2.5"/></svg><span>Overview</span></a>
+      <a href="#/files"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5h12M2 8h12M2 12.5h8"/></svg><span>Files</span></a>
+      <a href="#/metrics"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2v12h12M4.5 10.5l3-3.5 2.5 2 4-5"/></svg><span>Metrics</span></a>
+      <button id="find" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7 11.500a4.500 4.500 0 1 0 0-9 4.500 4.500 0 0 0 0 9zM10.250 10.250L14 14"/></svg><span>Search</span></button>
+      <button id="menu" type="button" aria-expanded="false" aria-controls="navigation"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12"/></svg><span>Menu</span></button>
+    </nav>
     <aside class="inspector" id="inspector" aria-label="File" tabindex="-1" hidden></aside>
     <noscript><p class="notice">The dashboard needs JavaScript.</p></noscript>
   </body>

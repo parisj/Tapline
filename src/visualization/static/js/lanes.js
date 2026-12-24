@@ -23,7 +23,7 @@ export function lanes({ processors, series, streams, failures, step }, latest, p
     h(
       "table",
       { class: "lanes" },
-      h("thead", null, h("tr", null, heading("Processor"), heading(times.length ? `Files per ${each}, highest ${count(top)}` : "Files"), heading("Latest file"))),
+      h("thead", null, h("tr", null, heading("Processor"), h("th", { scope: "col" }, h("span", { class: "scale-of-bars" }, h("span", null, times.length ? `Files per ${each}, highest ${count(top)}` : "Files"), times.length > 0 && h("span", { class: "muted" }, ends(times, step).join(" to ")))), heading("Latest file"))),
       h(
         "tbody",
         null,
@@ -32,7 +32,7 @@ export function lanes({ processors, series, streams, failures, step }, latest, p
             "tr",
             null,
             h("th", { scope: "row" }, who(processor)),
-            h("td", { class: "came" }, amounts(processor, times.length ? { since: times[0] - step, until: times.at(-1) } : {}), times.length ? [activity(steps[i], { times, seconds: step, top, label: processor.name, onpick: pick(processor.name) }), axis(times, step)] : null),
+            h("td", { class: "came" }, amounts(processor, times.length ? { since: times[0] - step, until: times.at(-1) } : {}), times.length ? activity(steps[i], { times, seconds: step, top, label: processor.name, onpick: pick(processor.name) }) : null),
             h("td", { class: "latest" }, result(processor.name, latest, params)),
           ),
         ),
@@ -59,12 +59,10 @@ function amounts(processor, period) {
     "div",
     { class: "amounts" },
     h(all > 0 ? "a" : "span", all > 0 && files({}), h("strong", null, all === null ? UNKNOWN : count(all)), all === 1 ? " file" : " files"),
-    failed > 0 ? h("a", { class: "danger", ...files({ state: "failed" }) }, `${count(failed)} failed`) : h("span", { class: "muted" }, failed === null ? "failures unknown" : "none failed"),
-    h("span", { class: "muted" }, ms === null ? null : `${duration(ms)} per file`),
+    failed > 0 ? h("a", { class: "danger", ...files({ state: "failed" }) }, `${count(failed)} failed`) : failed === null && h("span", { class: "muted" }, "failures unknown"), // None is not worth a word.
+    ms !== null && h("span", { class: "muted per-file" }, `${duration(ms)} per file`),
   );
 }
-
-const axis = (times, step) => h("div", { class: "axis-of-time", "aria-hidden": "true" }, ends(times, step).map((text) => h("span", null, text)));
 
 function result(name, { newest, stored }, params) {
   const say = (text) => h("span", { class: "muted" }, text);

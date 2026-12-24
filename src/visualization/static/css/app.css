@@ -38,16 +38,10 @@ main { container: page / inline-size; min-width: 0; min-height: 100dvh; }
 
 .brand { display: flex; align-items: center; gap: var(--s2); height: 4rem; padding-inline: var(--s5); font-size: 1.25rem; font-weight: 500; letter-spacing: -0.03em; }
 .brand svg { width: 1.625rem; height: 1.625rem; fill: none; stroke: currentColor; stroke-width: 6.4; }
-.menu { display: none; }
 .navigation { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow-y: auto; }
 .pages { display: grid; gap: 2px; padding: var(--s1) var(--s3); }
 .pages + .pages { margin-top: var(--s4); }
 .pages h2 { display: flex; align-items: center; min-height: 2rem; padding-inline: var(--s3) 0; color: var(--muted); font-size: var(--label); font-weight: 400; letter-spacing: 0; }
-.pages h2 a { min-height: 2rem; padding: 0; font-size: inherit; }
-.pages h2 a[aria-current] { background: none; }
-.pages h2 .add { margin-left: auto; padding-inline: var(--s2); border-radius: 4px; }
-.pages h2 .add:hover { background: var(--selected); }
-.pages h2 .add svg { width: 1rem; height: 1rem; }
 .find { display: flex; align-items: center; gap: var(--s3); min-height: 2.25rem; margin: 0 var(--s3) var(--s3); padding-inline: var(--s3); border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: var(--muted); font: inherit; cursor: pointer; }
 .find:hover { border-color: var(--edge); color: var(--text); }
 .find svg { width: 1rem; height: 1rem; margin-inline: 0.125rem; fill: none; stroke: currentColor; stroke-width: 1.25; }
@@ -57,10 +51,18 @@ kbd { margin-left: auto; font: inherit; font-size: var(--label); }
 .pages svg { flex: none; width: 1.25rem; height: 1.25rem; fill: none; stroke: currentColor; stroke-width: 1.25; }
 .side a:hover { color: var(--text); }
 .pages a[aria-current] { background: var(--selected); color: var(--text); }
-.sources { display: grid; gap: 2px; }
-.sources a { justify-content: space-between; min-height: 2.25rem; }
+/* The processors hang below their page: a line comes out of its icon and branches to each of them. */
+.pages.tree { grid-template-columns: minmax(0, 1fr) auto; margin-top: calc(2px - var(--s1)); }
+.tree .add { min-height: 2.5rem; padding-inline: 0.625rem; }
+.tree .add:hover { background: var(--selected); }
+.tree .add svg { width: 1rem; height: 1rem; stroke-width: 1.5; }
+.sources { grid-column: 1 / 3; display: grid; margin-left: 2.625rem; }
+.sources a { position: relative; justify-content: space-between; min-height: 2.25rem; }
+.sources a::before { content: ""; position: absolute; top: 0; left: -1.25rem; width: 0.875rem; height: 50%; border: 1px solid var(--edge); border-width: 0 0 1px 1px; }
+.sources a:not(:last-child)::after { content: ""; position: absolute; top: 50%; bottom: 0; left: -1.25rem; border-left: 1px solid var(--edge); }
 .sources a span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .failures { color: var(--danger); font-feature-settings: "tnum"; }
+.dock { display: none; }
 .foot { margin-top: auto; padding-top: var(--s4); }
 .account { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); min-height: 2.75rem; padding-inline: var(--s5); border-top: 1px solid var(--line); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .health { display: flex; align-items: center; gap: var(--s2); min-height: 3.5rem; padding-inline: var(--s5); border-top: 1px solid var(--line); color: var(--muted); }
@@ -136,23 +138,24 @@ select, .button { height: 2.25rem; padding-inline: var(--s3); border: 1px solid 
 /* The overview: one lane per processor, with what belongs together side by side */
 
 .lanes { table-layout: fixed; }
-.lanes :is(th, td) { height: auto; padding: var(--s5) 0; vertical-align: top; white-space: normal; }
+.lanes :is(th, td) { height: auto; padding: 1.25rem 0; vertical-align: top; white-space: normal; }
 .lanes :is(th, td) + :is(th, td) { padding-left: var(--s6); }
 .lanes thead th { padding-block: 0 var(--s3); color: var(--text); font-weight: 500; }
 .lanes :is(th, td):first-child { width: 28%; }
-.lanes :is(th, td):last-child { width: 19.5rem; }
+.lanes :is(th, td):last-child { width: 21rem; }
 .lanes tbody th { color: var(--muted); font-size: var(--body); }
 .lanes tbody tr:not(.group):hover { background: none; }
 .lanes .name { color: var(--text); font-size: var(--title); font-weight: 500; letter-spacing: -0.015em; }
 .from { margin-top: var(--s1); font-size: var(--label); overflow-wrap: anywhere; }
 .amounts { display: flex; flex-wrap: wrap; gap: 0 var(--s5); margin-bottom: var(--s2); }
 .amounts > :last-child { margin-left: auto; }
-.axis-of-time { display: flex; justify-content: space-between; color: var(--muted); font-size: var(--label); }
+.scale-of-bars { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--s4); }
+.scale-of-bars .muted { font-weight: 400; }
 .when { min-width: 13rem; }
 .scale { display: grid; grid-template-columns: auto auto; justify-content: space-between; }
 .scale span:first-child { grid-column: 1 / 3; }
 .scale span:last-child { text-align: right; }
-.activity { display: block; width: 100%; height: 3rem; shape-rendering: crispEdges; }
+.activity { display: block; width: 100%; height: 3.5rem; shape-rendering: crispEdges; }
 .activity .touch { fill: transparent; }
 .activity .base { fill: var(--edge); }
 .activity .done { fill: var(--data); }
@@ -161,7 +164,7 @@ select, .button { height: 2.25rem; padding-inline: var(--s3); border: 1px solid 
 .latest a { display: flex; align-items: center; gap: var(--s4); }
 .latest a > span:last-child { display: grid; min-width: 0; }
 .latest .open, .strip .key { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.newest { flex: none; width: 6.75rem; height: 4.5rem; object-fit: cover; }
+.newest { flex: none; width: 8.25rem; height: 5.5rem; object-fit: cover; }
 .latest a:hover .open, .strip a:hover .key, .amounts a:hover, .figures a:hover { text-decoration: underline; text-underline-offset: 2px; }
 .latest a[aria-current] .newest, .strip a[aria-current] .newest { outline: 2px solid var(--text); outline-offset: 2px; }
 .activity .can { cursor: pointer; }
@@ -329,6 +332,7 @@ td > select { margin-left: -1.0625rem; }
 .inspector-body > :is(.empty, .notice) { padding: 0; border: 0; background: none; }
 .tool { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--muted); cursor: pointer; }
 .tool:hover { background: var(--selected); color: var(--text); }
+.close svg:last-child { display: none; }
 .tool svg { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 1.5; }
 .stage { aspect-ratio: 3 / 2; margin: calc(-1 * var(--s5)) calc(-1 * var(--s5)) calc(-1 * var(--s2)); background: var(--ground); }
 .stage img { display: block; width: 100%; height: 100%; object-fit: contain; }
@@ -357,7 +361,8 @@ td > select { margin-left: -1.0625rem; }
 #found h2 { padding: var(--s3) var(--s4) var(--s1); color: var(--muted); font-size: var(--label); font-weight: 400; letter-spacing: 0; }
 #found p { padding: var(--s3) var(--s4); }
 #found a { display: flex; justify-content: space-between; gap: var(--s4); padding: var(--s2) var(--s4); border-radius: 4px; }
-#found a > span { min-width: 0; overflow-wrap: anywhere; }
+#found a > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#found a > .muted { flex-shrink: 3; }
 #found a:hover { background: var(--ground); }
 #found a[aria-selected="true"] { background: var(--selected); }
 
@@ -410,26 +415,41 @@ details .scroll { max-height: 18rem; margin-top: var(--s2); }
 }
 
 @container page (max-width: 54rem) {
-  /* Too narrow for three columns: the latest file stands beside the name, and the bars below both. */
-  .lanes, .lanes thead, .lanes tbody, .lanes tr { display: block; }
+  /* Too narrow for three columns: what a processor is and did on the left, its latest file on the right, the bars below. */
+  .lanes, .lanes thead, .lanes tbody, .lanes tr, .lanes .came { display: block; }
   .lanes thead th:not(:nth-child(2)) { display: none; }
   .lanes thead th:nth-child(2) { display: block; width: auto; padding: 0 0 var(--s3); border: 0; }
-  .lanes tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s3) var(--s4); padding-block: var(--s4); border-top: 1px solid var(--line); }
-  .lanes tbody :is(th, td) { display: block; width: auto; padding: 0; border: 0; }
+  .lanes tbody tr { position: relative; display: grid; grid-template: auto 1fr auto / minmax(0, 1fr) auto; gap: 0 var(--s4); padding-block: var(--s4); border-top: 1px solid var(--line); }
+  .lanes tbody :is(th, td) { width: auto; padding: 0; border: 0; }
   .lanes :is(th, td):is(:first-child, :last-child) { width: auto; }
-  .lanes tbody :is(th, .latest) { grid-row: 1; }
-  .lanes .came { grid-column: 1 / 3; }
+  .lanes tbody .came { display: contents; }
+  .lanes .amounts { grid-area: 2 / 1; align-content: end; margin: var(--s1) 0 0; }
+  .amounts > :last-child { margin-left: 0; }
+  .lanes .activity { grid-area: 3 / 1 / 4 / 3; height: 2.75rem; margin-top: var(--s2); }
+  .lanes .latest { grid-area: 1 / 2 / 3 / 3; width: auto; }
   .latest a { flex-direction: row-reverse; gap: var(--s3); text-align: right; }
-  .latest .newest { width: 4.5rem; height: 3rem; }
+  .latest .newest { width: 6rem; height: 4rem; }
 }
 
 @container page (max-width: 34rem) {
   .files a { grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--s3); padding-inline: var(--s4); }
   .files .took { display: none; }
   .files .ended { grid-column: 3; }
-  .latest .open { display: none; }
   .figures { grid-template-columns: 1fr 1fr; }
   .figures > div { padding: var(--s3) var(--s4); box-shadow: -1px 0 0 var(--line), 0 -1px 0 var(--line); }
+  /* Four figures are one line: a glance and not a page. */
+  .figures:has(> :nth-child(4):last-child) { grid-template-columns: repeat(4, auto); justify-content: space-between; padding: var(--s3) var(--s5); }
+  .figures:has(> :nth-child(4):last-child) > div { padding: 0; box-shadow: none; }
+  .figures:has(> :nth-child(4):last-child) dt { font-size: 0.8125rem; }
+  .figures:has(> :nth-child(4):last-child) dd { margin: 0; font-size: 1.5rem; }
+  .lanes .from, .amounts > .per-file { display: none; }
+  .latest a > span:last-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .latest .newest { width: 5.25rem; height: 3.5rem; }
+  .lanes .activity { height: 1.875rem; margin-top: var(--s1); }
+  .lanes tbody tr { padding-block: var(--s3); }
+  /* The bars are too thin for a finger, so the whole row leads to the processor. */
+  .lanes .name a::after { content: ""; position: absolute; inset: 0; }
+  .lanes :is(.amounts a, .latest a) { position: relative; z-index: 1; }
 }
 
 @media (max-width: 63.99rem) {
@@ -441,20 +461,55 @@ details .scroll { max-height: 18rem; margin-top: var(--s2); }
 @media (max-width: 48rem) {
   :root { --body: 1rem; --label: 0.875rem; }
   html, html:has(.has-tabs) { scroll-padding-top: 4rem; }
-  body { display: block; }
+  body { display: block; padding-bottom: calc(3.5rem + env(safe-area-inset-bottom)); }
+  body:has(.entry) { padding: 0; }
   main { min-height: 0; }
-  .side { position: sticky; z-index: 3; display: grid; height: auto; grid-template-columns: 1fr auto; align-items: center; border-right: 0; border-bottom: 1px solid var(--line); }
-  .brand { height: 3.5rem; padding-inline: var(--s4); }
-  .menu { display: block; height: 2.5rem; margin-right: var(--s4); padding-inline: var(--s3); border: 1px solid var(--edge); border-radius: 4px; background: var(--surface); color: var(--text); font: inherit; }
-  .navigation { display: none; grid-column: 1 / 3; max-height: calc(100dvh - 3.5rem); padding-bottom: var(--s3); border-top: 1px solid var(--line); }
-  .menu[aria-expanded="true"] + .navigation { display: flex; }
+
+  /* The main pages are at the bottom, in reach of a thumb. Everything else is in the menu, which covers the page. */
+  .dock { position: fixed; inset: auto 0 0; z-index: 3; display: grid; grid-template-columns: repeat(5, 1fr); height: calc(3.5rem + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom); border-top: 1px solid var(--line); background: var(--ground); }
+  body:has(.entry) .dock { display: none; }
+  .dock > * { display: grid; align-content: center; justify-items: center; gap: 0.1875rem; padding: 0; border: 0; background: none; color: var(--muted); font: 400 0.75rem / 1 var(--sans); }
+  .dock svg { width: 1.375rem; height: 1.375rem; fill: none; stroke: currentColor; stroke-width: 1.25; }
+  .dock :is([aria-current], [aria-expanded="true"]) { color: var(--text); font-weight: 500; }
+  .dock :is([aria-current], [aria-expanded="true"]) svg { stroke-width: 1.75; }
+  body:has(#menu[aria-expanded="true"]) .dock [aria-current] { color: var(--muted); font-weight: 400; }
+  body:has(#menu[aria-expanded="true"]) .dock [aria-current] svg { stroke-width: 1.25; }
+  .side { display: none; }
+  body:has(#menu[aria-expanded="true"]) { overflow: hidden; }
+  body:has(#menu[aria-expanded="true"]) .side { position: fixed; inset: 0 0 calc(3.5rem + env(safe-area-inset-bottom)); z-index: 3; display: flex; height: auto; border: 0; }
+  .brand { flex: none; height: 3.5rem; padding-inline: var(--s4); }
+  .find, .pages[aria-label="Results"] { display: none; }
   .pages { padding-inline: var(--s1); }
-  .pages a { min-height: 2.75rem; }
+  .pages.tree { margin-top: 0; }
+  .pages a, .tree .add { min-height: 2.75rem; }
   .account, .health { padding-inline: var(--s4); }
-  .head { position: static; }
+
+  /* One line at the top: where this is, and the time range. */
+  .head-row { min-height: 3.25rem; padding-block: var(--s1); }
+  .head-row .choice { gap: var(--s1) var(--s3); font-size: var(--label); }
+  .head-row > a:first-child { display: grid; place-items: center; width: 1.75rem; height: 2.25rem; margin-left: -0.5rem; font-size: 0; }
+  .head-row > a:first-child::before { content: "‹"; font-size: 1.75rem; line-height: 1; }
+  .head-row > a:first-child + span { display: none; }
+  .figures:has(> :nth-child(4):last-child) { padding-inline: var(--s4); }
+  .has-tabs { display: flex; flex-wrap: wrap; align-items: baseline; row-gap: var(--s1); padding-inline: var(--s4); }
+  .has-tabs .head-row { display: contents; }
+  .has-tabs .head-row > a:first-child { align-self: center; }
+  .has-tabs h1 { flex: 1 1 calc(100% - 3rem); margin: 0; line-height: 3.25rem; }
+  .has-tabs .tabs { padding: 0; margin-right: auto; }
+  .has-tabs .choice { order: 1; padding-bottom: var(--s3); }
+  .has-tabs .choice a { padding-block: 0; }
+
+  .close { order: -1; margin-left: -0.625rem; }
+  .close svg:first-child { display: none; }
+  .close svg:last-child { display: block; width: 1.25rem; height: 1.25rem; }
+  .inspector-head { min-height: 3.25rem; padding-block: var(--s1); }
+  .inspector-body { padding-inline: var(--s4); }
+  .stage { margin-inline: calc(-1 * var(--s4)); }
+  .search { width: 100%; max-width: none; max-height: 70dvh; margin: 0; border-width: 0 0 1px; border-radius: 0; }
   .part { padding: var(--s5) var(--s4); }
   .tabs { padding-inline: var(--s4); }
   .head-row, .block, .empty, .notice, .more, .panel { padding-inline: var(--s4); }
+  .block:has(> .lanes) { padding-top: var(--s4); }
   .block .empty { padding-inline: 0; }
   .strip { margin-inline: calc(-1 * var(--s4)); padding-inline: var(--s4); }
   .row { grid-template-columns: minmax(0, 1fr); }
