@@ -182,9 +182,6 @@ class AggregationWindow:
 class TumblingWindowAggregator:
     """Simple tumbling window aggregator for metrics.
 
-    This is a lightweight Python implementation of what PyFlink would do.
-    For production, consider using actual PyFlink with windowed operations.
-
     A window that could not be stored is kept and tried again by the next flush. Each flush returns how far the
     partitions are stored now, which may be committed.
     """

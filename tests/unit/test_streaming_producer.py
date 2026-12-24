@@ -45,7 +45,6 @@ class MockKafkaConfig:
     metrics_partitions: int = 32
     audit_log_partitions: int = 1
     aggregates_partitions: int = 16
-    schema_registry_url: str = "http://localhost:8085"
     security_protocol: str = "PLAINTEXT"
     ssl_ca_location: str | None = None
     ssl_certificate_location: str | None = None

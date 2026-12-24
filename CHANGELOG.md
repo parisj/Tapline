@@ -57,6 +57,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A file that is no image fails. Before, it was counted with the value 0. What an image does not have, such as the size of a blob when there is none, is left out
 - Settings that contradict each other are refused, at the start and in the dashboard
 
+### Settings without effect
+
+- Removed from the shipped files, and ignored in yours: `queue_maxsize`, `max_wait_sec` and `[evaluation]` in `pipeline.toml`, `max_object_size` in `minio.toml`, `[schema_registry]` in `kafka.toml`, and all of `flink.toml` but the length and lateness of a window, the consumer group and the address of Kafka
+- The packages `src.evaluation` and `src.query` and the PyFlink jobs, which nothing used, are gone
+
 ### Flink (experimental)
 
 - Flink aggregates completely or not at all: when its job does not run, the pipeline changes to its own aggregation, and it stops when nobody can say

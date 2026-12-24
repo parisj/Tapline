@@ -131,7 +131,6 @@ class _Recorder:
             for one in self._partitions
         ]
         consumer.assign(places)
-        consumer.resume(places)
         self._log = log
         self._save_at = time.monotonic() + SAVE_SECONDS
         logger.info("Recording the history of events: %d partitions", len(places))
@@ -139,9 +138,10 @@ class _Recorder:
     def _start_over(self, consumer: Consumer, wait: float) -> None:
         self._log = None
         self._try_at = time.monotonic() + wait
-        places = [TopicPartition(self._topic, one) for one in self._partitions]
-        consumer.assign(places)
-        consumer.pause(places)  # Polling goes on, otherwise Kafka gives the partitions to somebody else.
+        # Read nothing until the log is open, and go on polling, otherwise Kafka gives the partitions to somebody else.
+        # Not with pause() and resume(): the client does what assign() says in another thread, and a resume() that
+        # overtakes it makes the client drop every message from then on, without an error.
+        consumer.assign([])
 
 
 def run_audit_recorder(kafka_config: KafkaConfig, storage: MinioStorageService, stop_event: threading.Event) -> None:

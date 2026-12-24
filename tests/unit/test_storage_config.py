@@ -46,7 +46,6 @@ class TestMinioConfig:
             bucket_aggregates="aggregates",
             bucket_metric_values="metric-values",
             path_prefix_length=4,
-            max_object_size=104857600,
             max_retries=3,
             retry_delay_sec=0.5,
             artifacts_retention_days=0,
@@ -80,7 +79,6 @@ class TestMinioConfig:
             bucket_aggregates="aggregates",
             bucket_metric_values="metric-values",
             path_prefix_length=4,
-            max_object_size=104857600,
             max_retries=3,
             retry_delay_sec=0.5,
             artifacts_retention_days=0,
@@ -240,7 +238,6 @@ class TestLoadMinioConfig:
 
         # Storage defaults
         assert config.path_prefix_length == 4
-        assert config.max_object_size == 104857600
         assert config.max_retries == 3
         assert config.retry_delay_sec == 0.5
 
@@ -314,7 +311,6 @@ class TestLoadMinioConfig:
 
             [storage]
             path_prefix_length = 8
-            max_object_size = 52428800
             max_retries = 5
             retry_delay_sec = 1.0
 
@@ -325,7 +321,6 @@ class TestLoadMinioConfig:
         config = load_minio_config(path)
 
         assert config.path_prefix_length == 8
-        assert config.max_object_size == 52428800
         assert config.max_retries == 5
         assert config.retry_delay_sec == 1.0
 

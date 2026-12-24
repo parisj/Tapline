@@ -188,57 +188,6 @@ class MinioStorageService:
         logger.debug("Stored object: %s", ref.full_path)
         return ref
 
-    def store_with_hash(
-        self,
-        data: bytes,
-        content_hash: str,
-        bucket: str,
-        *,
-        mime: str = "application/octet-stream",
-        metadata: dict[str, str] | None = None,
-    ) -> ObjectRef:
-        """Store data with pre-computed hash.
-
-        Use when hash is already known (e.g., from event payload).
-
-        Args:
-            data: Binary data to store
-            content_hash: Pre-computed SHA-256 hash
-            bucket: Target bucket name
-            mime: MIME type
-            metadata: Optional object metadata
-
-        Returns:
-            ObjectRef pointing to stored object
-
-        """
-        # Verify hash matches
-        actual_hash = hashlib.sha256(data).hexdigest()
-        if actual_hash != content_hash:
-            msg = f"Hash mismatch: expected {content_hash}, got {actual_hash}"
-            raise ValueError(
-                msg,
-            )
-
-        key = hash_to_key(content_hash, self._config.path_prefix_length)
-
-        self._put_object_with_retry(
-            bucket=bucket,
-            key=key,
-            data=data,
-            mime=mime,
-            metadata=metadata,
-            skip_existing=True,
-        )
-
-        return ObjectRef(
-            content_hash=content_hash,
-            bucket=bucket,
-            key=key,
-            size=len(data),
-            stored_at=datetime.now(),
-        )
-
     def retrieve(self, ref: ObjectRef) -> bytes:
         """Retrieve data by ObjectRef.
 
@@ -320,18 +269,6 @@ class MinioStorageService:
         """
         key = hash_to_key(content_hash, self._config.path_prefix_length)
         return self.object_exists(bucket, key)
-
-    def exists_ref(self, ref: ObjectRef) -> bool:
-        """Check if object exists by reference.
-
-        Args:
-            ref: Object reference
-
-        Returns:
-            True if object exists
-
-        """
-        return self.object_exists(ref.bucket, ref.key)
 
     def delete(self, ref: ObjectRef) -> bool:
         """Delete object by reference.

@@ -714,18 +714,6 @@ class TestGetMetricValuesWithMeta:
         assert result["values"] == [20]
 
 
-class TestClearCache:
-    def test_clears_internal_cache(self) -> None:
-        runtime = _make_runtime_config({})
-        storage = _make_storage(objects_by_bucket={"aggregates": []})
-        svc = DiscoveryService(runtime, {}, storage)
-
-        svc.discover_metrics_from_minio()
-        assert svc._metrics_cache != {}
-        svc.clear_cache()
-        assert svc._metrics_cache == {}
-
-
 class TestListRecentTasks:
     def test_collects_task_info_from_metadata(self) -> None:
         runtime = _make_runtime_config({})

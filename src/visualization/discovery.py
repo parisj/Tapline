@@ -380,10 +380,6 @@ class DiscoveryService:
                 }
         return {"values": [], "aggregation_mask": 0, "meta": None}
 
-    def clear_cache(self) -> None:
-        """Clear the metrics discovery cache."""
-        self._metrics_cache.clear()
-
     def list_recent_tasks(
         self,
         processor_name: str | None = None,

@@ -246,23 +246,3 @@ def get_logger(name: str = "pipeline") -> logging.Logger:
 
     """
     return logging.getLogger(name)
-
-
-def log_with_context(
-    logger: logging.Logger,
-    level: int,
-    msg: str,
-    **context: Any,
-) -> None:
-    """Log a message with additional context fields.
-
-    When using JSON logging, context fields appear as separate keys.
-
-    Args:
-        logger: Logger to use
-        level: Log level (e.g., logging.INFO)
-        msg: Log message
-        **context: Additional context fields
-
-    """
-    logger.log(level, msg, extra=context)

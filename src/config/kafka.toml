@@ -54,9 +54,6 @@ audit_log_partitions = 1
 aggregates = "tapline.aggregates"
 aggregates_partitions = 16
 
-[schema_registry]
-url = "http://localhost:8085"
-
 # Security settings (TLS/SASL)
 # Uncomment and configure for production deployments
 [security]

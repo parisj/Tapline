@@ -242,15 +242,13 @@ Addresses and secrets come from the environment or from `.env`, everything else 
 | | `[buckets]` | Names of the buckets |
 | | `[retention]` | Days after which the storage deletes objects, see [How long results are kept](#how-long-results-are-kept) |
 | `flink.toml` | `[windows] tumbling_size_sec` | Length of a window |
-| | `[kafka] bootstrap_servers` | Address of Kafka as a Flink cluster sees it |
 | | `[windows] allowed_lateness_sec` | How long after its end a window waits for late measurements |
+| | `[kafka] bootstrap_servers` | Address of Kafka as a Flink cluster sees it |
 | `observability.toml` | `[metrics] port`, `[tracing]`, `[logging]` | Metrics, traces and logs |
 | `dashboard.toml` | `[access] reading` | Who may look: `auto`, `open` or `signed_in`. See [Users](#users) |
 | | `[links]` | Links from the System page to other tools |
 
-These settings can be found in the files and are **not applied**: maximum object size in `minio.toml`, schema
-registry in `kafka.toml`, `queue_maxsize`, `max_wait_sec` and `[evaluation]` in `pipeline.toml`,
-and most of `flink.toml` without Flink.
+What earlier versions had in these files and is not listed here is ignored. You can delete it.
 
 ## Flink (experimental)
 

@@ -5,7 +5,6 @@ so no live MinIO connection is required. Tests cover:
 
 - Bucket existence checks and creation on initialisation
 - Content-addressed store path including dedup short-circuit
-- Hash-checked store via store_with_hash
 - Retrieve / retrieve_by_hash / retrieve_by_key (including S3Error mapping)
 - Existence and metadata helpers
 - iter_objects / list_objects pagination semantics
@@ -43,7 +42,6 @@ class MockMinioConfig:
     bucket_metric_values: str = "metric-values"
     bucket_audit: str = "audit"
     path_prefix_length: int = 4
-    max_object_size: int = 104857600
     max_retries: int = 3
     retry_delay_sec: float = 0.0  # 0 keeps retry tests fast
     artifacts_retention_days: int = 0
@@ -161,41 +159,6 @@ class TestStore:
         assert ref.size == len(b"hello world")
 
 
-class TestStoreWithHash:
-    def test_rejects_hash_mismatch(self) -> None:
-        service, _ = _build_service()
-
-        with pytest.raises(ValueError, match="Hash mismatch"):
-            service.store_with_hash(b"data", content_hash="bad", bucket="artifacts")
-
-    def test_uses_provided_hash_when_matching(self) -> None:
-        import hashlib
-
-        service, client = _build_service()
-        client.stat_object.side_effect = _make_s3_error("NoSuchKey")
-        data = b"matched"
-        ch = hashlib.sha256(data).hexdigest()
-
-        ref = service.store_with_hash(data, content_hash=ch, bucket="inputs")
-
-        assert ref.content_hash == ch
-        assert ref.bucket == "inputs"
-        assert client.put_object.call_count == 1
-
-    def test_dedup_path_skips_put(self) -> None:
-        import hashlib
-
-        service, client = _build_service()
-        client.stat_object.return_value = MagicMock()
-        data = b"already-stored"
-        ch = hashlib.sha256(data).hexdigest()
-
-        ref = service.store_with_hash(data, content_hash=ch, bucket="artifacts")
-
-        assert ref.content_hash == ch
-        assert client.put_object.call_count == 0
-
-
 class TestRetrieve:
     def _make_response(self, payload: bytes) -> MagicMock:
         response = MagicMock()
@@ -278,20 +241,6 @@ class TestExistsAndInfo:
 
         with pytest.raises(S3Error):
             service.exists("artifacts", "abc123")
-
-    def test_exists_ref(self) -> None:
-        service, client = _build_service()
-        client.stat_object.return_value = MagicMock()
-        ref = ArtifactRef(
-            content_hash="h",
-            bucket="artifacts",
-            key="k",
-            size=1,
-            stored_at=datetime.now(),
-        )
-
-        assert service.exists_ref(ref) is True
-        client.stat_object.assert_called_with("artifacts", "k")
 
     def test_get_object_info_returns_metadata(self) -> None:
         service, client = _build_service()

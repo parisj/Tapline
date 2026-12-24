@@ -54,7 +54,6 @@ class KafkaConfig:
     aggregates_partitions: int
 
     # Schema registry
-    schema_registry_url: str
 
     # Security settings (TLS/SASL)
     security_protocol: str  # PLAINTEXT, SSL, SASL_PLAINTEXT, SASL_SSL
@@ -83,7 +82,6 @@ def load_kafka_config(path: Path) -> KafkaConfig:
     producer = get_section(doc, "producer")
     consumer = get_section(doc, "consumer")
     topics = get_section(doc, "topics")
-    schema_registry = get_section(doc, "schema_registry")
 
     # Security section is optional
     security = doc.get("security", {})
@@ -127,7 +125,6 @@ def load_kafka_config(path: Path) -> KafkaConfig:
         audit_log_partitions=topics.get("audit_log_partitions", 1),
         aggregates_partitions=topics.get("aggregates_partitions", 16),
         # Schema Registry
-        schema_registry_url=schema_registry.get("url", "http://localhost:8085"),
         # Security (TLS/SASL)
         security_protocol=security.get("protocol", "PLAINTEXT"),
         ssl_ca_location=security.get("ssl_ca_location"),

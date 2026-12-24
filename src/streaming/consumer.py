@@ -11,7 +11,6 @@ The EventConsumer provides:
 from __future__ import annotations
 
 import threading
-import time
 from collections import deque
 from typing import TYPE_CHECKING, NamedTuple, Self
 
@@ -448,63 +447,12 @@ class EventConsumer:
             raise KafkaException(refused[0])
         self._commits += 1
 
-    def pause_current(self) -> None:
-        """Pause consumption from current message's partition.
-
-        Use this when processing a slow job to prevent consumer
-        timeout while still allowing other partitions to be consumed.
-        """
-        if self._current_message is None:
-            return
-
-        topic = self._current_message.topic()
-        partition = self._current_message.partition()
-        if topic is None or partition is None:
-            return
-
-        tp = TopicPartition(topic, partition)
-        self._consumer.pause([tp])
-        self._paused_partitions.add((tp.topic, tp.partition))
-
-        logger.info(
-            "Paused partition: topic=%s, partition=%s",
-            tp.topic,
-            tp.partition,
-        )
-
-    def resume_current(self) -> None:
-        """Resume consumption from paused partition."""
-        if self._current_message is None:
-            return
-
-        topic = self._current_message.topic()
-        partition = self._current_message.partition()
-        if topic is None or partition is None:
-            return
-
-        tp = TopicPartition(topic, partition)
-        self._consumer.resume([tp])
-        self._paused_partitions.discard((tp.topic, tp.partition))
-
-        logger.info(
-            "Resumed partition: topic=%s, partition=%s",
-            tp.topic,
-            tp.partition,
-        )
-
     def pause_partition(self, topic: str, partition: int) -> None:
         """Pause a specific partition."""
         tp = TopicPartition(topic, partition)
         self._consumer.pause([tp])
         self._paused_partitions.add((topic, partition))
         logger.info("Paused partition: topic=%s, partition=%s", topic, partition)
-
-    def resume_partition(self, topic: str, partition: int) -> None:
-        """Resume a specific partition."""
-        tp = TopicPartition(topic, partition)
-        self._consumer.resume([tp])
-        self._paused_partitions.discard((topic, partition))
-        logger.info("Resumed partition: topic=%s, partition=%s", topic, partition)
 
     def resume_all(self) -> None:
         """Resume all paused partitions."""
@@ -520,22 +468,6 @@ class EventConsumer:
         """Get current partition assignment."""
         partitions = self._consumer.assignment()
         return [(p.topic, p.partition) for p in partitions]
-
-    def wait_for_assignment(self, timeout: float = 30.0) -> bool:
-        """Wait for partition assignment.
-
-        Args:
-            timeout: Maximum time to wait in seconds
-
-        Returns:
-            True if partitions were assigned, False if timeout
-
-        """
-        return self._partitions_assigned.wait(timeout=timeout)
-
-    def get_paused_partitions(self) -> set[tuple[str, int]]:
-        """Get set of paused partitions."""
-        return self._paused_partitions.copy()
 
     def stop(self) -> None:
         """Signal consumer to stop iteration."""
@@ -640,47 +572,6 @@ class BatchEventConsumer:
             topics,
             batch_size,
         )
-
-    def poll_batch(self) -> list[EventEnvelope]:
-        """Poll for a batch of messages.
-
-        Returns:
-            List of EventEnvelopes (may be empty if timeout)
-
-        """
-        if self._closed:
-            msg = "Consumer is closed"
-            raise RuntimeError(msg)
-
-        batch: list[EventEnvelope] = []
-        start_time = time.time()
-
-        while len(batch) < self._batch_size:
-            remaining = self._batch_timeout - (time.time() - start_time)
-            if remaining <= 0:
-                break
-
-            polled_msg = self._consumer.poll(timeout=min(remaining, 0.1))
-            if polled_msg is None:
-                continue
-
-            err = polled_msg.error()
-            if err is not None:
-                if err.code() != KafkaError._PARTITION_EOF:  # type: ignore[attr-defined]
-                    logger.error("Consumer error: %s", err)
-                continue
-
-            try:
-                msg_value = polled_msg.value()
-                if msg_value is None:
-                    continue
-                value = msg_value.decode("utf-8")
-                event = EventEnvelope.from_json(value)
-                batch.append(event)
-            except Exception as e:
-                logger.exception("Failed to deserialize message: %s", e)
-
-        return batch
 
     def commit(self) -> None:
         """Commit all consumed offsets."""

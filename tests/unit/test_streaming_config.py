@@ -65,7 +65,6 @@ class TestKafkaConfig:
             metrics_partitions=32,
             audit_log_partitions=1,
             aggregates_partitions=16,
-            schema_registry_url="http://localhost:8085",
             security_protocol="PLAINTEXT",
             ssl_ca_location=None,
             ssl_certificate_location=None,
@@ -115,7 +114,6 @@ class TestKafkaConfig:
             metrics_partitions=32,
             audit_log_partitions=1,
             aggregates_partitions=16,
-            schema_registry_url="http://localhost:8085",
             security_protocol="PLAINTEXT",
             ssl_ca_location=None,
             ssl_certificate_location=None,
@@ -143,7 +141,6 @@ class TestLoadKafkaConfig:
             [producer]
             [consumer]
             [topics]
-            [schema_registry]
             """,
         )
 
@@ -161,7 +158,6 @@ class TestLoadKafkaConfig:
         assert config.consumer_enable_auto_commit is False
         assert config.topic_jobs == "tapline.tasks"
         assert config.jobs_partitions == 32
-        assert config.schema_registry_url == "http://localhost:8085"
 
     def test_load_custom_broker_settings(self, tmp_path: Path) -> None:
         path = _write_toml(
@@ -174,7 +170,6 @@ class TestLoadKafkaConfig:
             [producer]
             [consumer]
             [topics]
-            [schema_registry]
             """,
         )
 
@@ -200,7 +195,6 @@ class TestLoadKafkaConfig:
 
             [consumer]
             [topics]
-            [schema_registry]
             """,
         )
 
@@ -230,7 +224,6 @@ class TestLoadKafkaConfig:
             max_poll_interval_ms = 600000
 
             [topics]
-            [schema_registry]
             """,
         )
 
@@ -263,7 +256,6 @@ class TestLoadKafkaConfig:
             audit_log_partitions = 4
             aggregates_partitions = 32
 
-            [schema_registry]
             """,
         )
 
@@ -279,24 +271,6 @@ class TestLoadKafkaConfig:
         assert config.metrics_partitions == 64
         assert config.audit_log_partitions == 4
         assert config.aggregates_partitions == 32
-
-    def test_load_custom_schema_registry(self, tmp_path: Path) -> None:
-        path = _write_toml(
-            tmp_path,
-            """
-            [broker]
-            [producer]
-            [consumer]
-            [topics]
-
-            [schema_registry]
-            url = "http://schema.example.com:8081"
-            """,
-        )
-
-        config = load_kafka_config(path)
-
-        assert config.schema_registry_url == "http://schema.example.com:8081"
 
     def test_load_file_not_found(self, tmp_path: Path) -> None:
         path = tmp_path / "nonexistent.toml"

@@ -171,97 +171,18 @@ class TestEventConsumer:
             consumer.poll()
 
     @patch("src.streaming.consumer.Consumer")
-    def test_pause_current_partition(self, mock_consumer_class: MagicMock) -> None:
-        config = MockKafkaConfig()
-        mock_consumer = MagicMock()
+    def test_paused_partitions_can_be_resumed(self, mock_consumer_class: MagicMock) -> None:
+        consumer = EventConsumer(MockKafkaConfig(), topics=["test-topic"])
+        client = mock_consumer_class.return_value
 
-        event = EventEnvelope.create(
-            event_type=EventType.TASK_CREATED,
-            source_id="test-source",
-            payload={"task_id": "task-123"},
-        )
-        mock_msg = MockMessage(
-            value=event.to_json().encode("utf-8"),
-            topic="test-topic",
-            partition=0,
-        )
-        mock_consumer.poll.return_value = mock_msg
-        mock_consumer_class.return_value = mock_consumer
-
-        consumer = EventConsumer(config, topics=["test-topic"])
-        consumer.poll(timeout=1.0)
-        consumer.pause_current()
-
-        mock_consumer.pause.assert_called_once()
-        assert ("test-topic", 0) in consumer.get_paused_partitions()
-        consumer.close()
-
-    @patch("src.streaming.consumer.Consumer")
-    def test_resume_current_partition(self, mock_consumer_class: MagicMock) -> None:
-        config = MockKafkaConfig()
-        mock_consumer = MagicMock()
-
-        event = EventEnvelope.create(
-            event_type=EventType.TASK_CREATED,
-            source_id="test-source",
-            payload={"task_id": "task-123"},
-        )
-        mock_msg = MockMessage(
-            value=event.to_json().encode("utf-8"),
-            topic="test-topic",
-            partition=0,
-        )
-        mock_consumer.poll.return_value = mock_msg
-        mock_consumer_class.return_value = mock_consumer
-
-        consumer = EventConsumer(config, topics=["test-topic"])
-        consumer.poll(timeout=1.0)
-        consumer.pause_current()
-        consumer.resume_current()
-
-        mock_consumer.resume.assert_called_once()
-        assert ("test-topic", 0) not in consumer.get_paused_partitions()
-        consumer.close()
-
-    @patch("src.streaming.consumer.Consumer")
-    def test_pause_specific_partition(self, mock_consumer_class: MagicMock) -> None:
-        config = MockKafkaConfig()
-        mock_consumer = MagicMock()
-        mock_consumer_class.return_value = mock_consumer
-
-        consumer = EventConsumer(config, topics=["test-topic"])
-        consumer.pause_partition("test-topic", 1)
-
-        mock_consumer.pause.assert_called_once()
-        assert ("test-topic", 1) in consumer.get_paused_partitions()
-        consumer.close()
-
-    @patch("src.streaming.consumer.Consumer")
-    def test_resume_specific_partition(self, mock_consumer_class: MagicMock) -> None:
-        config = MockKafkaConfig()
-        mock_consumer = MagicMock()
-        mock_consumer_class.return_value = mock_consumer
-
-        consumer = EventConsumer(config, topics=["test-topic"])
-        consumer.pause_partition("test-topic", 1)
-        consumer.resume_partition("test-topic", 1)
-
-        mock_consumer.resume.assert_called_once()
-        assert ("test-topic", 1) not in consumer.get_paused_partitions()
-        consumer.close()
-
-    @patch("src.streaming.consumer.Consumer")
-    def test_resume_all_partitions(self, mock_consumer_class: MagicMock) -> None:
-        config = MockKafkaConfig()
-        mock_consumer = MagicMock()
-        mock_consumer_class.return_value = mock_consumer
-
-        consumer = EventConsumer(config, topics=["test-topic"])
         consumer.pause_partition("test-topic", 0)
         consumer.pause_partition("test-topic", 1)
-        consumer.resume_all()
+        assert client.pause.call_count == 2
+        assert consumer.stats["paused_partitions"] == 2
 
-        assert len(consumer.get_paused_partitions()) == 0
+        consumer.resume_all()
+        assert {tp.partition for tp in client.resume.call_args[0][0]} == {0, 1}
+        assert consumer.stats["paused_partitions"] == 0
         consumer.close()
 
     @patch("src.streaming.consumer.Consumer")
@@ -320,28 +241,6 @@ class TestEventConsumer:
         consumer.close()
 
     @patch("src.streaming.consumer.Consumer")
-    def test_wait_for_assignment(self, mock_consumer_class: MagicMock) -> None:
-        config = MockKafkaConfig()
-        mock_consumer = MagicMock()
-        mock_consumer_class.return_value = mock_consumer
-
-        consumer = EventConsumer(config, topics=["test-topic"])
-
-        # Simulate partition assignment in background
-        def assign_partitions() -> None:
-            time.sleep(0.1)
-            consumer._partitions_assigned.set()
-
-        thread = threading.Thread(target=assign_partitions)
-        thread.start()
-
-        result = consumer.wait_for_assignment(timeout=1.0)
-
-        assert result is True
-        thread.join()
-        consumer.close()
-
-    @patch("src.streaming.consumer.Consumer")
     def test_iterator_interface(self, mock_consumer_class: MagicMock) -> None:
         config = MockKafkaConfig()
         mock_consumer = MagicMock()
@@ -395,103 +294,6 @@ class TestBatchEventConsumer:
         consumer.close()
 
     @patch("src.streaming.consumer.Consumer")
-    def test_poll_batch_returns_empty_on_no_messages(self, mock_consumer_class: MagicMock) -> None:
-        config = MockKafkaConfig()
-        mock_consumer = MagicMock()
-        mock_consumer.poll.return_value = None
-        mock_consumer_class.return_value = mock_consumer
-
-        consumer = BatchEventConsumer(
-            config,
-            topics=["test-topic"],
-            batch_size=10,
-            batch_timeout=0.1,
-        )
-        batch = consumer.poll_batch()
-
-        assert batch == []
-        consumer.close()
-
-    @patch("src.streaming.consumer.Consumer")
-    def test_poll_batch_collects_messages(self, mock_consumer_class: MagicMock) -> None:
-        config = MockKafkaConfig()
-        mock_consumer = MagicMock()
-
-        events = [
-            EventEnvelope.create(
-                event_type=EventType.TASK_CREATED,
-                source_id="test-source",
-                payload={"task_id": f"task-{i}"},
-            )
-            for i in range(3)
-        ]
-
-        call_count = [0]
-
-        def poll_side_effect(timeout: float = 1.0) -> Any:
-            idx = call_count[0]
-            call_count[0] += 1
-            if idx < len(events):
-                return MockMessage(value=events[idx].to_json().encode("utf-8"))
-            return None
-
-        mock_consumer.poll.side_effect = poll_side_effect
-        mock_consumer_class.return_value = mock_consumer
-
-        consumer = BatchEventConsumer(
-            config,
-            topics=["test-topic"],
-            batch_size=10,
-            batch_timeout=0.5,
-        )
-        batch = consumer.poll_batch()
-
-        assert len(batch) == 3
-        consumer.close()
-
-    @patch("src.streaming.consumer.Consumer")
-    def test_poll_batch_respects_batch_size(self, mock_consumer_class: MagicMock) -> None:
-        config = MockKafkaConfig()
-        mock_consumer = MagicMock()
-
-        event = EventEnvelope.create(
-            event_type=EventType.TASK_CREATED,
-            source_id="test-source",
-            payload={"task_id": "task-123"},
-        )
-        mock_msg = MockMessage(value=event.to_json().encode("utf-8"))
-        mock_consumer.poll.return_value = mock_msg
-        mock_consumer_class.return_value = mock_consumer
-
-        consumer = BatchEventConsumer(
-            config,
-            topics=["test-topic"],
-            batch_size=5,
-            batch_timeout=10.0,  # Long timeout to ensure batch_size is the limit
-        )
-        batch = consumer.poll_batch()
-
-        assert len(batch) == 5
-        consumer.close()
-
-    @patch("src.streaming.consumer.Consumer")
-    def test_poll_batch_raises_on_closed(self, mock_consumer_class: MagicMock) -> None:
-        config = MockKafkaConfig()
-        mock_consumer = MagicMock()
-        mock_consumer_class.return_value = mock_consumer
-
-        consumer = BatchEventConsumer(
-            config,
-            topics=["test-topic"],
-            batch_size=10,
-            batch_timeout=1.0,
-        )
-        consumer.close()
-
-        with pytest.raises(RuntimeError, match="Consumer is closed"):
-            consumer.poll_batch()
-
-    @patch("src.streaming.consumer.Consumer")
     def test_commit(self, mock_consumer_class: MagicMock) -> None:
         config = MockKafkaConfig()
         mock_consumer = MagicMock()
@@ -543,43 +345,3 @@ class TestBatchEventConsumer:
             assert not consumer._closed
 
         mock_consumer.close.assert_called()
-
-    @patch("src.streaming.consumer.Consumer")
-    def test_poll_batch_handles_errors(self, mock_consumer_class: MagicMock) -> None:
-        config = MockKafkaConfig()
-        mock_consumer = MagicMock()
-
-        # Return error on first message, valid message on second
-        error_msg = MockMessage(error=MockKafkaError(KafkaError._PARTITION_EOF))
-        event = EventEnvelope.create(
-            event_type=EventType.TASK_CREATED,
-            source_id="test-source",
-            payload={"task_id": "task-123"},
-        )
-        valid_msg = MockMessage(value=event.to_json().encode("utf-8"))
-
-        call_count = [0]
-
-        def poll_side_effect(timeout: float = 1.0) -> Any:
-            idx = call_count[0]
-            call_count[0] += 1
-            if idx == 0:
-                return error_msg
-            if idx == 1:
-                return valid_msg
-            return None
-
-        mock_consumer.poll.side_effect = poll_side_effect
-        mock_consumer_class.return_value = mock_consumer
-
-        consumer = BatchEventConsumer(
-            config,
-            topics=["test-topic"],
-            batch_size=10,
-            batch_timeout=0.5,
-        )
-        batch = consumer.poll_batch()
-
-        # Should have one valid message
-        assert len(batch) == 1
-        consumer.close()

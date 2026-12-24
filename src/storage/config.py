@@ -34,7 +34,6 @@ class MinioConfig:
 
     # Storage settings
     path_prefix_length: int
-    max_object_size: int
     max_retries: int
     retry_delay_sec: float
 
@@ -87,7 +86,6 @@ def load_minio_config(path: Path) -> MinioConfig:
         bucket_audit=buckets.get("audit", "audit"),
         # Storage
         path_prefix_length=storage.get("path_prefix_length", 4),
-        max_object_size=storage.get("max_object_size", 104857600),
         max_retries=storage.get("max_retries", 3),
         retry_delay_sec=storage.get("retry_delay_sec", 0.5),
         # Retention

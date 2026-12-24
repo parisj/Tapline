@@ -95,12 +95,12 @@ class TestMinioStorageIntegration:
             bucket=minio_storage.buckets["artifacts"],
         )
 
-        assert minio_storage.exists_ref(ref)
+        assert minio_storage.object_exists(ref.bucket, ref.key)
 
         deleted = minio_storage.delete(ref)
         assert deleted is True
 
-        assert not minio_storage.exists_ref(ref)
+        assert not minio_storage.object_exists(ref.bucket, ref.key)
 
     def test_different_buckets(self, minio_storage, sample_image_bytes) -> None:
         """Test storing in different buckets."""

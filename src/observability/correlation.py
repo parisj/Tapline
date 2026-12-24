@@ -108,28 +108,6 @@ def correlation_context(cid: str | None = None) -> Iterator[str]:
 DEFAULT_KAFKA_HEADER = "x-correlation-id"
 
 
-def inject_correlation_header(
-    headers: dict[str, bytes] | None = None,
-    header_name: str = DEFAULT_KAFKA_HEADER,
-) -> dict[str, bytes]:
-    """Inject correlation ID into Kafka headers.
-
-    Args:
-        headers: Existing headers dict (or None)
-        header_name: Header name to use
-
-    Returns:
-        Headers dict with correlation ID added
-
-    """
-    if headers is None:
-        headers = {}
-
-    cid = get_or_create_correlation_id()
-    headers[header_name] = cid.encode("utf-8")
-    return headers
-
-
 def extract_correlation_header(
     headers: list[tuple[str, bytes]] | None,
     header_name: str = DEFAULT_KAFKA_HEADER,
