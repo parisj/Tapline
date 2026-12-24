@@ -9,6 +9,7 @@ Key features:
 - Stores aggregation_mask for AggregationType-aware processing
 - Supports all value types for COUNTER, RATE, ELLIPSE_2D, CONTOUR_2D, etc.
 - Writes directly to MinIO aggregates bucket
+- Puts a measurement into the window of its own time (see `event_windows`)
 
 Note: This is the default aggregation method. For Flink SQL aggregation,
 set TAPLINE_USE_FLINK_SQL=true environment variable.
@@ -26,7 +27,6 @@ import json
 import threading
 import time
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
@@ -35,10 +35,11 @@ import numpy as np
 from confluent_kafka import KafkaException
 from dotenv import load_dotenv
 
+from src.app.event_windows import EventWindows, utc_now
 from src.app.finite import is_finite, non_finite_to_none
 from src.app.signals import install_signal_handlers
-from src.app.unstored_windows import UnstoredWindows, store_groups
-from src.domain.events import EventType
+from src.app.unstored_windows import store_groups
+from src.domain.events import EventEnvelope, EventType
 from src.flink.config import FlinkConfig, load_flink_config
 from src.observability.config import load_observability_config
 from src.observability.metrics import (
@@ -47,17 +48,18 @@ from src.observability.metrics import (
 )
 from src.observability.tracing import configure_tracing, shutdown_tracing
 from src.storage.config import MinioConfig, load_minio_config
+from src.storage.metric_documents import Metric
 from src.storage.minio_service import MinioStorageService
 from src.streaming.config import KafkaConfig, load_kafka_config
-from src.streaming.consumer import EventConsumer
+from src.streaming.consumer import EventConsumer, MessagePosition
 from src.streaming.producer import EventProducer
 from src.utils.logging import configure_logging, get_logger
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
+    from datetime import datetime
 
-    from src.domain.events import EventEnvelope
-    from src.streaming.consumer import MessagePosition
+    from src.app.stored_offsets import Partition, Progress
 
 logger = get_logger("pipeline.app.flink_aggregation")
 
@@ -79,10 +81,9 @@ class MetricAggregate:
     aggregation_mask: int
     meta: dict[str, Any] | None = None
     values: list[Any] = field(default_factory=list)  # Can be float, bool, dict, etc. All numbers are finite.
-    # First measurement of this aggregate. It keeps two documents apart that are otherwise equal, for example the two
-    # halves of a minute with a restart in between: storage keeps equal content only once.
     first_event_id: str | None = None
     non_finite_count: int = 0  # Measurements left out because they hold NaN, infinity or a number beyond float
+    offsets: dict[Partition, list[int]] = field(default_factory=dict)  # Where all these measurements are in Kafka
 
     @property
     def count(self) -> int:
@@ -169,22 +170,12 @@ def summarize(values: Sequence[float]) -> dict[str, float | None]:
 
 
 @dataclass
-class ClosedWindow:
-    """A window that takes no more measurements, with the aggregates that are not stored yet."""
+class AggregationWindow:
+    """A window with the aggregates that are not stored yet."""
 
     start: datetime
     end: datetime
-    aggregates: dict[tuple[str, str, str], MetricAggregate]
-    # Last message per (topic, partition) that this window or an earlier one contains
-    last_positions: dict[tuple[str, int], MessagePosition] = field(default_factory=dict)
-
-    @property
-    def measurement_count(self) -> int:
-        return sum(aggregate.count for aggregate in self.aggregates.values())
-
-
-def _utc_now() -> datetime:
-    return datetime.now(UTC)
+    aggregates: dict[Metric, MetricAggregate] = field(default_factory=dict)
 
 
 class TumblingWindowAggregator:
@@ -193,8 +184,8 @@ class TumblingWindowAggregator:
     This is a lightweight Python implementation of what PyFlink would do.
     For production, consider using actual PyFlink with windowed operations.
 
-    A window that could not be stored is kept and tried again by the next flush. Each flush returns the Kafka positions
-    that are stored now and may be committed.
+    A window that could not be stored is kept and tried again by the next flush. Each flush returns how far the
+    partitions are stored now, which may be committed.
     """
 
     def __init__(
@@ -202,25 +193,30 @@ class TumblingWindowAggregator:
         window_size_sec: int,
         storage: MinioStorageService,
         producer: EventProducer,
-        clock: Callable[[], datetime] = _utc_now,
+        clock: Callable[[], datetime] = utc_now,
+        allowed_lateness_sec: float = 0,
     ) -> None:
         self._window_size_sec = window_size_sec
         self._storage = storage
         self._producer = producer
-        self._clock = clock
-
-        # Current window state keyed by (processor_name, processor_version, metric_name)
-        self._current_window: dict[tuple[str, str, str], MetricAggregate] = {}
-        self._window_start: datetime | None = None
-        self._window_end: datetime | None = None
-        self._last_positions: dict[tuple[str, int], MessagePosition] = {}
-        self._unstored = UnstoredWindows(self._store_window)
-
+        self._windows = EventWindows(
+            window_size_sec,
+            allowed_lateness_sec,
+            AggregationWindow,
+            self._store_window,
+            clock,
+        )
         self._lock = threading.Lock()
         self._aggregates_produced = 0
 
-    def add_metric(self, event_payload: dict[str, Any], event_id: str | None = None) -> None:
-        """Add a metric event to the current window.
+    def add_metric(
+        self,
+        event_payload: dict[str, Any],
+        event_id: str | None = None,
+        timestamp: object = None,
+        position: MessagePosition | None = None,
+    ) -> None:
+        """Add a metric event to the window of its time.
 
         Handles all value types:
         - Numeric (int, float): For SUMMARY, DISTRIBUTION_1D, COUNTER, RATE
@@ -230,122 +226,86 @@ class TumblingWindowAggregator:
         try:
             value = event_payload.get("value")
             description = non_finite_to_none({k: v for k, v in event_payload.items() if k != "value"})
-            processor_name = description.get("processor_name", "unknown")
-            processor_version = description.get("processor_version", "0.0.0")
-            metric_name = description.get("metric_name", "unknown")
-            aggregation_mask = description.get("aggregation_mask", 0)
-            meta = description.get("meta")
 
             # Skip None values
             if value is None:
                 return
 
-            key = (processor_name, processor_version, metric_name)
+            key = Metric.of(description)
 
             with self._lock:
-                now = self._clock()
-                self._close_window_if_ended(now)
-                if self._window_start is None:
-                    self._init_window(now)
+                aggregates = self._windows.window_at(self._windows.time_of(timestamp)).aggregates
 
                 # Add to accumulator
-                if key not in self._current_window:
-                    self._current_window[key] = MetricAggregate(
-                        processor_name=processor_name,
-                        processor_version=processor_version,
-                        metric_name=metric_name,
-                        aggregation_mask=aggregation_mask,
-                        meta=meta,
+                if key not in aggregates:
+                    aggregates[key] = MetricAggregate(
+                        processor_name=key.processor,
+                        processor_version=key.version,
+                        metric_name=key.name,
+                        aggregation_mask=description.get("aggregation_mask", 0),
+                        meta=description.get("meta"),
                         first_event_id=event_id,
                     )
+                aggregate = aggregates[key]
 
                 # Store value as appropriate type
                 if not is_finite(value):
-                    self._current_window[key].non_finite_count += 1
+                    aggregate.non_finite_count += 1
                 elif isinstance(value, bool):
                     # Convert boolean to int for counting
-                    self._current_window[key].values.append(1 if value else 0)
+                    aggregate.values.append(1 if value else 0)
                 elif isinstance(value, (int, float)):
-                    self._current_window[key].values.append(float(value))
+                    aggregate.values.append(float(value))
                 else:
                     # Preserve other values as they are (e.g., {x, y} for 2D points)
-                    self._current_window[key].values.append(value)
+                    aggregate.values.append(value)
+
+                if position is not None:
+                    aggregate.offsets.setdefault((position.topic, position.partition), []).append(position.offset)
+                    self._windows.hold(position)
 
         except Exception as e:
             # A malformed payload stays malformed; it must not stop the measurements after it.
             logger.warning("Failed to add metric: %s", e)
 
-    def note_read(self, position: MessagePosition) -> None:
-        """Remember that everything up to this message has been added."""
+    def time_of(self, stamp: object) -> datetime:
+        """Return when a measurement was taken, see `EventWindows.time_of`."""
+        return self._windows.time_of(stamp)
+
+    def is_new(self, position: MessagePosition, committed_note: Callable[[str, int], str]) -> bool:
+        """Remember that a message was read; return False when an earlier run has stored it."""
         with self._lock:
-            self._last_positions[position.topic, position.partition] = position
+            return self._windows.is_new(position, committed_note)
 
-    def _init_window(self, now: datetime) -> None:
-        """Initialize a new window starting at the given time."""
-        # Align to window boundary
-        epoch_sec = int(now.timestamp())
-        window_start_sec = (epoch_sec // self._window_size_sec) * self._window_size_sec
-
-        self._window_start = datetime.fromtimestamp(window_start_sec, tz=UTC)
-        self._window_end = datetime.fromtimestamp(
-            window_start_sec + self._window_size_sec,
-            tz=UTC,
-        )
-        self._current_window = {}
-
-        logger.debug(
-            "New window: %s to %s",
-            self._window_start.isoformat(),
-            self._window_end.isoformat(),
-        )
-
-    def _close_window(self) -> None:
-        """Hand the current window over for storing."""
-        if self._window_start is not None and self._window_end is not None and self._current_window:
-            self._unstored.append(
-                ClosedWindow(self._window_start, self._window_end, self._current_window, self._last_positions),
-            )
-            self._last_positions = {}
-        self._current_window = {}
-        self._window_start = None
-        self._window_end = None
-
-    def _close_window_if_ended(self, now: datetime) -> None:
-        if self._window_end is not None and now >= self._window_end:
-            self._close_window()
-
-    def flush_ended(self) -> list[MessagePosition]:
+    def flush_ended(self) -> list[Progress]:
         """Store every window whose time is over, including those that failed before."""
         with self._lock:
-            self._close_window_if_ended(self._clock())
-            return self._store_waiting(force=False)
+            self._windows.store_due()
+            return self._progress()
 
-    def flush(self) -> list[MessagePosition]:
-        """Force flush all windows, also the running one (for graceful shutdown)."""
+    def flush(self) -> list[Progress]:
+        """Force flush all windows, also the running ones (for graceful shutdown)."""
         with self._lock:
-            self._close_window()
-            return self._store_waiting(force=True)
+            self._windows.store_all()
+            return self._progress()
 
-    def _store_waiting(self, *, force: bool) -> list[MessagePosition]:
-        stored = self._unstored.store_waiting(force=force)
-        return [position for window in stored for position in window.last_positions.values()]
+    def _progress(self) -> list[Progress]:
+        progress = self._windows.progress()
+        self._windows.confirm(progress)  # The consumer keeps it until Kafka has it
+        return progress
 
     def discard(self) -> None:
         """Forget what is not stored. Kafka delivers it again, from the committed offsets on."""
         with self._lock:
-            self._current_window = {}
-            self._window_start = None
-            self._window_end = None
-            self._last_positions = {}
-            self._unstored.clear()
+            self._windows.clear()
 
-    def _store_window(self, window: ClosedWindow, deadline: float) -> bool:
+    def _store_window(self, window: AggregationWindow, deadline: float) -> bool:
         """Store what is left of a window; return True when it is complete."""
         stored = store_groups(window.aggregates, lambda _key, group: self._store_aggregate(window, group), deadline)
         logger.info("Flushed window %s: %d aggregates", window.start.isoformat(), stored)
         return not window.aggregates
 
-    def _store_aggregate(self, window: ClosedWindow, aggregate: MetricAggregate) -> None:
+    def _store_aggregate(self, window: AggregationWindow, aggregate: MetricAggregate) -> None:
         """Write one aggregate to storage and announce it in Kafka."""
         if aggregate.count == 0 and aggregate.non_finite_count == 0:
             return
@@ -366,18 +326,19 @@ class TumblingWindowAggregator:
             "summary": summary,
             "values": aggregate.values,  # Include raw values for detailed analysis
         }
-        object_ref = self._storage.store(
+        path = self._storage.store(
             data=json.dumps(aggregate_doc, indent=2, allow_nan=False).encode("utf-8"),
             bucket=self._storage.buckets["aggregates"],
             mime="application/json",
-        )
+        ).full_path
+        self._windows.release(aggregate.offsets)
         logger.info(
             "Stored aggregate: %s/%s/%s, count=%d, path=%s",
             aggregate.processor_name,
             aggregate.processor_version,
             aggregate.metric_name,
             aggregate.count,
-            object_ref.full_path,
+            path,
         )
         self._aggregates_produced += 1
         FLINK_AGGREGATIONS_PRODUCED.inc()
@@ -392,22 +353,22 @@ class TumblingWindowAggregator:
                 window_end=window.end.isoformat(),
                 count=aggregate.count,
                 summary=summary,
-                object_ref=object_ref.full_path,
+                object_ref=path,
             )
         except Exception:
             # The stored document is the result; the event only announces it. Repeating the window for a missing
             # announcement would hold back measurements that are already safe.
-            logger.exception("Failed to announce aggregate %s", object_ref.full_path)
+            logger.exception("Failed to announce aggregate %s", path)
 
     @property
     def is_empty(self) -> bool:
         """True when no measurement waits to be stored."""
-        return not self._current_window and not self._unstored
+        return self._windows.is_empty
 
     @property
     def is_full(self) -> bool:
         """True when storage fails and no more measurements may be taken in."""
-        return self._unstored.is_full(sum(aggregate.count for aggregate in self._current_window.values()))
+        return self._windows.is_full
 
     @property
     def aggregates_produced(self) -> int:
@@ -426,8 +387,12 @@ class MetricConsumer(Protocol):
         """Position of the most recently returned event."""
         ...
 
-    def mark_processed(self, position: MessagePosition | None = None) -> None:
-        """Mark this message and all earlier ones in its partition as processed."""
+    def committed_note(self, topic: str, partition: int) -> str:
+        """Return the note at the committed offset of a partition."""
+        ...
+
+    def mark_processed(self, position: MessagePosition | None = None, note: str = "") -> None:
+        """Mark this message and all earlier ones in its partition as processed, with a note for the next reader."""
         ...
 
     def commit_processed(self) -> None:
@@ -458,8 +423,8 @@ def aggregate_metrics(
 ) -> int:
     """Feed metric events into windows until stopped, and commit what is stored.
 
-    A message is marked as processed once the window that contains it is stored, so the consumer can commit its marks
-    at any time: here, when it closes and when partitions move.
+    A message is marked as processed once it and all earlier ones are stored, so the consumer can commit its marks at
+    any time: here, when it closes and when partitions move. The note says which later ones are stored too.
 
     Returns:
         Number of metric events processed
@@ -487,17 +452,16 @@ def aggregate_metrics(
 
             event = consumer.poll(timeout=1.0)
 
-            # Before the new event is added, because that one belongs to the next window
             commit_due |= _mark(consumer, aggregator.flush_ended())
             if commit_due:
                 commit_due = not _commit(consumer)
 
             if event is not None:
-                if event.event_type == EventType.METRIC_EMITTED:
-                    aggregator.add_metric(event.payload, event.event_id)
+                position = consumer.position
+                is_new = position is None or aggregator.is_new(position, consumer.committed_note)
+                if is_new and event.event_type == EventType.METRIC_EMITTED:
+                    aggregator.add_metric(event.payload, event.event_id, event.timestamp, position)
                     events_processed += 1
-                if consumer.position is not None:
-                    aggregator.note_read(consumer.position)
 
             # Periodic logging
             now = time.time()
@@ -518,11 +482,23 @@ def aggregate_metrics(
     return events_processed
 
 
-def _mark(consumer: MetricConsumer, stored: list[MessagePosition]) -> bool:
+def _mark(consumer: MetricConsumer, stored: list[Progress]) -> bool:
     """Mark stored messages as processed; return whether there were any."""
-    for position in stored:
-        consumer.mark_processed(position)
+    for (topic, partition), offset, note in stored:
+        consumer.mark_processed(MessagePosition(topic, partition, offset - 1), note)
     return bool(stored)
+
+
+def _decode_metric(time_of: Callable[[object], datetime], text: str) -> EventEnvelope:
+    """Read an event of which only the type and the payload have to be right.
+
+    The collector takes the same ones. If the two differed, a value would be in one bucket and not in the other.
+    """
+    event = json.loads(text)
+    time = time_of(event.get("timestamp"))
+    return EventEnvelope.from_dict(
+        {"event_id": None, "source_id": "", "content_hash": "", **event, "timestamp": time.isoformat()},
+    )
 
 
 def _store_and_discard(aggregator: TumblingWindowAggregator, consumer: MetricConsumer) -> None:
@@ -548,6 +524,7 @@ def run_aggregation_job(
     kafka_config: KafkaConfig,
     minio_config: MinioConfig,
     stop_event: threading.Event,
+    clock: Callable[[], datetime] = utc_now,
 ) -> None:
     """Run the metric aggregation job."""
     # Initialize storage and producer
@@ -559,6 +536,8 @@ def run_aggregation_job(
         window_size_sec=flink_config.tumbling_size_sec,
         storage=storage,
         producer=producer,
+        clock=clock,
+        allowed_lateness_sec=flink_config.allowed_lateness_sec,
     )
 
     # Create consumer for metrics topic. A window mixes all partitions, so it can only be handed over as a whole. These
@@ -570,11 +549,13 @@ def run_aggregation_job(
         group_id=flink_config.kafka_consumer_group,
         before_revoke=partial(_store_and_discard, aggregator),
         on_lost=aggregator.discard,
+        decode=partial(_decode_metric, aggregator.time_of),
     )
 
     logger.info(
-        "Aggregation job started: window_size=%ds, topic=%s, group=%s",
+        "Aggregation job started: window_size=%ds, allowed_lateness=%ds, topic=%s, group=%s",
         flink_config.tumbling_size_sec,
+        flink_config.allowed_lateness_sec,
         kafka_config.topic_metrics,
         flink_config.kafka_consumer_group,
     )

@@ -1,6 +1,7 @@
 """Unit tests for metric values collector."""
 
 import json
+import re
 import threading
 from datetime import UTC, datetime
 from typing import Any
@@ -11,9 +12,9 @@ from confluent_kafka import KafkaException
 
 import src.app.metric_values_collector as mvc
 from src.app import unstored_windows
+from src.app.event_windows import window_boundaries
 from src.app.metric_values_collector import (
     MetricValuesWindow,
-    _get_window_boundaries,
     _store_window_values,
 )
 from tests.unit.aggregation_fakes import FakeBroker, FakeClock, FakeStorage
@@ -158,7 +159,7 @@ class TestGetWindowBoundaries:
         timestamp = datetime(2024, 1, 15, 12, 30, 45, tzinfo=UTC)
         window_size_sec = 60
 
-        start, end = _get_window_boundaries(timestamp, window_size_sec)
+        start, end = window_boundaries(timestamp, window_size_sec)
 
         assert start == datetime(2024, 1, 15, 12, 30, 0, tzinfo=UTC)
         assert end == datetime(2024, 1, 15, 12, 31, 0, tzinfo=UTC)
@@ -167,7 +168,7 @@ class TestGetWindowBoundaries:
         timestamp = datetime(2024, 1, 15, 12, 30, 0, tzinfo=UTC)
         window_size_sec = 60
 
-        start, end = _get_window_boundaries(timestamp, window_size_sec)
+        start, end = window_boundaries(timestamp, window_size_sec)
 
         assert start == datetime(2024, 1, 15, 12, 30, 0, tzinfo=UTC)
         assert end == datetime(2024, 1, 15, 12, 31, 0, tzinfo=UTC)
@@ -176,7 +177,7 @@ class TestGetWindowBoundaries:
         timestamp = datetime(2024, 1, 15, 12, 33, 45, tzinfo=UTC)
         window_size_sec = 300  # 5 minutes
 
-        start, end = _get_window_boundaries(timestamp, window_size_sec)
+        start, end = window_boundaries(timestamp, window_size_sec)
 
         assert start == datetime(2024, 1, 15, 12, 30, 0, tzinfo=UTC)
         assert end == datetime(2024, 1, 15, 12, 35, 0, tzinfo=UTC)
@@ -185,7 +186,7 @@ class TestGetWindowBoundaries:
         timestamp = datetime(2024, 1, 15, 12, 30, 45, tzinfo=UTC)
         window_size_sec = 10
 
-        start, end = _get_window_boundaries(timestamp, window_size_sec)
+        start, end = window_boundaries(timestamp, window_size_sec)
 
         assert start == datetime(2024, 1, 15, 12, 30, 40, tzinfo=UTC)
         assert end == datetime(2024, 1, 15, 12, 30, 50, tzinfo=UTC)
@@ -194,7 +195,7 @@ class TestGetWindowBoundaries:
         timestamp = datetime(2024, 1, 15, 12, 33, 45, tzinfo=UTC)
         window_size_sec = 3600  # 1 hour
 
-        start, end = _get_window_boundaries(timestamp, window_size_sec)
+        start, end = window_boundaries(timestamp, window_size_sec)
 
         assert start == datetime(2024, 1, 15, 12, 0, 0, tzinfo=UTC)
         assert end == datetime(2024, 1, 15, 13, 0, 0, tzinfo=UTC)
@@ -309,15 +310,12 @@ class TestStoreWindowValues:
 
         _store_window_values(window, mock_storage)
 
-        # Verify key format: should be sharded by hash prefix
-        call_args = mock_storage.store_with_key.call_args
-        key = call_args.kwargs.get("key") or call_args[1].get("key")
-        # Key should be in format: ab/cd/full_hash
-        parts = key.split("/")
-        assert len(parts) == 3
-        assert len(parts[0]) == 2
-        assert len(parts[1]) == 2
-        assert len(parts[2]) == 64
+        first = mock_storage.store_with_key.call_args.kwargs["key"]
+        window.metrics[("test_processor", "1.0.0", "accuracy")].append({"value": 0.95})
+        _store_window_values(window, mock_storage)
+
+        assert re.fullmatch(r"[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{64}", first)
+        assert mock_storage.store_with_key.call_args.kwargs["key"] == first
 
     def test_store_window_values_skips_empty_entries(self) -> None:
         window = MetricValuesWindow(
@@ -429,14 +427,14 @@ class Collector:
     """The collector process with its surroundings. Kafka, storage and the clock outlive a run."""
 
     def __init__(self) -> None:
-        self.broker = FakeBroker()
         self.storage = FakeStorage()
         self.clock = FakeClock()
+        self.broker = FakeBroker(self.clock)
 
     def run(self, script: list[Any]) -> None:
         self.broker.script = script
         self.broker.stop_event = threading.Event()
-        flink_config = MagicMock(tumbling_size_sec=60)
+        flink_config = MagicMock(tumbling_size_sec=60, allowed_lateness_sec=0)
         mvc.run_metric_values_collector(
             flink_config,
             MagicMock(),

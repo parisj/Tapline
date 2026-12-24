@@ -92,7 +92,7 @@ def load_flink_config(path: Path) -> FlinkConfig:
         sliding_size_sec=windows.get("sliding_size_sec", 60),
         sliding_step_sec=windows.get("sliding_step_sec", 10),
         late_event_tolerance_sec=windows.get("late_event_tolerance_sec", 30),
-        allowed_lateness_sec=windows.get("allowed_lateness_sec", 60),
+        allowed_lateness_sec=windows.get("allowed_lateness_sec", 10),
         # Watermarks
         max_out_of_orderness_sec=watermarks.get("max_out_of_orderness_sec", 10),
         idle_timeout_sec=watermarks.get("idle_timeout_sec", 60),

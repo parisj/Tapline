@@ -59,20 +59,32 @@ The same content is stored once. A file that two tasks produced identically belo
 **At least once.** After a crash, work may run again. It is not skipped.
 
 - A worker commits its position in Kafka only for tasks whose events Kafka has confirmed, after 10 tasks or 5 seconds.
-- The aggregation and the collector commit a window only after it is stored.
-- A window that cannot be stored stays in memory and is tried again every 5 seconds. When 100,000 measurements wait,
-  reading pauses and the rest stays in Kafka.
+- The aggregation and the collector commit a measurement only after it is stored. Several windows are open at a time, so
+  measurements of a stored window can stand behind ones that still wait. The committed offset is then the first one that
+  waits, and a note that Kafka keeps with it says which later ones are stored. The next reader skips those.
+- A window that cannot be stored stays in memory and is tried again every 5 seconds. A process holds 100,000 measurements
+  at most: it stores all windows early then, and when that fails, reading pauses and the rest stays in Kafka.
 - When Kafka moves partitions to another process, stored windows are committed and the rest is dropped from memory, so
   that the next owner reads it again.
 - A message that cannot be decoded is skipped, logged with its position, and counted.
 
-A measurement can be counted twice when a process ends between storing a window and committing it.
+A measurement can be counted twice when a process is killed between storing a window and committing it. Mostly it is not:
+the document has the same key when it is written again.
 
 ## Statistics
 
 Percentiles and standard deviation are those of NumPy (`percentile`, `std(ddof=1)`). NaN and infinite values are left
-out and counted in `summary.non_finite_count`. A window is a full minute of the clock at the time a measurement is
-*read*, not when it was taken.
+out and counted in `summary.non_finite_count`.
+
+A window is a full minute of the clock. A measurement belongs to the minute of the time in its event, whenever it is
+read, so a backlog spreads over the minutes it was measured in.
+
+- A window is stored 10 seconds after its end (`allowed_lateness_sec`), or 10 seconds after it was opened when it belongs
+  to a backlog.
+- What arrives later becomes another document of the same window. So does what is read after a restart within the
+  minute. Whoever reads a window adds its documents up: count and sum add, minimum and maximum combine.
+- A time that is missing, unreadable or more than one minute ahead of the clock cannot be right. Such a measurement
+  counts in the minute it is read, and the log says so. A time in the past is always believed.
 
 ## Stopping
 

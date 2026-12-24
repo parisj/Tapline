@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import time
 from collections import deque
-from typing import TYPE_CHECKING, Generic, Protocol, TypeVar
+from typing import TYPE_CHECKING, Generic, TypeVar
 
 from src.utils.logging import get_logger
 
@@ -18,8 +18,9 @@ if TYPE_CHECKING:
 
 logger = get_logger("pipeline.app.unstored_windows")
 
-# While a window waits for storage, consumers stop reading when they hold this many measurements. One number takes
-# about 32 bytes; 100,000 of them last more than 25 minutes at 60 measurements per second.
+# Consumers hold no more measurements than this: they store all windows early, and stop reading when that fails. One
+# number takes about 32 bytes, and as much again for its offset; 100,000 of them last more than 25 minutes at 60
+# measurements per second.
 MAX_BUFFERED_MEASUREMENTS = 100_000
 
 # One attempt starts no new write after this time, so that the consumer polls Kafka again long before
@@ -32,16 +33,7 @@ RETRY_INTERVAL_SEC = 5.0
 
 K = TypeVar("K")
 V = TypeVar("V")
-
-
-class MeasurementWindow(Protocol):
-    """What the queue needs to know about a window."""
-
-    @property
-    def measurement_count(self) -> int: ...
-
-
-W = TypeVar("W", bound=MeasurementWindow)
+W = TypeVar("W")
 
 
 class UnstoredWindows(Generic[W]):
@@ -56,26 +48,15 @@ class UnstoredWindows(Generic[W]):
 
         """
         self._store = store
-        self._waiting: deque[tuple[W, int]] = deque()
-        self._measurements = 0
+        self._waiting: deque[W] = deque()
         self._next_attempt = 0.0
 
     def __len__(self) -> int:
         return len(self._waiting)
 
-    def is_full(self, open_measurements: int) -> bool:
-        """Tell whether storage fails and no more measurements may be taken in.
-
-        Args:
-            open_measurements: Number of measurements in the window that is still open
-
-        """
-        return bool(self._waiting) and self._measurements + open_measurements >= MAX_BUFFERED_MEASUREMENTS
-
     def append(self, window: W) -> None:
         """Add a window that takes no more measurements."""
-        self._waiting.append((window, window.measurement_count))
-        self._measurements += window.measurement_count
+        self._waiting.append(window)
 
     def store_waiting(self, *, force: bool = False) -> list[W]:
         """Store the waiting windows, oldest first, and return those that are now stored completely.
@@ -88,24 +69,18 @@ class UnstoredWindows(Generic[W]):
         stored: list[W] = []
         deadline = time.monotonic() + STORE_BUDGET_SEC
         while self._waiting:
-            window, size = self._waiting[0]
+            window = self._waiting[0]
             if not self._store(window, deadline):
                 self._next_attempt = time.monotonic() + RETRY_INTERVAL_SEC
-                logger.warning(
-                    "%d windows with %d measurements wait for storage",
-                    len(self._waiting),
-                    self._measurements,
-                )
+                logger.warning("%d windows wait for storage", len(self._waiting))
                 break
             self._waiting.popleft()
-            self._measurements -= size
             stored.append(window)
         return stored
 
     def clear(self) -> None:
         """Forget the waiting windows, because Kafka will deliver their measurements again."""
         self._waiting.clear()
-        self._measurements = 0
 
 
 def store_groups(groups: dict[K, V], store_one: Callable[[K, V], None], deadline: float) -> int:

@@ -31,8 +31,9 @@ class FakeConsumer:
     polls. The stop event is set when the script ends.
     """
 
-    def __init__(self, script: list[Step], stop_event: threading.Event) -> None:
+    def __init__(self, script: list[Step], stop_event: threading.Event, clock: FakeClock) -> None:
         self._script = list(script)
+        self._clock = clock
         self._stop_event = stop_event
         self._next_offset = {0: 0, 1: 0}
         self.position: MessagePosition | None = None
@@ -59,9 +60,13 @@ class FakeConsumer:
         self.position = MessagePosition(TOPIC, partition, self._next_offset[partition])
         self._next_offset[partition] += 1
         self.delivered.append(value)
-        return EventEnvelope.create(EventType.METRIC_EMITTED, "probe", metric_payload(value))
+        payload = metric_payload(value)
+        return EventEnvelope.create(EventType.METRIC_EMITTED, "probe", payload, timestamp=self._clock())
 
-    def mark_processed(self, position: MessagePosition | None = None) -> None:
+    def committed_note(self, topic: str, partition: int) -> str:
+        return ""
+
+    def mark_processed(self, position: MessagePosition | None = None, note: str = "") -> None:
         position = position or self.position
         assert position is not None
         self._marked[position.partition] = position.offset + 1
@@ -96,7 +101,7 @@ class Setup:
 
     def run(self, script: list[Step]) -> None:
         stop_event = threading.Event()
-        self.consumer = FakeConsumer(script, stop_event)
+        self.consumer = FakeConsumer(script, stop_event, self.clock)
         aggregator = fa.TumblingWindowAggregator(60, self.storage, self.producer, clock=self.clock)
         fa.aggregate_metrics(self.consumer, aggregator, stop_event)
 
@@ -189,8 +194,8 @@ def test_window_is_kept_during_an_outage_and_stored_once_afterwards(setup: Setup
 
 def test_partly_stored_window_continues_with_the_missing_metrics(setup: Setup) -> None:
     aggregator = fa.TumblingWindowAggregator(60, setup.storage, setup.producer, clock=setup.clock)
-    aggregator.add_metric(metric_payload(1.0, "a"), "event-1")
-    aggregator.add_metric(metric_payload(2.0, "b"), "event-2")
+    aggregator.add_metric(metric_payload(1.0, "a"), "event-1", setup.clock())
+    aggregator.add_metric(metric_payload(2.0, "b"), "event-2", setup.clock())
     setup.next_minute()
     setup.storage.writes_until_down = 1
 
@@ -284,7 +289,7 @@ class Job:
 
     def run(self, script: list[FakeMessage | Callable[[], None]]) -> None:
         self.client = FakeConsumerClient([*script, self.stop_event.set])
-        flink_config = MagicMock(tumbling_size_sec=3600, kafka_consumer_group="aggregation")
+        flink_config = MagicMock(tumbling_size_sec=3600, allowed_lateness_sec=0, kafka_consumer_group="aggregation")
         fa.run_aggregation_job(flink_config, kafka_config(), MagicMock(), self.stop_event)
 
 
@@ -380,6 +385,7 @@ def test_reading_stops_at_the_limit_and_continues_after_the_outage(
     consumer = BlockedConsumer(
         [(0, 1.0), (1, 2.0), setup.next_minute, (0, 3.0), (1, 4.0), (0, 5.0)],
         stop_event,
+        setup.clock,
     )
     fa.aggregate_metrics(consumer, aggregator, stop_event)
 
@@ -400,14 +406,14 @@ def test_waiting_windows_are_retried_only_after_a_pause(monkeypatch: pytest.Monk
     monkeypatch.setattr(unstored_windows.time, "monotonic", lambda: now)
     attempts = 0
 
-    def store(window: fa.ClosedWindow, deadline: float) -> bool:
+    def store(window: fa.AggregationWindow, deadline: float) -> bool:
         nonlocal attempts
         attempts += 1
         return False
 
     clock = FakeClock()
     queue = unstored_windows.UnstoredWindows(store)
-    queue.append(fa.ClosedWindow(clock(), clock(), {}))
+    queue.append(fa.AggregationWindow(clock(), clock(), {}))
 
     queue.store_waiting()
     queue.store_waiting()

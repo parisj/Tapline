@@ -179,6 +179,7 @@ Addresses and secrets come from the environment or from `.env`, everything else 
 | `minio.toml` | `[connection] secure` | HTTPS to the storage |
 | | `[buckets]` | Names of the buckets |
 | `flink.toml` | `[windows] tumbling_size_sec` | Length of a window |
+| | `[windows] allowed_lateness_sec` | How long after its end a window waits for late measurements |
 | `observability.toml` | `[metrics] port`, `[tracing]`, `[logging]` | Metrics, traces and logs |
 | `dashboard.toml` | `[links]` | Links from the System page to other tools |
 
@@ -239,5 +240,4 @@ work, and starts again where it left off.
 - An image that cannot be decoded counts as completed for the included processors, with 0 as result.
 - The dashboard reads the first 10,000 objects of a bucket and says so when there are more. Nothing is deleted
   automatically: set a lifecycle rule in MinIO.
-- After a pause, measurements that waited in Kafka are summed up in the minute they are read.
 - The Flink SQL mode supports neither TLS nor SASL.

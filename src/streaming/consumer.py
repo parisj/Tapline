@@ -42,6 +42,7 @@ if _OBSERVABILITY_AVAILABLE:
 
 
 COORDINATOR_TIMEOUT_SEC = 5.0
+_NOTE_ATTEMPTS = 3
 
 
 def check_coordinator(client: Consumer, partitions: list[TopicPartition]) -> None:
@@ -55,6 +56,31 @@ def check_coordinator(client: Consumer, partitions: list[TopicPartition]) -> Non
 
     """
     client.committed(partitions, timeout=COORDINATOR_TIMEOUT_SEC)
+
+
+def offset_with_note(topic: str, partition: int, offset: int, note: str) -> TopicPartition:
+    """Return an offset to commit, with a note that Kafka keeps with it."""
+    return TopicPartition(topic, partition, offset, note)  # type: ignore[call-arg]  # missing in the stubs
+
+
+def committed_note(client: Consumer, topic: str, partition: int) -> str:
+    """Return the note Kafka keeps with the committed offset of a partition, empty when there is none.
+
+    Raises:
+        KafkaException: Kafka does not answer. Going on without the note could repeat finished work.
+
+    """
+    for attempt in range(1, _NOTE_ATTEMPTS + 1):
+        try:
+            [found] = client.committed([TopicPartition(topic, partition)], timeout=COORDINATOR_TIMEOUT_SEC)
+            if found.error is not None:
+                raise KafkaException(found.error)
+        except KafkaException:
+            if attempt == _NOTE_ATTEMPTS:
+                raise
+        else:
+            return found.metadata or ""
+    raise AssertionError  # the last attempt returns or raises
 
 
 class MessagePosition(NamedTuple):
@@ -90,6 +116,7 @@ class EventConsumer:
         on_assign_callback: Callable[[list[TopicPartition]], None] | None = None,
         before_revoke: Callable[[EventConsumer], None] | None = None,
         on_lost: Callable[[], None] | None = None,
+        decode: Callable[[str], EventEnvelope] = EventEnvelope.from_json,
     ) -> None:
         """Subscribe to the topics.
 
@@ -102,8 +129,10 @@ class EventConsumer:
                 caller that holds unmarked messages in memory finishes and marks them here, and forgets the rest.
             on_lost: Called inside ``poll`` when partitions already belong to someone else. A caller that holds
                 messages in memory forgets them here.
+            decode: Makes an event of the text of a message. A message for which it raises is skipped.
 
         """
+        self._decode_text = decode
         self._before_revoke = before_revoke
         self._on_lost_callback = on_lost
         self._config = config
@@ -148,7 +177,8 @@ class EventConsumer:
         # Per partition, the offset after the last message that was returned, processed, and committed
         self._returned: dict[tuple[str, int], int] = {}
         self._processed: dict[tuple[str, int], int] = {}
-        self._committed: dict[tuple[str, int], int] = {}
+        self._committed: dict[tuple[str, int], tuple[int, str]] = {}
+        self._notes: dict[tuple[str, int], str] = {}  # kept by Kafka with the processed offset
 
         # Statistics
         self._messages_consumed = 0
@@ -202,7 +232,7 @@ class EventConsumer:
         self._forget(lost)
 
     def _forget(self, partitions: set[tuple[str, int]]) -> None:
-        for offsets in (self._returned, self._processed, self._committed):
+        for offsets in (self._returned, self._processed, self._committed, self._notes):
             for partition in partitions:
                 offsets.pop(partition, None)
 
@@ -288,7 +318,7 @@ class EventConsumer:
         if value is None:
             msg = "message has no value"
             raise ValueError(msg)
-        return EventEnvelope.from_json(value.decode("utf-8"))
+        return self._decode_text(value.decode("utf-8"))
 
     def _skip(self, message: Message, reason: Exception) -> None:
         """Record a message that cannot be decoded. It stays in the topic, at the position in the log."""
@@ -321,7 +351,11 @@ class EventConsumer:
         """Position of the most recently returned event, to mark it as processed later."""
         return None if self._current_message is None else _position(self._current_message)
 
-    def mark_processed(self, position: MessagePosition | None = None) -> None:
+    def committed_note(self, topic: str, partition: int) -> str:
+        """Return the note that was given to ``mark_processed`` with the committed offset, by whichever consumer."""
+        return committed_note(self._consumer, topic, partition)
+
+    def mark_processed(self, position: MessagePosition | None = None, note: str = "") -> None:
         """Mark a message as processed, together with all earlier ones in its partition.
 
         Nothing is sent to Kafka before ``commit_processed``, ``close`` or a rebalance. A message from a partition
@@ -329,6 +363,7 @@ class EventConsumer:
 
         Args:
             position: The message; defaults to the most recently returned event
+            note: Kafka keeps it with the offset, for the next consumer of the partition
 
         """
         position = position or self.position
@@ -337,6 +372,7 @@ class EventConsumer:
         partition = (position.topic, position.partition)
         if partition in self._returned:
             self._processed[partition] = max(position.offset + 1, self._processed.get(partition, 0))
+            self._notes[partition] = note
 
     def commit_processed(self) -> None:
         """Commit the marked offsets of every partition and wait for the broker to confirm.
@@ -348,15 +384,16 @@ class EventConsumer:
         self._commit(set(self._processed))
 
     def _commit(self, partitions: set[tuple[str, int]]) -> None:
-        due = {p: self._processed[p] for p in partitions & self._processed.keys()}
-        offsets = [TopicPartition(*p, offset) for p, offset in due.items() if self._committed.get(p) != offset]
+        due = {p: (self._processed[p], self._notes.get(p, "")) for p in partitions & self._processed.keys()}
+        offsets = [offset_with_note(*p, *mark) for p, mark in due.items() if self._committed.get(p) != mark]
         if not offsets:
             return
 
         check_coordinator(self._consumer, offsets)
         results = self._consumer.commit(offsets=offsets, asynchronous=False) or []
         refused = [tp.error for tp in results if tp.error is not None]
-        self._committed.update({(tp.topic, tp.partition): tp.offset for tp in results if tp.error is None})
+        accepted = [(tp.topic, tp.partition) for tp in results if tp.error is None]
+        self._committed.update({partition: due[partition] for partition in accepted})
         if refused:
             raise KafkaException(refused[0])
         self._commits += 1
