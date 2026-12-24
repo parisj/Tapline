@@ -36,8 +36,8 @@ def test_unreachable_services_show_unknown_figures(open_page) -> None:
     page = open_page("#/overview", state="down")
 
     expect(page.locator("h1")).to_have_text("3 problems")
-    expect(page.locator(".problem strong")).to_have_text(["Kafka", "Storage", "Prometheus"])
-    expect(page.locator(".timeline")).to_have_count(0)  # not empty, which would look as if all was well
+    expect(page.locator(".machine strong")).to_have_text(["Kafka", "Storage", "Prometheus"])
+    expect(page.locator(".facility")).to_have_count(0)  # not empty, which would look as if all was well
     expect(page.locator(".figures")).to_have_count(0)
     page = open_page("#/processors", state="down")
     expect(page.locator(".lane .reading")).to_have_text([UNKNOWN] * 5)

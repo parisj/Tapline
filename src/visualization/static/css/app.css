@@ -129,58 +129,63 @@ select, .button { height: 2.25rem; padding-inline: var(--s3); border: 1px solid 
 .figures dt { color: var(--muted); font-size: var(--label); }
 .figures dd { font-size: 2rem; font-weight: var(--thin); letter-spacing: -0.035em; line-height: 1.25; }
 
-/* The overview. First what needs somebody, then how much is done, then for every line what went wrong and when. */
+/* The overview: figures of the facility, a table with one row per line, and beside it the line that is chosen. */
 
-.attention { padding: var(--s2) var(--s6) var(--s4); }
-.problems-now { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: var(--s4) clamp(2rem, 3vw, 4rem); }
-.attention details .problems-now { margin-top: var(--s4); }
-.attention + .figures, .figures:has(+ .timeline) { gap: var(--s4) clamp(2.5rem, 5vw, 6rem); padding-block: var(--s3); }
+.figures:has(+ .facility) { gap: var(--s4) clamp(2.5rem, 5vw, 6rem); padding-block: var(--s2) var(--s5); }
 .figures dd .muted { margin-left: var(--s2); font-size: var(--label); font-weight: 400; letter-spacing: 0; }
-
-.problem { display: grid; grid-template: "picture where long" auto "picture what what" auto / 8rem minmax(0, 1fr) auto; align-content: center; gap: 0 1.25rem; }
-.problem .thumb { grid-area: picture; width: 8rem; height: 5.375rem; }
-.problem .where { grid-area: where; display: flex; flex-wrap: wrap; align-items: baseline; align-self: end; gap: 0 var(--s2); }
-.problem .what-is-wrong { grid-area: what; display: grid; }
-.problem .how-long { grid-area: long; align-self: end; white-space: nowrap; }
-.problem strong { font-size: var(--title); font-weight: 400; letter-spacing: -0.015em; line-height: 1.3; }
-.problem .what-is-wrong > :first-child { color: var(--danger); }
-.problem .muted { font-size: var(--label); }
-a.problem:hover strong { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.2em; }
-.attention details { margin-top: 0; }
+.machine { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s4); margin: 0 var(--s6) var(--s3); padding: var(--s3) var(--s4); background: var(--ground); }
+.machine strong { font-weight: 500; }
 .wrong-here { display: flex; flex-wrap: wrap; gap: 0 var(--s4); padding: var(--s2) var(--s6) 0; font-size: 1.125rem; }
 
-.timeline { display: grid; padding: var(--s4) var(--s6) var(--s6); }
-.axis-of-time, .plant { display: grid; grid-template-columns: 7rem 13rem minmax(0, 1fr); gap: 0 1.25rem; }
-.axis-of-time { font-size: var(--label); }
-.axis-of-time > div { grid-column: 3; position: relative; height: 1.75rem; }
-.axis-of-time span { position: absolute; transform: translateX(-50%); }
-.axis-of-time .now-mark { right: 0; transform: none; padding-left: var(--s2); background: var(--surface); color: var(--text); }
-.plant { align-items: center; }
-.line-picture { display: block; aspect-ratio: 3 / 2; margin-block: 0.3125rem; overflow: hidden; background: var(--ground); }
-.line-picture img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.plant h2 { line-height: 1.3; }
-.plant h2 a:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.2em; }
-.plant p { font-size: var(--label); }
-/* The way of a line through the time: a fine line, and where something was wrong a strong one with words on it. */
-.track { position: relative; align-self: stretch; min-height: calc(var(--rows) * 2.25rem + 0.75rem); border-bottom: 1px solid var(--line); }
-.track > i { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--line); }
-.episode { position: absolute; bottom: calc(var(--row) * 2.25rem - 1px); min-width: 3px; height: 0.1875rem; background: var(--data); color: var(--muted); }
-.episode > span { position: absolute; bottom: 0.3125rem; left: 0; padding-right: var(--s2); background: var(--surface); font-size: var(--label); line-height: 1.3; white-space: nowrap; }
-.episode.is-late > span { right: 0; left: auto; padding: 0 0 0 var(--s2); }
-.episode.lasts { background: var(--failed); color: var(--danger); }
-a.episode:hover > span { color: var(--text); }
-/* One fine segment for every station. What can be hit is taller than what is seen. */
-.segments { display: flex; gap: 0.1875rem; padding-top: 0.375rem; }
-.segments li { flex: 1; min-width: 0; }
-.station { position: relative; display: block; height: 0.75rem; }
-.station::before { content: ""; position: absolute; inset: 0 0 auto; height: 0.1875rem; border-radius: 1px; background: var(--data-soft); }
-.station:hover::before { background: var(--text); }
-.station:is([data-state="idle"], [data-state="unknown"])::before { background: var(--line); }
-.station:is([data-state="failing"], [data-state="silent"], [data-state="unreachable"])::before { background: var(--failed); }
-.is-dense .line-picture, .block .line-picture { display: none; }
-.is-dense :is(.plant, .axis-of-time), .block :is(.plant, .axis-of-time) { grid-template-columns: 13rem minmax(0, 1fr); }
-.is-dense .axis-of-time > div, .block .axis-of-time > div { grid-column: 2; }
-.block .timeline { padding: 0; }
+.facility { display: grid; grid-template-columns: minmax(0, 1fr) clamp(21rem, 27vw, 31rem); grid-template-rows: repeat(var(--lines), auto) 1fr; column-gap: clamp(2rem, 3.5vw, 4.5rem); padding: 0 var(--s6) var(--s6); }
+.facility > .lines-row { grid-column: 1; }
+.lines-row { display: grid; grid-template-columns: clamp(10.5rem, 13vw, 15rem) minmax(0, 1fr) 3.5rem 3.5rem 4rem; align-items: center; gap: 0 clamp(1rem, 1.6vw, 2rem); margin-inline: calc(-1 * var(--s4)); padding-inline: var(--s4); }
+.lines-names { height: 2.25rem; font-size: var(--label); }
+.lines-names > :nth-child(n + 3), .station > :nth-child(n + 2) { text-align: right; }
+.axis-of-time { position: relative; height: 1.25rem; }
+.axis-of-time > span { position: absolute; transform: translateX(-50%); }
+.axis-of-time > .is-now { right: 0; transform: none; }
+.line-row { height: 4.5rem; border-top: 1px solid var(--line); }
+.line-row:hover { background: var(--ground); }
+.line-row[aria-current] { background: var(--selected); }
+.line-name { display: grid; min-width: 0; }
+.line-name > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.line-name strong { font-size: var(--title); font-weight: 400; letter-spacing: -0.015em; line-height: 1.35; }
+.line-name span { font-size: var(--label); }
+/* The time of a line as a band of one height: slate while it runs, copper where stations had a problem, the stronger the more. */
+.band-of-time { position: relative; height: 1rem; overflow: hidden; border-radius: 2px; background: var(--data-soft); }
+.band-of-time i { position: absolute; top: 0; bottom: 0; min-width: 2px; background: color-mix(in oklab, var(--failed) var(--part), var(--surface)); }
+
+/* What happened, in words: one line of the same height for everything the bands show. */
+.happened { grid-column: 1; margin-top: var(--s5); }
+.happened h3, .detail h3 { margin: 0; font-size: var(--body); font-weight: 400; color: var(--muted); }
+.happened h3 { padding-bottom: var(--s2); }
+.happened a { display: grid; grid-template-columns: 7.5rem minmax(0, 1.2fr) minmax(0, 1.2fr) 5.5rem; align-items: center; gap: var(--s4); min-height: 2.25rem; margin-inline: calc(-1 * var(--s4)); padding-inline: var(--s4); border-top: 1px solid var(--line); }
+.happened a > :last-child { text-align: right; }
+.happened a:hover { background: var(--ground); }
+.happened a > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.detail { grid-column: 2; grid-row: 1 / -1; display: grid; align-content: start; gap: var(--s3); min-width: 0; padding-top: var(--s2); }
+.detail h2 { font-size: 1.75rem; font-weight: var(--thin); letter-spacing: -0.03em; line-height: 1.2; }
+.detail h2 a:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.15em; }
+.detail h3 { margin-top: var(--s4); }
+.wrong-now li, .reasons li { display: flex; justify-content: space-between; gap: var(--s4); }
+.reasons li { padding-block: 0.375rem; }
+.stations { margin-top: var(--s2); }
+.station { display: grid; grid-template-columns: minmax(0, 1fr) 3.5rem 3.75rem 3.75rem; align-items: center; gap: var(--s3); min-height: 2.25rem; border-top: 1px solid var(--line); }
+.station:first-child { min-height: 1.75rem; border: 0; font-size: var(--label); }
+a.station:hover { background: var(--ground); }
+.detail-files { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s3); font-size: var(--label); }
+.detail-files a { display: grid; }
+.detail-files .newest { width: 100%; aspect-ratio: 3 / 2; margin-bottom: 0.375rem; }
+.detail-files .key { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Beside an open file there is no room for a second column: what is chosen stands below its row. */
+@container page (max-width: 58rem) {
+  .facility { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+  .detail > h2, .detail > .wrong-now { display: none; }
+  .detail { grid-column: 1; grid-row: auto; margin-inline: calc(-1 * var(--s4)); padding: var(--s2) var(--s4) var(--s5); background: var(--selected); }
+}
 
 /* The processors, one line each: the picture, what was measured in it, how that changed, and how many files it took. */
 
@@ -585,21 +590,25 @@ details .scroll { max-height: 18rem; margin-top: var(--s2); }
   .search { width: 100%; max-width: none; max-height: 70dvh; margin: 0; border-width: 0 0 1px; border-radius: 0; }
   .part { padding: var(--s5) var(--s4); }
   .block, .empty, .notice, .more, .figures, .panels { padding-inline: var(--s4); }
-  .attention { padding: 0 var(--s4) var(--s4); }
-  .problems-now { gap: var(--s4); }
-  .figures:has(+ .timeline) { grid-template-columns: 1fr 1fr; padding-inline: var(--s4); }
-  .problem { grid-template-columns: 6rem minmax(0, 1fr) auto; column-gap: var(--s4); }
-  .problem .thumb { width: 6rem; height: 4rem; }
-  .problem .where .muted { display: none; }
-  .timeline { gap: var(--s4); padding: var(--s3) var(--s4) var(--s5); }
-  .axis-of-time, .plant, .block :is(.plant, .axis-of-time) { grid-template-columns: minmax(0, 1fr); }
-  .axis-of-time > div, .block .axis-of-time > div { grid-column: 1; }
-  .axis-of-time span:nth-child(even):not(.now-mark), .line-picture { display: none; }
-  .plant-name { display: grid; grid-template-columns: 1fr auto; align-items: baseline; }
-  .segments { grid-column: 1 / 3; }
-  .track { min-height: calc(var(--rows) * 2.25rem); }
-  .track:not(:has(.episode)) { display: none; }
-  .station { height: 2rem; }
+  .figures:has(+ .facility) { grid-template-columns: 1fr 1fr; padding: 0 var(--s4) var(--s4); }
+  .machine { margin-inline: var(--s4); }
+  .facility { padding: 0 var(--s4) var(--s5); }
+  /* A row on a phone: name and what is wrong, the band below it over the whole width. */
+  .lines-row { grid-template: "name files failed" auto "band band band" auto / minmax(0, 1fr) 3.25rem 3.5rem; gap: var(--s2) var(--s3); }
+  .lines-row > :nth-child(1) { grid-area: name; }
+  .lines-row > :nth-child(2) { grid-area: band; }
+  .lines-row > :nth-child(3) { grid-area: files; }
+  .lines-row > :nth-child(4) { grid-area: failed; }
+  .lines-row > :nth-child(5) { display: none; }
+  .lines-names { height: auto; }
+  .line-row { height: 5.75rem; align-content: center; }
+  .band-of-time { height: 0.625rem; }
+  .station { min-height: 2.75rem; }
+  .happened a { grid-template: "who long" auto "what when" auto / minmax(0, 1fr) auto; text-align: left; gap: 0 var(--s3); padding-block: var(--s2); }
+  .happened a > :nth-child(1) { grid-area: when; text-align: right; }
+  .happened a > :nth-child(2) { grid-area: who; }
+  .happened a > :nth-child(3) { grid-area: what; }
+  .happened a > :nth-child(4) { grid-area: long; }
   .wrong-here { padding-inline: var(--s4); }
   .lanes { padding: 0 var(--s4) var(--s5); }
   .lane.is-first .latest { margin-inline: calc(-1 * var(--s4)); }
@@ -637,5 +646,5 @@ details .scroll { max-height: 18rem; margin-top: var(--s2); }
 
 /* On a wide screen forms and lists of facts keep a width at which a line can be followed. */
 @media (min-width: 90rem) {
-  main:not(:has(.panels, .files, .lanes, .timeline)) :is(.head-row, .notice, .block), .part { max-width: 84rem; }
+  main:not(:has(.panels, .files, .lanes, .facility)) :is(.head-row, .notice, .block), .part { max-width: 84rem; }
 }

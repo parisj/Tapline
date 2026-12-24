@@ -12,8 +12,8 @@ from typing import TYPE_CHECKING, Any
 
 from src.utils.logging import get_logger
 from src.visualization.services.attention import (
-    TOGETHER,
     Course,
+    Episode,
     Kind,
     Station,
     Trouble,
@@ -39,6 +39,8 @@ _LONG_STEP = 300
 _STEPS = 60
 _FRESH_SECONDS = 10.0  # Many screens ask for the same.
 _MOST_FAILED = 200
+_MOST_REASONS = 3
+_MOST_SHOWN = 3
 _BEHIND_MINUTES = 5
 
 
@@ -94,7 +96,8 @@ class StationService:
         recent = self._stats.by_station(_NOW_SECONDS, _NOW_STEP, now)
         load = self._stats.load()
         troubles = self._troubles(folders, recent)
-        failed, newest = self._files(any(trouble.kind == Kind.FAILING for trouble in troubles))
+        failed, newest = self._files()
+        happened = _happened(folders, recent, self._before(seconds, now))
         finished = _finished(recent)
         per_minute = finished / 10 if finished is not None else None
         behind = load.waiting / per_minute if load.waiting and per_minute else None
@@ -103,9 +106,15 @@ class StationService:
             "step": step,
             "times": shown.times if shown else [],
             "stations": [
-                {**self._station(folder, shown, troubles), "newest": newest.get(folder.key)} for folder in folders
+                {
+                    **self._station(folder, shown, troubles),
+                    "newest": newest.get(folder.key),
+                    "still": _still(happened.get(folder.key, []), now - seconds, now) if recent else None,
+                    **_failures([file for file in failed if file["folder"] == folder.key]),
+                }
+                for folder in folders
             ],
-            "episodes": self._episodes(folders, recent, self._before(seconds, now)),
+            "episodes": _by_line(folders, happened),
             "attention": _explained(troubles, folders, failed, newest),
             "load": {
                 **asdict(load),
@@ -115,13 +124,13 @@ class StationService:
             },
         }
 
-    def _files(self, is_failing: bool) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+    def _files(self) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
         """Return the newest failed files, and the newest finished one of every folder, as far as they are known."""
         history = self._history()
         if history is None:
             return [], {}
         try:
-            failed = history.find(state="failed", limit=_MOST_FAILED).files if is_failing else []
+            failed = history.find(state="failed", limit=_MOST_FAILED).files
             return failed, history.newest_by_folder()
         except Exception as error:
             logger.warning("The overview has no pictures and reasons: %s", error)
@@ -147,40 +156,6 @@ class StationService:
     def _before(self, seconds: int, now: float) -> StationCourses | None:
         """Return a longer view for what happened before the last hours. Its steps are long, so that it stays quick."""
         return self._stats.by_station(seconds, _LONG_STEP, now) if seconds > _NOW_SECONDS else None
-
-    @staticmethod
-    def _episodes(
-        folders: Sequence[Folder], recent: StationCourses | None, before: StationCourses | None
-    ) -> list[dict[str, Any]]:
-        """Return what was wrong with each line, and when. What began together on one line is one episode."""
-        if recent is None:
-            return []
-        found: list[dict[str, Any]] = []
-        for folder in folders:
-            line = place_of(folder).group or folder.key
-            own = episodes(_course(recent, folder.key), recent.times, _NOW_STEP)
-            if before is not None:
-                earlier = episodes(_course(before, folder.key), before.times, _LONG_STEP)
-                own = linked(earlier, own, recent.times[0] - _NOW_STEP, 2 * _NOW_STEP)
-            for one in own:
-                same = next(
-                    (
-                        other
-                        for other in found
-                        if (other["line"], other["kind"]) == (line, one.kind)
-                        and abs(other["since"] - one.since) <= TOGETHER
-                    ),
-                    None,
-                )
-                if same is None:
-                    found.append({"line": line, "stations": [folder.key], **asdict(one)})
-                    continue
-                same["stations"].append(folder.key)
-                same["since"] = min(same["since"], one.since)
-                same["until"] = None if None in (same["until"], one.until) else max(same["until"], one.until or 0)
-                same["failed"] += one.failed
-                same["files"] += one.files
-        return sorted(found, key=lambda one: float(one["since"]))
 
     def _station(self, folder: Folder, shown: StationCourses | None, troubles: Sequence[Trouble]) -> dict[str, Any]:
         place = place_of(folder)
@@ -236,6 +211,41 @@ def _finished(recent: StationCourses | None) -> int | None:
     return sum(
         count or 0 for side in (recent.completed, recent.failed) for row in side.values() for count in row[-last:]
     )
+
+
+def _happened(
+    folders: Sequence[Folder], recent: StationCourses | None, before: StationCourses | None
+) -> dict[str, list[Episode]]:
+    """Return what was wrong with each station, and when."""
+    if recent is None:
+        return {}
+    found = {}
+    for folder in folders:
+        own = episodes(_course(recent, folder.key), recent.times, _NOW_STEP)
+        if before is not None:
+            earlier = episodes(_course(before, folder.key), before.times, _LONG_STEP)
+            own = linked(earlier, own, recent.times[0] - _NOW_STEP, 2 * _NOW_STEP)
+        found[folder.key] = own
+    return found
+
+
+def _by_line(folders: Sequence[Folder], happened: dict[str, list[Episode]]) -> list[dict[str, Any]]:
+    """Return the episodes of all stations with the line they belong to, in the order they began."""
+    lines = {folder.key: place_of(folder).group or folder.key for folder in folders}
+    found = [{"line": lines[key], "station": key, **asdict(one)} for key, own in happened.items() for one in own]
+    return sorted(found, key=lambda one: float(one["since"]))
+
+
+def _still(own: Sequence[Episode], begin: float, now: float) -> float:
+    """Return for how many seconds of a period a station stood still although it usually works."""
+    silent = (one for one in own if one.kind == Kind.SILENT)
+    return sum(max(0.0, (one.until or now) - max(begin, one.since)) for one in silent)
+
+
+def _failures(own: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    """Return why the newest files of a station failed, the most frequent reason first, and the newest of them."""
+    reasons = Counter(file["error"] for file in own if file["error"])
+    return {"reasons": reasons.most_common(_MOST_REASONS), "newest_failed": list(own[:_MOST_SHOWN])}
 
 
 def _explained(

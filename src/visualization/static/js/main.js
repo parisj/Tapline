@@ -53,11 +53,11 @@ function open() {
   }
   const { page, params: named } = parse(location.hash);
   const params = withRange(named, page);
-  const { file, ...rest } = params;
+  const { file, line: _, ...rest } = params; // Neither a file nor a line needs other answers.
   const place = JSON.stringify([page, rest]);
   inspector.show(page === "account" ? null : file);
   if (place === visit.place) {
-    // Only another file: the page stays as it is and marks what is open.
+    // Only another file or line: the page stays as it is and marks what is open.
     Object.assign(visit, { hash: location.hash, params, hasOpenedFirst: true });
     if (visit.drawn !== null && !main.querySelector("form")) redraw(visit); // What was typed must stay.
     return;

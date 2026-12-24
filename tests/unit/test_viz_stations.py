@@ -95,15 +95,25 @@ def test_a_silent_station_shows_the_last_file_that_came() -> None:
     assert [station["newest"] for station in answer["stations"]] == [last, None, None]
 
 
-def test_what_stops_together_on_a_line_is_one_episode_with_its_end() -> None:
+def test_how_long_a_station_stood_still_is_added_up() -> None:
     stopped = [1] * 20 + [0] * 15 + [1] * 25
-    later = [1] * 21 + [0] * 16 + [1] * 23
 
-    (one,) = service(courses({"a": stopped, "b": later})).describe(3600)["episodes"]
+    answer = service(courses({"a": stopped, "b": [1] * 60})).describe(3600)
 
     start = NOW - 59 * 120
-    assert (one["line"], one["kind"], one["stations"]) == ("weld", "silent", ["a", "b"])
-    assert (one["since"], one["until"]) == (start + 19 * 120, start + 36 * 120)
+    (one,) = answer["episodes"]
+    assert (one["line"], one["station"], one["kind"]) == ("weld", "a", "silent")
+    assert (one["since"], one["until"]) == (start + 19 * 120, start + 34 * 120)
+    assert [station["still"] for station in answer["stations"]] == [15 * 120 - (NOW - 3600 - one["since"]), 0, 0]
+
+
+def test_the_reasons_of_a_station_are_counted() -> None:
+    files = tuple({"folder": "a", "error": error, "name": name} for error, name in (("x", "3"), ("y", "2"), ("y", "1")))
+
+    station = service(courses({"a": [1] * 60}), files=files).describe(3600)["stations"][0]
+
+    assert station["reasons"] == [("y", 2), ("x", 1)]
+    assert [file["name"] for file in station["newest_failed"]] == ["3", "2", "1"]
 
 
 def test_how_much_is_usual_does_not_follow_a_single_rush() -> None:

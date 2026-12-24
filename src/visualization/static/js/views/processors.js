@@ -3,7 +3,7 @@
 import { filesPerStep } from "../activity.js";
 import { failure, get } from "../api.js";
 import { said } from "../attention.js";
-import { timeline } from "../board.js";
+import { stationTable } from "../board.js";
 import { columns } from "../charts.js";
 import { h } from "../dom.js";
 import { fileLink, nameOf, preview } from "../file.js";
@@ -63,7 +63,7 @@ export function render(parts, params) {
     newest(parts.files, params),
     station ? filesOfStation(here, parts.facility) : null,
     measured(parts.metrics, parts.details, processor, range, station && own.length > 1 ? own.length : 0),
-    !station && own.length > 1 && parts.facility.data.available && block("Stations", timeline({ ...parts.facility.data, stations: own.map((one) => ({ ...one, group: null })) }, params)),
+    !station && own.length > 1 && parts.facility.data.available && block("Stations", stationTable(own, params, MINUTES[range] * 60)),
     !station && history(parts.processors, processor),
   ];
 }

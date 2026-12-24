@@ -10,7 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Overview
 
 - The overview is made for many stations. It says first what needs somebody: where, what, since when and why. Stations that have the same problem at the same time are one entry
-- A timeline shows for every line what went wrong, from when to when, for the last hour, 6 hours or 24 hours
+- One row per line with its files, the share that failed, the share of the time it ran, and a band that shows when something was wrong, for 1, 6 or 24 hours
+- The chosen line stands beside the table: its stations, why files failed and the newest pictures. Below the table is what happened, in words
 - Every watched folder is a station with its own page. Folders below the same one are a line
 - **`tapline_tasks_completed_total` and `tapline_tasks_failed_total` have the new label `directory_key`.** Sum over it where a query names labels
 
