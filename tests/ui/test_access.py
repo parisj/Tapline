@@ -325,7 +325,7 @@ def test_on_a_phone_the_navigation_is_behind_a_button(open_page) -> None:
 
 
 def test_where_there_is_room_the_newest_task_is_open(open_page) -> None:
-    page = open_page("#/tasks")
+    page = open_page("#/tasks?processor=blob_detection")
     expect(page.locator(".detail img")).to_be_visible()  # its picture comes first
     assert "task=" in page.url
 
@@ -505,7 +505,7 @@ def test_a_late_answer_from_before_the_sign_in_does_not_lead_back_to_it(open_clo
 
 
 def test_a_session_that_ended_leads_to_the_sign_in(open_closed) -> None:
-    page = open_closed("#/tasks")
+    page = open_closed("#/tasks?processor=blob_detection")
     sign_in(page, "viewer")
     expect(page.locator("h1")).to_have_text("Tasks")
     # Everything has arrived. Otherwise what is still asked for would lead to the sign-in before the click.

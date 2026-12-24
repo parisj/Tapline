@@ -293,7 +293,7 @@ def test_every_text_is_readable(open_page, address: str, state: str, scheme: str
 
 
 def test_a_result_can_be_opened_with_the_keyboard(open_page) -> None:
-    page = open_page("#/tasks")
+    page = open_page("#/tasks?processor=blob_detection")
     page.locator("#processor").focus()
 
     page.keyboard.press("Tab")
