@@ -135,7 +135,7 @@ class TestSize:
 
 
 PROGRAM = """
-import sys, time
+import signal, sys, time
 from flask import Flask
 from src.visualization.server import serve
 
@@ -151,6 +151,8 @@ def slow():
     time.sleep(1.5)
     return "finished"
 
+# A shell lets what it starts in the background ignore SIGINT, and then these tests too.
+signal.signal(signal.SIGINT, signal.default_int_handler)
 serve(app, "127.0.0.1", int(sys.argv[1]))
 print("stopped", flush=True)
 """

@@ -553,14 +553,13 @@ def test_a_first_password_comes_before_looking(open_closed) -> None:
 
 
 @pytest.mark.parametrize("closed", [True, False])
-def test_the_page_users_says_who_can_look(open_page, monkeypatch, closed: bool) -> None:
+def test_the_page_security_says_who_can_look(open_page, monkeypatch, closed: bool) -> None:
     page = open_page(
         "#/account", prepare=lambda _page: monkeypatch.setitem(api_server.app.extensions, SIGN_IN_KEY, value=closed)
     )
     sign_in(page, "admin")
     expect(page.locator("#account")).to_contain_text("admin")
 
-    go(page, "#/users")
+    go(page, "#/security")
 
-    roles = page.locator("section[aria-label=Roles]")
-    expect(roles).to_contain_text("Only who is signed in" if closed else "Everybody can look at the dashboard")
+    expect(page.locator(".access")).to_have_text("Only users can look" if closed else "Everybody can look")

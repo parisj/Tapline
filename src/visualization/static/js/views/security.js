@@ -5,6 +5,7 @@ import { h } from "../dom.js";
 import { bytes, count } from "../format.js";
 import { block, breakable, copyable, heading, loading, notice, processorLink, table, when } from "../parts.js";
 import { address } from "../router.js";
+import { session } from "../session.js";
 
 /** What a part reports, in a word, and the colour of its state. */
 const STATES = {
@@ -21,10 +22,13 @@ const STATES = {
 
 export const title = () => "Security";
 
-export const load = () => ({ integrity: get("integrity") });
+export const load = () => ({ integrity: get("integrity"), current: session() });
 
-export function render({ integrity: answer }) {
-  const head = heading("Security");
+/** Whether looking needs a user. It is said here, because nobody else would notice that it does not. */
+const access = (isClosed) => h("span", { class: `state access ${isClosed ? "up" : "open"}` }, h("i"), isClosed ? "Only users can look" : "Everybody can look");
+
+export function render({ integrity: answer, current }) {
+  const head = heading("Security", current?.ok && access(current.data.needs_sign_in));
   if (!answer) return [head, loading()];
   if (!answer.ok) return [head, notice(failure(answer, "The integrity is"))];
   const { files, events, changes } = answer.data;
@@ -34,7 +38,7 @@ export function render({ integrity: answer }) {
       "div",
       { class: "panels three" },
       panel("Stored files", files, [["Checked", `${count(files.checked)} of ${count(files.files)}`], ["Size", bytes(files.bytes)], ["Last check", when(files.newest_check_at)]], progress(files)),
-      panel("Event history", events, [["Events", count(events.events)], ["Missing", count(events.missing_events)], ["Newest", when(events.newest_at)]], newest(events)),
+      panel("Event history", events, [["Events", count(events.events)], ["Missing", count(events.missing_events)], ...(events.old_events ? [["In the old format", count(events.old_events)]] : []), ["Newest", when(events.newest_at)]], newest(events)),
       panel("Log of changes", changes, [["Entries", count(changes.entries)], ...(changes.old_entries ? [["Without a hash", count(changes.old_entries)]] : []), ["Newest", when(changes.newest_at)]], newest(changes)),
     ),
     problems({ files, events, changes }),

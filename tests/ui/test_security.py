@@ -135,11 +135,12 @@ def test_a_part_that_cannot_be_read_is_unknown_and_the_others_still_show(securit
 
 
 def test_events_known_to_be_missing_are_counted(security) -> None:
-    page = security(events={"status": "incomplete", "missing_events": 4})
+    page = security(events={"status": "incomplete", "missing_events": 4, "old_events": 2})
 
     events = page.get_by_role("region", name="Event history")
     expect(events.locator(".state")).to_have_text("Incomplete")
     expect(events.locator("div").filter(has_text="Missing").last).to_contain_text("4")
+    expect(events.locator("div").filter(has_text="In the old format").last).to_contain_text("2")
 
 
 def test_the_newest_files_show_their_hash(security) -> None:

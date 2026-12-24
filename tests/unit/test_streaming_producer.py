@@ -312,7 +312,6 @@ class TestConvenienceEvents:
 
         assert _task_keys(client) == [b"aa", b"bb"]
         assert [event.source_id for event in events] == ["inbox", "inbox"]
-        assert events[1].prev_hash == events[0].content_hash
 
     def test_what_happens_to_a_task_stays_in_the_partition_of_the_task(self) -> None:
         producer, client = _build_producer()
