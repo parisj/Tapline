@@ -17,6 +17,7 @@ from unittest.mock import MagicMock, call, patch
 import pytest
 
 import src.app.pipeline_runner as runner
+from src.flink.submit import FlinkJobError
 
 
 @pytest.fixture(autouse=True)
@@ -172,6 +173,69 @@ class TestStoppingRealChildren:
         assert [child.returncode for child in children] == [0, 0, 0]
 
 
+# Stands in for Python: `<this> -m src.app.main` ends as asked, the other two processes run until they are stopped
+_PROCESSES = """#!/bin/sh
+if [ "$2" = src.app.main ]; then
+    i=0; while [ $i -lt 100 ]; do i=$((i + 1)); echo "line $i"; done
+    echo "ValueError: broken" >&2
+    {end}
+fi
+trap 'echo "stopped cleanly"; exit 0' TERM
+while true; do sleep 0.05; done
+"""
+
+# The runner as `pixi run pipeline` starts it, with the stand-in instead of Python for its children
+_START = (
+    "import runpy, sys; sys.executable = sys.argv[1]; runpy.run_module('src.app.pipeline_runner', run_name='__main__')"
+)
+
+
+class TestEndOfThePipeline:
+    @pytest.mark.parametrize(
+        ("end", "code", "said"),
+        [
+            pytest.param("exit 3", 3, "exit code 3", id="an error"),
+            pytest.param("kill -KILL $$", 137, "signal 9", id="killed"),
+            pytest.param("exit 0", 1, "exit code 0", id="ended although nobody asked"),
+        ],
+    )
+    def test_the_runner_shows_the_last_output_and_ends_with_an_error(
+        self, tmp_path: Path, end: str, code: int, said: str
+    ) -> None:
+        stand_in = tmp_path / "python"
+        stand_in.write_text(_PROCESSES.replace("{end}", end))
+        stand_in.chmod(0o755)
+
+        run = subprocess.run(
+            [sys.executable, "-c", _START, str(stand_in)], capture_output=True, text=True, timeout=30, check=False
+        )
+
+        assert run.returncode == code, run.stderr
+        # After the others have stopped, so that their last words do not hide it
+        _, _, after = run.stderr.rpartition("stopped cleanly")
+        assert said in after
+        assert "line 100\n" in after
+        assert "ValueError: broken\n" in after
+        assert "line 1\n" not in after
+
+    def test_a_stop_from_outside_is_no_error(self, tmp_path: Path) -> None:
+        stand_in = tmp_path / "python"
+        stand_in.write_text(
+            _PROCESSES.replace("{end}", "echo ready; trap 'exit 0' TERM; while true; do sleep 0.05; done")
+        )
+        stand_in.chmod(0o755)
+
+        with subprocess.Popen(
+            [sys.executable, "-c", _START, str(stand_in)], stderr=subprocess.PIPE, text=True
+        ) as process:
+            assert process.stderr is not None
+            assert any("ready" in line for line in process.stderr)
+            process.send_signal(signal.SIGTERM)
+            rest = process.stderr.read()
+
+        assert process.returncode == 0, rest
+
+
 class _LoopStopper:
     """Helper that flips main_proc's poll result after N iterations."""
 
@@ -261,10 +325,15 @@ class TestMain:
         ensure_flink_mod.ensure_aggregation_job_running.assert_called_once()
 
     def test_main_flink_sql_mode_falls_back_when_not_running(self) -> None:
-        """If ensure_aggregation_job_running returns False, fall back to Python."""
-        agg_proc = _make_proc(pid=100)
-        sink_proc = _make_proc(pid=200)
+        """Then the aggregate sink must not wait for the job either: it reads the same variable."""
+        modes: list[str] = []
+        waiting = iter([_make_proc(pid=100), _make_proc(pid=200)])
+
         main_proc = _make_proc(pid=300)
+
+        def start(_name: str, _command: list[str], *_: object) -> MagicMock:
+            modes.append(runner.os.environ["TAPLINE_USE_FLINK_SQL"])
+            return next(waiting, main_proc)
 
         ensure_flink_mod = MagicMock()
         ensure_flink_mod.ensure_aggregation_job_running.return_value = False
@@ -280,7 +349,7 @@ class TestMain:
             patch.object(
                 runner,
                 "start_process",
-                side_effect=[agg_proc, sink_proc, main_proc],
+                side_effect=start,
             ) as mock_start,
             patch.object(runner.time, "sleep", side_effect=_LoopStopper(main_proc, after_n=2)),
             patch.object(runner, "cleanup_children"),
@@ -290,6 +359,24 @@ class TestMain:
         # Fell back to python-aggregation -> 3 start_process calls
         names = [c.args[0] for c in mock_start.call_args_list]
         assert names == ["python-aggregation", "aggregate-sink", "main-pipeline"]
+        assert modes == ["false", "false", "false"]
+
+    def test_nothing_starts_when_nobody_knows_whether_the_flink_job_runs(self) -> None:
+        with (
+            patch.object(runner, "load_dotenv"),
+            patch.object(runner, "load_observability_config"),
+            patch.object(runner, "configure_logging"),
+            patch.object(runner, "atexit"),
+            patch.object(runner.signal, "signal"),
+            patch.dict(runner.os.environ, {"TAPLINE_USE_FLINK_SQL": "true"}),
+            patch("src.flink.submit.ensure_aggregation_job_running", side_effect=FlinkJobError("cannot be cancelled")),
+            patch.object(runner, "start_process") as start,
+            pytest.raises(SystemExit) as ended,
+        ):
+            runner.main()
+
+        assert ended.value.code == 1
+        start.assert_not_called()
 
     def test_signal_handler_calls_cleanup_and_exits(self) -> None:
         """The locally defined signal_handler calls cleanup_children and sys.exit(0)."""
@@ -336,7 +423,7 @@ class TestMain:
         # Sequence of start_process returns
         start_returns = iter([agg_proc_initial, sink_proc, main_proc, agg_proc_restart])
 
-        def fake_start(_name: str, _cmd: list[str]) -> MagicMock:
+        def fake_start(_name: str, _cmd: list[str], *_: object) -> MagicMock:
             proc = next(start_returns)
             runner._child_processes.append(proc)
             return proc
@@ -399,3 +486,32 @@ class TestMain:
 
         # cleanup_children invoked from the `finally` block
         mock_cleanup.assert_called()
+
+
+class TestRestarts:
+    """A process that ends again and again must not keep the machine busy with starting it."""
+
+    def test_the_first_time_is_at_once_and_then_the_pauses_get_longer(self) -> None:
+        now = [0.0]
+        restarts = runner.Restarts(clock=lambda: now[0])
+        pauses = []
+        for _ in range(9):
+            ended = now[0]
+            while not restarts.is_due():
+                now[0] += 0.5
+            pauses.append(now[0] - ended)
+
+        assert pauses == [0, 1, 2, 4, 8, 16, 32, 60, 60]
+
+    def test_after_a_minute_without_trouble_it_is_at_once_again(self) -> None:
+        now = [0.0]
+        restarts = runner.Restarts(clock=lambda: now[0])
+        assert restarts.is_due()
+        now[0] += 1
+        assert not restarts.is_due()
+        now[0] += 1
+        assert restarts.is_due()
+
+        now[0] += 61
+
+        assert restarts.is_due()

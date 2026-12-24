@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from src.algorithms import registry
-from src.algorithms.settings import Setting, find_problems, flatten
+from src.algorithms.settings import Setting, find_contradictions, find_problems, flatten
 from src.dispatch.routes import load_routes_toml
 from src.setup.edit import fingerprint_of, set_value
 from src.setup.extend import (
@@ -171,4 +171,7 @@ class ProcessorCode:
 
 def _fitting(declared: tuple[Setting, ...], route: Any) -> dict[str, Any]:  # noqa: ANN401  a loaded route
     given = flatten(route.settings)
-    return {s.name: given[s.name] for s in declared if s.name in given and not s.problem(given[s.name])}
+    fitting = {s.name: given[s.name] for s in declared if s.name in given and not s.problem(given[s.name])}
+    wrong = find_contradictions(declared, fitting)
+    partners = {s.at_most for s in declared if s.name in wrong}
+    return {name: value for name, value in fitting.items() if name not in wrong.keys() | partners}

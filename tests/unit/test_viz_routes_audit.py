@@ -1,42 +1,39 @@
-"""Unit tests for the audit route blueprint."""
+"""What the page System learns about the stored history. The checks themselves are in test_audit_log.py."""
 
 from __future__ import annotations
 
 import json
-from unittest.mock import MagicMock, patch
+from typing import TYPE_CHECKING
+from unittest.mock import MagicMock
 
 import pytest
 from flask import Flask
 
-from src.visualization.routes.audit import (
-    _get_chain_status_message,
-    _verify_chain_status,
-    audit_bp,
-    init_blueprint,
-)
+from src.audit.chain import Kind
+from src.audit.log import AuditLog, part_key
+from src.domain.events import EventEnvelope, EventType, compute_content_hash
+from src.visualization.routes.audit import audit_bp, init_blueprint
 from src.visualization.services.prometheus_service import PrometheusQueryResult
+from tools.demo import DemoStorage
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from flask.testing import FlaskClient
 
 
 @pytest.fixture
-def app():
+def client() -> Iterator[FlaskClient]:
     app = Flask(__name__)
-    app.config["TESTING"] = True
-    if "audit" not in app.blueprints:
-        app.register_blueprint(audit_bp)
-    yield app
+    app.register_blueprint(audit_bp)
+    init_blueprint(None)
+    yield app.test_client()
+    init_blueprint(None)
 
 
 @pytest.fixture
-def client(app):
-    with app.test_client() as c:
-        yield c
-
-
-@pytest.fixture(autouse=True)
-def _reset_blueprint_state():
-    init_blueprint(None)
-    yield
-    init_blueprint(None)
+def storage() -> DemoStorage:
+    return DemoStorage(reachable=True)
 
 
 def prometheus_counting(events: int | None, *, reachable: bool = True) -> MagicMock:
@@ -45,157 +42,90 @@ def prometheus_counting(events: int | None, *, reachable: bool = True) -> MagicM
     return MagicMock(query=MagicMock(return_value=PrometheusQueryResult(success=reachable, data=answer)))
 
 
-class TestVerifyChainNotInitialized:
-    def test_returns_503_when_storage_none(self, client) -> None:
-        resp = client.get("/api/audit/verify")
-        assert resp.status_code == 503
+def record(storage: DemoStorage, *, old: int = 0, new: int = 0) -> AuditLog:
+    log = AuditLog.open(storage)
+    for i in range(old + new):
+        data = EventEnvelope.create(EventType.TASK_STARTED, "inbox", {"task_id": f"t-{i}"}).to_dict()
+        if i < old:
+            del data["hash_version"]
+            data["content_hash"] = compute_content_hash(data["payload"])
+        log.add(0, i, json.dumps(data).encode())
+    log.save()
+    return log
 
 
-class TestVerifyChainNoEvents:
-    def test_no_events_status(self, client) -> None:
-        storage = MagicMock()
-        storage.list_objects.return_value = []
-        init_blueprint(storage)
-
-        resp = client.get("/api/audit/verify")
-        assert resp.status_code == 200
-        body = resp.get_json()
-        assert body["status"] == "no_events"
-        assert body["event_count"] == 0
-        assert body["verified"] is False
-
-    @pytest.mark.parametrize("reachable", [True, False])
-    def test_a_count_nobody_answers_is_unknown_not_zero(self, client, reachable: bool) -> None:
-        storage = MagicMock()
-        storage.list_objects.return_value = []
-        init_blueprint(storage, prometheus_counting(None, reachable=reachable))
-
-        assert client.get("/api/audit/verify").get_json()["kafka_events"] is None
+def verify(client: FlaskClient) -> dict:
+    answer = client.get("/api/audit/verify")
+    assert answer.status_code == 200
+    return answer.get_json()
 
 
-class TestVerifyChainKafkaOnly:
-    def test_returns_kafka_only_status(self, client) -> None:
-        storage = MagicMock()
-        storage.list_objects.return_value = []
-        init_blueprint(storage, prometheus_counting(42))
-
-        resp = client.get("/api/audit/verify")
-        assert resp.status_code == 200
-        body = resp.get_json()
-        assert body["status"] == "kafka_only"
-        assert body["kafka_events"] == 42
+def test_without_a_storage_it_says_so(client: FlaskClient) -> None:
+    assert client.get("/api/audit/verify").status_code == 503
 
 
-class TestVerifyChainWithStoredEvents:
-    @patch("src.visualization.routes.audit.HashChainVerifier")
-    def test_invokes_chain_verifier(self, mock_verifier_cls, client) -> None:
-        # Audit doc with valid events list
-        audit_doc = {
-            "events": [
-                {
-                    "event_id": "e1",
-                    "event_type": "TASK_CREATED",
-                    "source_id": "src",
-                    "timestamp": "2024-01-01T00:00:00",
-                    "payload": {},
-                    "content_hash": "h1",
-                },
-            ],
-        }
-        storage = MagicMock()
-        storage.list_objects.return_value = [{"key": "audit/k1"}]
-        storage.retrieve_by_key.return_value = json.dumps(audit_doc).encode("utf-8")
+def test_storage_outage_is_not_an_empty_history(client: FlaskClient, storage: DemoStorage) -> None:
+    storage._reachable = False
+    init_blueprint(storage)
 
-        # Verifier returns valid
-        mock_verifier = MagicMock()
-        result = MagicMock()
-        result.valid = True
-        result.errors = []
-        mock_verifier.verify_chain.return_value = result
-        mock_verifier_cls.return_value = mock_verifier
-
-        init_blueprint(storage)
-
-        resp = client.get("/api/audit/verify")
-        assert resp.status_code == 200
-        body = resp.get_json()
-        assert body["status"] == "valid"
-        assert body["verified"] is True
-        assert body["stored_events"] == 1
-
-    def test_handles_invalid_event_type(self, client) -> None:
-        audit_doc = {
-            "events": [
-                {
-                    "event_id": "e1",
-                    "event_type": "NOT_A_REAL_TYPE",
-                    "source_id": "s",
-                    "timestamp": "t",
-                    "payload": {},
-                    "content_hash": "h",
-                },
-            ],
-        }
-        storage = MagicMock()
-        storage.list_objects.return_value = [{"key": "audit/k1"}]
-        storage.retrieve_by_key.return_value = json.dumps(audit_doc).encode("utf-8")
-        init_blueprint(storage)
-
-        resp = client.get("/api/audit/verify")
-        assert resp.status_code == 200
-        body = resp.get_json()
-        # No valid events ingested -> falls through to no_events or kafka_only
-        assert body["status"] == "unknown"  # something is stored, and it cannot be read
-        # Error should be reported
-        assert any("Failed to parse" in e for e in body["errors"])
+    assert client.get("/api/audit/verify").status_code == 503
 
 
-class TestWhatCannotBeVerified:
-    def test_storage_outage_is_not_an_empty_history(self, client) -> None:
-        storage = MagicMock()
-        storage.list_objects.side_effect = ConnectionError
-        init_blueprint(storage)
+def test_no_events(client: FlaskClient, storage: DemoStorage) -> None:
+    init_blueprint(storage)
 
-        assert client.get("/api/audit/verify").status_code == 503
-
-    def test_partly_read_history_is_not_called_complete(self) -> None:
-        with patch("src.visualization.routes.audit.HashChainVerifier") as verifier:
-            for valid in (True, False):  # a missing event also breaks the chain of the others
-                verifier.return_value.verify_chain.return_value = MagicMock(valid=valid, errors=[])
-
-                assert _verify_chain_status([MagicMock()], ["one object could not be read"], 0) == ("unknown", 1)
+    body = verify(client)
+    assert (body["status"], body["event_count"], body["verified"]) == ("no_events", 0, False)
 
 
-class TestVerifyChainStatusHelper:
-    def test_no_events(self) -> None:
-        status, count = _verify_chain_status([], [], 0)
-        assert status == "no_events"
-        assert count == 0
+@pytest.mark.parametrize("reachable", [True, False])
+def test_a_count_nobody_answers_is_unknown_not_zero(client: FlaskClient, storage: DemoStorage, reachable: bool) -> None:
+    init_blueprint(storage, prometheus_counting(None, reachable=reachable))
 
-    def test_kafka_only(self) -> None:
-        status, count = _verify_chain_status([], [], 5)
-        assert status == "kafka_only"
-        assert count == 5
+    assert verify(client)["kafka_events"] is None
 
 
-class TestChainStatusMessage:
-    def test_valid(self) -> None:
-        msg = _get_chain_status_message("valid", [], 0)
-        assert "match their hashes" in msg
+def test_events_that_are_only_in_kafka_are_not_verified(client: FlaskClient, storage: DemoStorage) -> None:
+    init_blueprint(storage, prometheus_counting(42))
 
-    def test_invalid_includes_error_count(self) -> None:
-        msg = _get_chain_status_message("invalid", ["e1", "e2"], 0)
-        assert "2" in msg
-        assert "FAILED" in msg
+    body = verify(client)
+    assert (body["status"], body["kafka_events"], body["verified"]) == ("kafka_only", 42, False)
 
-    def test_kafka_only_includes_count(self) -> None:
-        msg = _get_chain_status_message("kafka_only", [], 7)
-        assert "7" in msg
 
-    def test_no_events(self) -> None:
-        msg = _get_chain_status_message("no_events", [], 0)
-        assert "No event history is stored" in msg
+def test_a_stored_history_is_verified(client: FlaskClient, storage: DemoStorage) -> None:
+    record(storage, new=3)
+    init_blueprint(storage, prometheus_counting(42))
 
-    def test_unknown_status(self) -> None:
-        msg = _get_chain_status_message("not-a-status", [], 0)
-        assert msg == "Unknown status"
+    body = verify(client)
+    assert (body["status"], body["verified"], body["event_count"], body["errors"]) == ("valid", True, 3, [])
+    assert body["newest_at"] is not None
+
+
+def test_events_with_the_old_hash_are_named_and_not_called_forged(client: FlaskClient, storage: DemoStorage) -> None:
+    record(storage, old=2, new=3)
+    init_blueprint(storage)
+
+    body = verify(client)
+    assert (body["status"], body["old_events"], body["event_count"]) == ("valid", 2, 5)
+
+
+def test_a_changed_history_is_named(client: FlaskClient, storage: DemoStorage) -> None:
+    record(storage, new=3)
+    document = json.loads(storage.retrieve_by_key("audit", part_key(1)))
+    document["entries"][1]["content"] = document["entries"][1]["content"].replace("t-1", "t-9")
+    storage.put("audit", part_key(1), json.dumps(document).encode(), "application/json", 0)
+    init_blueprint(storage)
+
+    body = verify(client)
+    assert (body["status"], body["verified"]) == ("invalid", False)
+    assert "Entry 2 was changed" in body["errors"]
+
+
+def test_a_history_with_known_gaps_is_not_verified(client: FlaskClient, storage: DemoStorage) -> None:
+    log = record(storage, new=3)
+    log.note(Kind.MISSING, 0, "Kafka had deleted 4 events", missing=4)
+    log.save()
+    init_blueprint(storage)
+
+    body = verify(client)
+    assert (body["status"], body["missing_events"], body["verified"]) == ("incomplete", 4, False)

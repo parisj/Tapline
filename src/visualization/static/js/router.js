@@ -1,6 +1,6 @@
 /** Every page and its state has an address: #/tasks?processor=blob_detection */
 
-export const PAGES = ["overview", "tasks", "metrics", "processors", "pipeline", "log", "users", "system", "account"];
+export const PAGES = ["overview", "tasks", "metrics", "processors", "pipeline", "log", "users", "security", "system", "account"];
 
 /** Addresses of version 0.1.0. */
 const MOVED = new Map([

@@ -20,6 +20,7 @@ class Processor:
 - `run` computes. It does not write files, open connections or start threads. Several workers may call it at the same
   time on the same instance, so it must not change the instance.
 - An exception fails the task and is shown with its type. Raise one when the input cannot be used.
+  `decode_image` from `src/algorithms/image.py` does so for a file that is no image.
 - `self.values(settings)` gives every declared setting by its name, with the default for those the file leaves out.
 - Name and version identify results. Raise the version when the results change.
 
@@ -65,11 +66,12 @@ settings = (
 A setting has a name, a default, a meaning, and limits if there are any. A dot stands for a section of the file:
 `detector.min_area` is `min_area` below `[detector]`. The type of the default is the type of the setting. Write 100.0
 when fractions make sense. Mark a file or an address your code opens with `only_in_file=True`, so that it cannot be
-changed in the dashboard.
+changed in the dashboard. `at_most="detector.max_area"` says that a value must not be above another one, for a lowest and
+a highest value that belong together.
 
 The declaration is used everywhere: the dashboard shows it and lets editors change the values, and the pipeline does not
-start when a file contains a name that does not exist, a wrong type or a value outside of the limits. A processor that
-declares nothing gets its file as it is, and nothing is checked.
+start when a file contains a name that does not exist, a wrong type, a value outside of the limits or values that
+contradict each other. A processor that declares nothing gets its file as it is, and nothing is checked.
 
 Settings are read when the pipeline starts. The page of the processor and the page *Pipeline* say when a file was changed
 since.
@@ -107,10 +109,13 @@ fails.
 | Processor | Measures |
 |---|---|
 | `blob_detection` | Number, size and position of blobs |
-| `edge_detection` | Density and direction of edges |
-| `contour_analysis` | Number and shape of contours |
-| `histogram_analysis` | Brightness distribution |
-| `image_quality` | Sharpness, brightness, contrast |
-| `analysis_probe` | Basic facts of an image |
+| `edge_detection` | Density, number and direction of edges. 0 degrees is level, 45 rises to the right, 90 is upright |
+| `contour_analysis` | Number, area and shape of light or dark objects |
+| `histogram_analysis` | Brightness distribution: peaks, spread, range, balance of the colours |
+| `image_quality` | Sharpness, brightness, contrast, noise, saturation |
+| `analysis_probe` | Test values from the size of a file, one for every kind of measurement |
 | `model_yolo_segmentation` | Objects, with YOLO; needs the pixi environment `ml` |
 | `model_inference` | A placeholder for a model of your own. Its score means nothing |
+
+A file that is no image fails the task. What an image does not have, such as the position of a blob when there is none,
+is left out.

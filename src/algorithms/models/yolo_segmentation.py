@@ -15,6 +15,7 @@ import cv2
 import numpy as np
 
 from src.algorithms.base import Processor
+from src.algorithms.image import decode_image
 from src.algorithms.settings import Setting
 from src.domain.evaluation import AggregationType
 from src.domain.results import Artifact, Measurement, ProcessorResult
@@ -69,7 +70,7 @@ class YoloSegmentationProcessor(Processor):
 
     @property
     def version(self) -> str:
-        return "1.0.0"
+        return "1.1.0"
 
     def initialize(self, settings: Mapping[str, Any]) -> None:
         """Initialize YOLO model from settings.
@@ -104,9 +105,7 @@ class YoloSegmentationProcessor(Processor):
             if self._device == "auto":
                 import torch  # noqa: PLC0415
 
-                device = "cuda" if torch.cuda.is_available() else "cpu"
-            else:
-                device = self._device
+                self._device = "cuda" if torch.cuda.is_available() else "cpu"
 
             # Validate model is usable by checking it has the expected interface
             if not hasattr(self._model, "predict") and not callable(self._model):
@@ -116,7 +115,7 @@ class YoloSegmentationProcessor(Processor):
             logger.info(
                 "YoloSegmentationProcessor initialized: model=%s, device=%s, conf=%.2f, iou=%.2f",
                 self._model_name,
-                device,
+                self._device,
                 self._confidence_threshold,
                 self._iou_threshold,
             )
@@ -131,31 +130,16 @@ class YoloSegmentationProcessor(Processor):
         Note: Model availability is guaranteed by fail-fast initialization.
         If we reach run(), the model is ready.
         """
-        # Decode image
-        nparr = np.frombuffer(image_bytes, np.uint8)
-        img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
-
-        if img is None:
-            return ProcessorResult(
-                metrics={
-                    "detection_count": Measurement(
-                        value=0,
-                        aggregation=AggregationType.STATS | AggregationType.HISTOGRAM,
-                        meta={"error": "Failed to decode image"},
-                    ),
-                    "detection_passed": Measurement(
-                        value=False,
-                        aggregation=AggregationType.TALLY | AggregationType.RATE,
-                        meta={"true_label": "pass", "false_label": "fail"},
-                    ),
-                },
-            )
+        img = decode_image(image_bytes)
 
         # Run inference
         results = self._model(
             img,
             conf=self._confidence_threshold,
             iou=self._iou_threshold,
+            device=self._device,
+            # In the size of the image. Otherwise they are in the size the model works with, with a border around them.
+            retina_masks=True,
             verbose=False,
         )
 
@@ -194,10 +178,11 @@ class YoloSegmentationProcessor(Processor):
                     },
                 )
 
-        avg_confidence = float(np.mean(confidences)) if confidences else 0.0
+        avg_confidence = float(np.mean(confidences)) if confidences else None
 
         # Compute mask coverage
-        coverage_ratio = 0.0
+        # Nothing found covers nothing. Objects without masks, from a model that has none, cover an unknown share.
+        coverage_ratio = None if detection_count else 0.0
         if masks is not None and len(masks.data) > 0:
             # Combine all masks
             combined_mask = np.zeros(img.shape[:2], dtype=np.uint8)
@@ -207,16 +192,6 @@ class YoloSegmentationProcessor(Processor):
                 combined_mask = np.maximum(combined_mask, mask_resized)
 
             coverage_ratio = float(np.count_nonzero(combined_mask) / combined_mask.size)
-
-        # Compute centroid of all detections (for 2D spatial analysis)
-        if boxes is not None and detection_count > 0:
-            xyxy = boxes.xyxy.cpu().numpy()
-            centers_x = (xyxy[:, 0] + xyxy[:, 2]) / 2
-            centers_y = (xyxy[:, 1] + xyxy[:, 3]) / 2
-            centroid_x = float(np.mean(centers_x))
-            centroid_y = float(np.mean(centers_y))
-        else:
-            centroid_x, centroid_y = 0.0, 0.0
 
         # Build metrics dict
         metrics: dict[str, Measurement] = {
@@ -234,33 +209,6 @@ class YoloSegmentationProcessor(Processor):
                 meta={
                     "description": "Detection count per class",
                     "total_classes": len(class_counts),
-                },
-            ),
-            "avg_confidence": Measurement(
-                value=avg_confidence,
-                aggregation=AggregationType.STATS | AggregationType.HISTOGRAM | AggregationType.OUTLIERS,
-                meta={
-                    "units": "probability",
-                    "range": [0.0, 1.0],
-                    "threshold": self._confidence_threshold,
-                },
-            ),
-            "coverage_ratio": Measurement(
-                value=coverage_ratio,
-                aggregation=AggregationType.STATS | AggregationType.HISTOGRAM,
-                meta={
-                    "units": "ratio",
-                    "range": [0.0, 1.0],
-                    "description": "Fraction of image covered by detection masks",
-                },
-            ),
-            "detection_centroid_xy": Measurement(
-                value={"x": centroid_x, "y": centroid_y},
-                aggregation=AggregationType.SCATTER_ELLIPSE | AggregationType.DENSITY_MAP,
-                meta={
-                    "coordinate_system": "image",
-                    "units": "pixels",
-                    "detection_count": detection_count,
                 },
             ),
             "detection_passed": Measurement(
@@ -281,6 +229,42 @@ class YoloSegmentationProcessor(Processor):
                 meta={"description": "YOLO model used for inference"},
             ),
         }
+
+        if coverage_ratio is not None:
+            metrics["coverage_ratio"] = Measurement(
+                value=coverage_ratio,
+                aggregation=AggregationType.STATS | AggregationType.HISTOGRAM,
+                meta={
+                    "units": "ratio",
+                    "range": [0.0, 1.0],
+                    "description": "Fraction of image covered by detection masks",
+                },
+            )
+        # Without an object there is no confidence and no position.
+        if boxes is not None and detection_count > 0:
+            metrics["avg_confidence"] = Measurement(
+                value=avg_confidence,
+                aggregation=AggregationType.STATS | AggregationType.HISTOGRAM | AggregationType.OUTLIERS,
+                meta={
+                    "units": "probability",
+                    "range": [0.0, 1.0],
+                    "threshold": self._confidence_threshold,
+                },
+            )
+            # Mean of the centres of all boxes, for the spatial analysis
+            corners = boxes.xyxy.cpu().numpy()
+            metrics["detection_centroid_xy"] = Measurement(
+                value={
+                    "x": float(np.mean((corners[:, 0] + corners[:, 2]) / 2)),
+                    "y": float(np.mean((corners[:, 1] + corners[:, 3]) / 2)),
+                },
+                aggregation=AggregationType.SCATTER_ELLIPSE | AggregationType.DENSITY_MAP,
+                meta={
+                    "coordinate_system": "image",
+                    "units": "pixels",
+                    "detection_count": detection_count,
+                },
+            )
 
         # Generate artifacts
         artifacts = []

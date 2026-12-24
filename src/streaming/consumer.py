@@ -1,7 +1,7 @@
 """Kafka consumer for event streaming.
 
 The EventConsumer provides:
-- Pause/resume for slow job handling
+- Holding the partitions while the caller is busy for long
 - Offset commit for processed messages only, on every partition
 - Partition-aware consumption
 - Backpressure integration
@@ -11,7 +11,7 @@ The EventConsumer provides:
 from __future__ import annotations
 
 import threading
-import time
+from collections import deque
 from typing import TYPE_CHECKING, NamedTuple, Self
 
 from confluent_kafka import Consumer, KafkaError, KafkaException, Message, TopicPartition
@@ -42,6 +42,7 @@ if _OBSERVABILITY_AVAILABLE:
 
 
 COORDINATOR_TIMEOUT_SEC = 5.0
+_NOTE_ATTEMPTS = 3
 
 
 def check_coordinator(client: Consumer, partitions: list[TopicPartition]) -> None:
@@ -57,6 +58,31 @@ def check_coordinator(client: Consumer, partitions: list[TopicPartition]) -> Non
     client.committed(partitions, timeout=COORDINATOR_TIMEOUT_SEC)
 
 
+def offset_with_note(topic: str, partition: int, offset: int, note: str) -> TopicPartition:
+    """Return an offset to commit, with a note that Kafka keeps with it."""
+    return TopicPartition(topic, partition, offset, note)  # type: ignore[call-arg]  # missing in the stubs
+
+
+def committed_note(client: Consumer, topic: str, partition: int) -> str:
+    """Return the note Kafka keeps with the committed offset of a partition, empty when there is none.
+
+    Raises:
+        KafkaException: Kafka does not answer. Going on without the note could repeat finished work.
+
+    """
+    for attempt in range(1, _NOTE_ATTEMPTS + 1):
+        try:
+            [found] = client.committed([TopicPartition(topic, partition)], timeout=COORDINATOR_TIMEOUT_SEC)
+            if found.error is not None:
+                raise KafkaException(found.error)
+        except KafkaException:
+            if attempt == _NOTE_ATTEMPTS:
+                raise
+        else:
+            return found.metadata or ""
+    raise AssertionError  # the last attempt returns or raises
+
+
 class MessagePosition(NamedTuple):
     """Where a message sits in Kafka."""
 
@@ -66,11 +92,14 @@ class MessagePosition(NamedTuple):
 
 
 class EventConsumer:
-    """Kafka consumer with pause/resume support for slow jobs.
+    """Kafka consumer for callers that take their time.
 
     Delivery is at least once. An offset is committed only for messages the caller has marked as processed, also when
     the consumer closes or a partition is taken away, so an unmarked message is read again. Call ``mark_processed``
     only when everything the message caused is stored or acknowledged.
+
+    Kafka takes the partitions away from a consumer that does not poll for ``max.poll.interval.ms``. A caller that is
+    busy for longer calls ``hold`` again and again meanwhile.
 
     Messages that cannot be decoded are logged with their position, counted and skipped.
 
@@ -90,6 +119,7 @@ class EventConsumer:
         on_assign_callback: Callable[[list[TopicPartition]], None] | None = None,
         before_revoke: Callable[[EventConsumer], None] | None = None,
         on_lost: Callable[[], None] | None = None,
+        decode: Callable[[str], EventEnvelope] = EventEnvelope.from_json,
     ) -> None:
         """Subscribe to the topics.
 
@@ -102,8 +132,10 @@ class EventConsumer:
                 caller that holds unmarked messages in memory finishes and marks them here, and forgets the rest.
             on_lost: Called inside ``poll`` when partitions already belong to someone else. A caller that holds
                 messages in memory forgets them here.
+            decode: Makes an event of the text of a message. A message for which it raises is skipped.
 
         """
+        self._decode_text = decode
         self._before_revoke = before_revoke
         self._on_lost_callback = on_lost
         self._config = config
@@ -144,11 +176,14 @@ class EventConsumer:
         self._current_message: Message | None = None
         self._paused_partitions: set[tuple[str, int]] = set()
         self._partitions_assigned = threading.Event()
+        self._held: set[tuple[str, int]] = set()  # paused by hold(), until the next poll
+        self._waiting: deque[Message] = deque()  # received by hold(), for the next polls
 
         # Per partition, the offset after the last message that was returned, processed, and committed
         self._returned: dict[tuple[str, int], int] = {}
         self._processed: dict[tuple[str, int], int] = {}
-        self._committed: dict[tuple[str, int], int] = {}
+        self._committed: dict[tuple[str, int], tuple[int, str]] = {}
+        self._notes: dict[tuple[str, int], str] = {}  # kept by Kafka with the processed offset
 
         # Statistics
         self._messages_consumed = 0
@@ -202,7 +237,11 @@ class EventConsumer:
         self._forget(lost)
 
     def _forget(self, partitions: set[tuple[str, int]]) -> None:
-        for offsets in (self._returned, self._processed, self._committed):
+        # The client remembers a pause also for a partition that goes and comes back
+        if not self._closed:
+            self._release(partitions)
+        self._waiting = deque(m for m in self._waiting if (m.topic(), m.partition()) not in partitions)
+        for offsets in (self._returned, self._processed, self._committed, self._notes):
             for partition in partitions:
                 offsets.pop(partition, None)
 
@@ -220,6 +259,60 @@ class EventConsumer:
             KafkaException: The client reported a fatal error and cannot be used any more
 
         """
+        self._release(self._held)
+        polled_msg = self._waiting.popleft() if self._waiting else self._receive(timeout)
+        if polled_msg is None:
+            return None
+
+        self._messages_consumed += 1
+
+        # Record metrics
+        if _OBSERVABILITY_AVAILABLE:
+            KAFKA_MESSAGES_CONSUMED.labels(
+                topic=polled_msg.topic(),
+                consumer_group=self._group_id,
+            ).inc()
+
+        try:
+            event = self._decode(polled_msg)
+        # Whatever is wrong with the content, reading it again gives the same result
+        except Exception as e:
+            self._skip(polled_msg, e)
+            return None
+
+        self._current_message = polled_msg
+        position = _position(polled_msg)
+        self._returned[position.topic, position.partition] = position.offset + 1
+        return event
+
+    def hold(self) -> None:
+        """Show Kafka that this consumer is alive, without taking on more work.
+
+        All partitions are paused until the next ``poll``. Partitions can still move to another consumer meanwhile;
+        ``is_current_ours`` tells.
+
+        Raises:
+            KafkaException: The client reported a fatal error and cannot be used any more
+
+        """
+        free = set(self.get_assignment()) - self._held - self._paused_partitions
+        if free:
+            self._consumer.pause([TopicPartition(*partition) for partition in sorted(free)])
+            self._held |= free
+        # A partition that was assigned a moment ago is not paused yet, so a message can come anyway
+        message = self._receive(timeout=0)
+        if message is not None:
+            self._waiting.append(message)
+
+    def _release(self, partitions: set[tuple[str, int]]) -> None:
+        """Resume those of the partitions that ``hold`` has paused."""
+        held = self._held & partitions
+        if held:
+            self._consumer.resume([TopicPartition(*partition) for partition in sorted(held)])
+            self._held -= held
+
+    def _receive(self, timeout: float) -> Message | None:
+        """Return the next message of the client, or None if there was none or an error it recovers from."""
         if self._closed:
             msg = "Consumer is closed"
             raise RuntimeError(msg)
@@ -257,27 +350,7 @@ class EventConsumer:
             if error.fatal():
                 raise KafkaException(error)
             return None
-
-        self._messages_consumed += 1
-
-        # Record metrics
-        if _OBSERVABILITY_AVAILABLE:
-            KAFKA_MESSAGES_CONSUMED.labels(
-                topic=polled_msg.topic(),
-                consumer_group=self._group_id,
-            ).inc()
-
-        try:
-            event = self._decode(polled_msg)
-        # Whatever is wrong with the content, reading it again gives the same result
-        except Exception as e:
-            self._skip(polled_msg, e)
-            return None
-
-        self._current_message = polled_msg
-        position = _position(polled_msg)
-        self._returned[position.topic, position.partition] = position.offset + 1
-        return event
+        return polled_msg
 
     def _decode(self, message: Message) -> EventEnvelope:
         # Extract and propagate correlation ID from headers
@@ -288,7 +361,7 @@ class EventConsumer:
         if value is None:
             msg = "message has no value"
             raise ValueError(msg)
-        return EventEnvelope.from_json(value.decode("utf-8"))
+        return self._decode_text(value.decode("utf-8"))
 
     def _skip(self, message: Message, reason: Exception) -> None:
         """Record a message that cannot be decoded. It stays in the topic, at the position in the log."""
@@ -321,7 +394,11 @@ class EventConsumer:
         """Position of the most recently returned event, to mark it as processed later."""
         return None if self._current_message is None else _position(self._current_message)
 
-    def mark_processed(self, position: MessagePosition | None = None) -> None:
+    def committed_note(self, topic: str, partition: int) -> str:
+        """Return the note that was given to ``mark_processed`` with the committed offset, by whichever consumer."""
+        return committed_note(self._consumer, topic, partition)
+
+    def mark_processed(self, position: MessagePosition | None = None, note: str = "") -> None:
         """Mark a message as processed, together with all earlier ones in its partition.
 
         Nothing is sent to Kafka before ``commit_processed``, ``close`` or a rebalance. A message from a partition
@@ -329,6 +406,7 @@ class EventConsumer:
 
         Args:
             position: The message; defaults to the most recently returned event
+            note: Kafka keeps it with the offset, for the next consumer of the partition
 
         """
         position = position or self.position
@@ -337,6 +415,13 @@ class EventConsumer:
         partition = (position.topic, position.partition)
         if partition in self._returned:
             self._processed[partition] = max(position.offset + 1, self._processed.get(partition, 0))
+            self._notes[partition] = note
+
+    @property
+    def is_current_ours(self) -> bool:
+        """Whether the partition of the most recently returned event is still here. If not, someone reads it again."""
+        position = self.position
+        return position is not None and (position.topic, position.partition) in self._returned
 
     def commit_processed(self) -> None:
         """Commit the marked offsets of every partition and wait for the broker to confirm.
@@ -348,62 +433,19 @@ class EventConsumer:
         self._commit(set(self._processed))
 
     def _commit(self, partitions: set[tuple[str, int]]) -> None:
-        due = {p: self._processed[p] for p in partitions & self._processed.keys()}
-        offsets = [TopicPartition(*p, offset) for p, offset in due.items() if self._committed.get(p) != offset]
+        due = {p: (self._processed[p], self._notes.get(p, "")) for p in partitions & self._processed.keys()}
+        offsets = [offset_with_note(*p, *mark) for p, mark in due.items() if self._committed.get(p) != mark]
         if not offsets:
             return
 
         check_coordinator(self._consumer, offsets)
         results = self._consumer.commit(offsets=offsets, asynchronous=False) or []
         refused = [tp.error for tp in results if tp.error is not None]
-        self._committed.update({(tp.topic, tp.partition): tp.offset for tp in results if tp.error is None})
+        accepted = [(tp.topic, tp.partition) for tp in results if tp.error is None]
+        self._committed.update({partition: due[partition] for partition in accepted})
         if refused:
             raise KafkaException(refused[0])
         self._commits += 1
-
-    def pause_current(self) -> None:
-        """Pause consumption from current message's partition.
-
-        Use this when processing a slow job to prevent consumer
-        timeout while still allowing other partitions to be consumed.
-        """
-        if self._current_message is None:
-            return
-
-        topic = self._current_message.topic()
-        partition = self._current_message.partition()
-        if topic is None or partition is None:
-            return
-
-        tp = TopicPartition(topic, partition)
-        self._consumer.pause([tp])
-        self._paused_partitions.add((tp.topic, tp.partition))
-
-        logger.info(
-            "Paused partition: topic=%s, partition=%s",
-            tp.topic,
-            tp.partition,
-        )
-
-    def resume_current(self) -> None:
-        """Resume consumption from paused partition."""
-        if self._current_message is None:
-            return
-
-        topic = self._current_message.topic()
-        partition = self._current_message.partition()
-        if topic is None or partition is None:
-            return
-
-        tp = TopicPartition(topic, partition)
-        self._consumer.resume([tp])
-        self._paused_partitions.discard((tp.topic, tp.partition))
-
-        logger.info(
-            "Resumed partition: topic=%s, partition=%s",
-            tp.topic,
-            tp.partition,
-        )
 
     def pause_partition(self, topic: str, partition: int) -> None:
         """Pause a specific partition."""
@@ -411,13 +453,6 @@ class EventConsumer:
         self._consumer.pause([tp])
         self._paused_partitions.add((topic, partition))
         logger.info("Paused partition: topic=%s, partition=%s", topic, partition)
-
-    def resume_partition(self, topic: str, partition: int) -> None:
-        """Resume a specific partition."""
-        tp = TopicPartition(topic, partition)
-        self._consumer.resume([tp])
-        self._paused_partitions.discard((topic, partition))
-        logger.info("Resumed partition: topic=%s, partition=%s", topic, partition)
 
     def resume_all(self) -> None:
         """Resume all paused partitions."""
@@ -433,22 +468,6 @@ class EventConsumer:
         """Get current partition assignment."""
         partitions = self._consumer.assignment()
         return [(p.topic, p.partition) for p in partitions]
-
-    def wait_for_assignment(self, timeout: float = 30.0) -> bool:
-        """Wait for partition assignment.
-
-        Args:
-            timeout: Maximum time to wait in seconds
-
-        Returns:
-            True if partitions were assigned, False if timeout
-
-        """
-        return self._partitions_assigned.wait(timeout=timeout)
-
-    def get_paused_partitions(self) -> set[tuple[str, int]]:
-        """Get set of paused partitions."""
-        return self._paused_partitions.copy()
 
     def stop(self) -> None:
         """Signal consumer to stop iteration."""
@@ -553,47 +572,6 @@ class BatchEventConsumer:
             topics,
             batch_size,
         )
-
-    def poll_batch(self) -> list[EventEnvelope]:
-        """Poll for a batch of messages.
-
-        Returns:
-            List of EventEnvelopes (may be empty if timeout)
-
-        """
-        if self._closed:
-            msg = "Consumer is closed"
-            raise RuntimeError(msg)
-
-        batch: list[EventEnvelope] = []
-        start_time = time.time()
-
-        while len(batch) < self._batch_size:
-            remaining = self._batch_timeout - (time.time() - start_time)
-            if remaining <= 0:
-                break
-
-            polled_msg = self._consumer.poll(timeout=min(remaining, 0.1))
-            if polled_msg is None:
-                continue
-
-            err = polled_msg.error()
-            if err is not None:
-                if err.code() != KafkaError._PARTITION_EOF:  # type: ignore[attr-defined]
-                    logger.error("Consumer error: %s", err)
-                continue
-
-            try:
-                msg_value = polled_msg.value()
-                if msg_value is None:
-                    continue
-                value = msg_value.decode("utf-8")
-                event = EventEnvelope.from_json(value)
-                batch.append(event)
-            except Exception as e:
-                logger.exception("Failed to deserialize message: %s", e)
-
-        return batch
 
     def commit(self) -> None:
         """Commit all consumed offsets."""

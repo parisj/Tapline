@@ -2,8 +2,8 @@
 # This file configures tracing, metrics, and logging behavior
 
 [tracing]
-# Enable/disable OpenTelemetry tracing
-enabled = true
+# Switch it on when something receives the traces at the address below. Without that, every attempt is an error in the log
+enabled = false
 
 # Service name for traces
 service_name = "tapline"

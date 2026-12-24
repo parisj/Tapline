@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import time
 from collections.abc import Iterator
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import urllib3
@@ -20,6 +21,11 @@ if TYPE_CHECKING:
     from src.storage.config import MinioConfig
 
 logger = get_logger(__name__)
+
+
+class ConflictError(Exception):
+    """The object is not the version that was to be replaced."""
+
 
 # S3 answers that say "try again", from AWS S3 and MinIO. Every other code, such as AccessDenied, stays the same
 # until somebody changes the setup, so repeating the request only delays the failure.
@@ -104,6 +110,7 @@ class MinioStorageService:
             read_timeout=config.read_timeout,
         )
 
+        self._http_client = http_client
         self._client = Minio(
             endpoint=config.endpoint,
             access_key=config.access_key,
@@ -128,6 +135,7 @@ class MinioStorageService:
             self._config.bucket_inputs,
             self._config.bucket_aggregates,
             self._config.bucket_metric_values,
+            self._config.bucket_audit,
         ]
         for bucket in buckets:
             if not self._client.bucket_exists(bucket):
@@ -180,57 +188,6 @@ class MinioStorageService:
         logger.debug("Stored object: %s", ref.full_path)
         return ref
 
-    def store_with_hash(
-        self,
-        data: bytes,
-        content_hash: str,
-        bucket: str,
-        *,
-        mime: str = "application/octet-stream",
-        metadata: dict[str, str] | None = None,
-    ) -> ObjectRef:
-        """Store data with pre-computed hash.
-
-        Use when hash is already known (e.g., from event payload).
-
-        Args:
-            data: Binary data to store
-            content_hash: Pre-computed SHA-256 hash
-            bucket: Target bucket name
-            mime: MIME type
-            metadata: Optional object metadata
-
-        Returns:
-            ObjectRef pointing to stored object
-
-        """
-        # Verify hash matches
-        actual_hash = hashlib.sha256(data).hexdigest()
-        if actual_hash != content_hash:
-            msg = f"Hash mismatch: expected {content_hash}, got {actual_hash}"
-            raise ValueError(
-                msg,
-            )
-
-        key = hash_to_key(content_hash, self._config.path_prefix_length)
-
-        self._put_object_with_retry(
-            bucket=bucket,
-            key=key,
-            data=data,
-            mime=mime,
-            metadata=metadata,
-            skip_existing=True,
-        )
-
-        return ObjectRef(
-            content_hash=content_hash,
-            bucket=bucket,
-            key=key,
-            size=len(data),
-            stored_at=datetime.now(),
-        )
-
     def retrieve(self, ref: ObjectRef) -> bytes:
         """Retrieve data by ObjectRef.
 
@@ -277,10 +234,19 @@ class MinioStorageService:
             FileNotFoundError: If object doesn't exist
 
         """
+        return self.retrieve_with_etag(bucket, key)[0]
+
+    def retrieve_with_etag(self, bucket: str, key: str) -> tuple[bytes, str]:
+        """Retrieve data and the version of the object, for `store_if_unchanged`.
+
+        Raises:
+            FileNotFoundError: If object doesn't exist
+
+        """
         try:
             response = self._client.get_object(bucket, key)
             try:
-                return response.read()
+                return response.read(), response.headers.get("ETag", "").strip('"')
             finally:
                 response.close()
                 response.release_conn()
@@ -302,19 +268,7 @@ class MinioStorageService:
 
         """
         key = hash_to_key(content_hash, self._config.path_prefix_length)
-        return self._object_exists(bucket, key)
-
-    def exists_ref(self, ref: ObjectRef) -> bool:
-        """Check if object exists by reference.
-
-        Args:
-            ref: Object reference
-
-        Returns:
-            True if object exists
-
-        """
-        return self._object_exists(ref.bucket, ref.key)
+        return self.object_exists(bucket, key)
 
     def delete(self, ref: ObjectRef) -> bool:
         """Delete object by reference.
@@ -364,27 +318,54 @@ class MinioStorageService:
         bucket: str,
         prefix: str = "",
         limit: int | None = None,
+        *,
+        start_after: str | None = None,
+        with_metadata: bool = False,
     ) -> Iterator[dict[str, Any]]:
-        """Iterate over objects in bucket (memory-efficient).
+        """Iterate over objects in bucket (memory-efficient), in the order of their keys.
 
         Args:
             bucket: Bucket name
             prefix: Key prefix filter
             limit: Maximum objects to yield (None = unlimited)
+            start_after: Yield only what comes after this key; it need not exist
+            with_metadata: Also yield the metadata, with names in lower case. Only MinIO lists it, from other storages
+                it is empty.
 
         Yields:
             Object info dicts
 
         """
-        for count, obj in enumerate(self._client.list_objects(bucket, prefix=prefix, recursive=True)):
+        objects = self._client.list_objects(
+            bucket,
+            prefix=prefix,
+            recursive=True,
+            start_after=start_after,
+            include_user_meta=with_metadata,
+        )
+        for count, obj in enumerate(objects):
             if limit is not None and count >= limit:
                 break
-            yield {
+            found = {
                 "key": obj.object_name,
                 "size": obj.size,
                 "last_modified": obj.last_modified,
                 "etag": obj.etag,
             }
+            if with_metadata:
+                found["metadata"] = {name.lower(): value for name, value in (obj.metadata or {}).items()}
+            yield found
+
+    def list_folders(self, bucket: str, prefix: str = "") -> list[str]:
+        """List the names between the prefix and the next slash. What is below them is not read.
+
+        Args:
+            bucket: Bucket name
+            prefix: Empty, or a folder with its slash at the end
+
+        """
+        found = self._client.list_objects(bucket, prefix=prefix, recursive=False)
+        return [obj.object_name[len(prefix) : -1] for obj in found if obj.is_dir and obj.object_name]
 
     def list_objects(
         self,
@@ -407,7 +388,40 @@ class MinioStorageService:
         """
         return list(self.iter_objects(bucket, prefix, limit))
 
-    def _object_exists(self, bucket: str, key: str) -> bool:
+    def remove(self, bucket: str, key: str) -> None:
+        """Delete an object. One that does not exist counts as deleted."""
+        self._client.remove_object(bucket, key)
+
+    def read_lifecycle(self, bucket: str) -> bytes | None:
+        """Return the lifecycle rules of a bucket as XML, or None if it has none.
+
+        The client library knows only a part of what a rule can say and would drop the rest of the rules of others, so
+        the text is passed on as it is.
+        """
+        try:
+            answer = self._client._execute("GET", bucket, query_params={"lifecycle": ""})
+        except S3Error as e:
+            if e.code == "NoSuchLifecycleConfiguration":
+                return None
+            raise
+        rules: bytes = answer.data
+        return rules
+
+    def write_lifecycle(self, bucket: str, rules: bytes | None) -> None:
+        """Replace all lifecycle rules of a bucket, or remove them."""
+        if rules is None:
+            self._client.delete_bucket_lifecycle(bucket)
+            return
+        checksum = base64.b64encode(hashlib.md5(rules, usedforsecurity=False).digest()).decode()  # S3 demands MD5
+        self._client._execute(
+            "PUT",
+            bucket,
+            body=rules,
+            headers={"Content-MD5": checksum},
+            query_params={"lifecycle": ""},
+        )
+
+    def object_exists(self, bucket: str, key: str) -> bool:
         """Check if object exists by key."""
         try:
             self._client.stat_object(bucket, key)
@@ -444,7 +458,7 @@ class MinioStorageService:
         for attempt in range(self._config.max_retries):
             attempts += 1
             try:
-                if skip_existing and self._object_exists(bucket, key):
+                if skip_existing and self.object_exists(bucket, key):
                     logger.debug("Object already exists: %s/%s", bucket, key)
                     return
                 self._client.put_object(
@@ -508,6 +522,58 @@ class MinioStorageService:
         )
         logger.debug("Stored object with key: %s/%s", bucket, key)
 
+    def retrieve_piece(self, bucket: str, key: str, offset: int, length: int) -> tuple[bytes, str]:
+        """Retrieve a part of an object and the version it belongs to, so that a large one is never held in memory.
+
+        Raises:
+            FileNotFoundError: If object doesn't exist
+
+        """
+        try:
+            response = self._client.get_object(bucket, key, offset=offset, length=length)
+            try:
+                return response.read(), response.headers.get("ETag", "").strip('"')
+            finally:
+                response.close()
+                response.release_conn()
+        except S3Error as e:
+            if e.code == "NoSuchKey":
+                msg = f"Object not found: {bucket}/{key}"
+                raise FileNotFoundError(msg) from e
+            raise
+
+    def store_if_unchanged(self, data: bytes, bucket: str, key: str, *, etag: str | None) -> str:
+        """Store JSON in place of the given version of an object, or as a new object when the version is None.
+
+        The storage compares and writes in one step, so of two writers only one succeeds. MinIO and AWS S3 can do this.
+        minio-py cannot ask for it, so the request is made with a signed address.
+
+        Returns:
+            The new version
+
+        Raises:
+            ConflictError: There is another version. After an interrupted answer it can be the own one, so read again.
+            RuntimeError: The storage did not take it
+
+        """
+        condition = {"If-None-Match": "*"} if etag is None else {"If-Match": f'"{etag}"'}
+        url = self._client.get_presigned_url("PUT", bucket, key, expires=timedelta(minutes=5))
+        try:
+            response = self._http_client.request(
+                "PUT", url, body=data, headers={"Content-Type": "application/json", **condition}
+            )
+        except urllib3.exceptions.HTTPError as error:
+            # Without the original: its text has the signed address, which must not get into a log.
+            msg = f"The storage did not take {bucket}/{key}: {type(error).__name__}"
+            raise RuntimeError(msg) from None
+        if response.status in {404, 409, 412}:  # gone, just being written, or another version
+            msg = f"{bucket}/{key} was changed by someone else"
+            raise ConflictError(msg)
+        if response.status != 200:
+            msg = f"The storage did not take {bucket}/{key}: status {response.status}"
+            raise RuntimeError(msg)
+        return response.headers.get("ETag", "").strip('"')
+
     @property
     def buckets(self) -> dict[str, str]:
         """Get configured bucket names."""
@@ -516,4 +582,5 @@ class MinioStorageService:
             "inputs": self._config.bucket_inputs,
             "aggregates": self._config.bucket_aggregates,
             "metric-values": self._config.bucket_metric_values,
+            "audit": self._config.bucket_audit,
         }

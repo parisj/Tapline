@@ -1,4 +1,4 @@
-"""Run the dashboard with made-up data, without Kafka, MinIO or Prometheus.
+"""Run the dashboard with made-up data, without Kafka, a storage or Prometheus.
 
 pixi run demo                    a pipeline with results
 pixi run demo --state empty      a new installation
@@ -15,28 +15,39 @@ import json
 import random
 import shutil
 import tempfile
+import threading
 import time
 from datetime import UTC, datetime
 from functools import lru_cache, partial
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import cv2
 import numpy as np
 
 from src.access.accounts import COMMAND_LINE, Caller, Role
+from src.audit.check import LogCheck
+from src.audit.files import FileCheck
+from src.audit.log import AuditLog
 from src.config.loader import load_runtime_config
 from src.dispatch.routes import load_routes_toml
+from src.domain.events import EventEnvelope, EventType
 from src.setup.edit import Change
 from src.setup.review import fingerprint
+from src.storage.metric_documents import Metric, document_key, metadata_of
+from src.storage.minio_service import ConflictError
+from src.storage.models import hash_to_key
 from src.visualization import api_server
 from src.visualization.discovery import DiscoveryService
+from src.visualization.reading import SIGN_IN_KEY
 from src.visualization.routes.access import ACCESS_KEY, open_access
 from src.visualization.routes.artifacts import init_blueprint as init_artifacts_bp
 from src.visualization.routes.audit import init_blueprint as init_audit_bp
+from src.visualization.routes.integrity import INTEGRITY_KEY, IntegrityServices
 from src.visualization.routes.metrics import init_blueprint as init_metrics_bp
 from src.visualization.routes.pipeline import EXTENSION_KEY, PipelineServices
+from src.visualization.server import serve
 from src.visualization.services import ArtifactComputer
 from src.visualization.services.pipeline_stats import PipelineStats
 from src.visualization.services.prometheus_service import PrometheusQueryResult
@@ -45,8 +56,11 @@ from src.visualization.services.status_service import ServiceCheck, ServiceState
 from src.visualization.viewers import get_default_viewer_registry
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from flask import Flask
 
+    from src.storage.minio_service import MinioStorageService
     from src.storage.models import ObjectRef
 
 STATES = ("data", "empty", "down")
@@ -56,14 +70,19 @@ _SECONDS_PER_FILE = dict(zip(PROCESSORS, (0.018, 0.043, 0.007, 0.061, 0.24), str
 _MINUTE = 60
 
 
+def _etag(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
 class DemoStorage:
     """Keeps objects in memory and answers like MinioStorageService."""
 
     def __init__(self, *, reachable: bool) -> None:
-        self.buckets = {name: name for name in ("artifacts", "inputs", "aggregates", "metric-values")}
+        self.buckets = {name: name for name in ("artifacts", "inputs", "aggregates", "metric-values", "audit")}
         self._reachable = reachable
         self._objects: dict[tuple[str, str], SimpleNamespace] = {}
         self._client = SimpleNamespace(stat_object=self._stat)
+        self._writing = threading.Lock()
 
     def put(self, bucket: str, key: str, data: bytes, mime: str, at: float, **metadata: str) -> None:
         self._objects[bucket, key] = SimpleNamespace(
@@ -83,13 +102,45 @@ class DemoStorage:
             raise ConnectionError
 
     def list_objects(self, bucket: str, prefix: str = "", limit: int = 1000) -> list[dict[str, Any]]:
+        return list(self.iter_objects(bucket, prefix, limit))
+
+    def iter_objects(
+        self,
+        bucket: str,
+        prefix: str = "",
+        limit: int | None = None,
+        *,
+        start_after: str | None = None,
+        with_metadata: bool = False,
+    ) -> Iterator[dict[str, Any]]:
         self._check()
-        found = [
-            {"key": key, "size": item.size, "last_modified": item.last_modified}
-            for (name, key), item in self._objects.items()
-            if name == bucket and key.startswith(prefix)
-        ]
-        return found[:limit]
+        keys = sorted(key for name, key in self._objects if name == bucket and key.startswith(prefix))
+        for key in [key for key in keys if key > (start_after or "")][:limit]:
+            item = self._objects[bucket, key]
+            found = {"key": key, "size": item.size, "last_modified": item.last_modified, "etag": _etag(item.data)}
+            yield (
+                {**found, "metadata": {**item.metadata, "content-type": item.content_type}} if with_metadata else found
+            )
+
+    def list_folders(self, bucket: str, prefix: str = "") -> list[str]:
+        below = [obj["key"][len(prefix) :] for obj in self.iter_objects(bucket, prefix)]
+        return sorted({key.split("/")[0] for key in below if "/" in key})
+
+    def retrieve_with_etag(self, bucket: str, key: str) -> tuple[bytes, str]:
+        self._check()
+        if (bucket, key) not in self._objects:
+            raise FileNotFoundError(key)
+        data: bytes = self._objects[bucket, key].data
+        return data, _etag(data)
+
+    def store_if_unchanged(self, data: bytes, bucket: str, key: str, *, etag: str | None) -> str:
+        self._check()
+        with self._writing:
+            found = self._objects.get((bucket, key))
+            if (_etag(found.data) if found else None) != etag:
+                raise ConflictError(key)
+            self.put(bucket, key, data, "application/json", time.time())
+        return _etag(data)
 
     def retrieve_by_key(self, bucket: str, key: str) -> bytes:
         self._check()
@@ -97,8 +148,12 @@ class DemoStorage:
         return data
 
     def get_object_info(self, ref: ObjectRef) -> dict[str, Any] | None:
-        item = next((item for (_, key), item in self._objects.items() if key.endswith(ref.content_hash)), None)
-        return {"content_type": item.content_type, "metadata": {}} if item else None
+        item = self._objects.get((ref.bucket, ref.key))
+        return {"content_type": item.content_type, "metadata": item.metadata} if item else None
+
+    def retrieve_piece(self, bucket: str, key: str, offset: int, length: int) -> tuple[bytes, str]:
+        data, etag = self.retrieve_with_etag(bucket, key)
+        return data[offset : offset + length], etag
 
 
 @lru_cache(maxsize=20_000)
@@ -212,23 +267,38 @@ def _report(processor: str, objects: int, rng: np.random.Generator) -> dict[str,
     return reports[processor]
 
 
+def _put_file(storage: DemoStorage, data: bytes, mime: str, at: float, **labels: str) -> None:
+    """Store a file under the hash of its content, as a worker does, so that its check is a real one."""
+    storage.put("artifacts", hash_to_key(hashlib.sha256(data).hexdigest()), data, mime, at, **labels)
+
+
+def _record(log: AuditLog, task_id: str, processor: str, at: float) -> None:
+    """Add the events of a task to the history, as the recorder does."""
+    for event_type in (EventType.TASK_CREATED, EventType.TASK_STARTED, EventType.TASK_COMPLETED):
+        event = EventEnvelope.create(
+            event_type, processor, {"task_id": task_id}, timestamp=datetime.fromtimestamp(at, UTC)
+        )
+        last = log.positions.get(0)
+        log.add(0, last.offset + 1 if last else 0, event.to_json().encode())
+
+
 def _fill(storage: DemoStorage, now: float) -> None:
     rng = np.random.default_rng(7)
-    for i in range(60):
+    log = AuditLog.open(cast("MinioStorageService", storage))
+    for i in reversed(range(60)):  # the oldest first, as they happened
         processor = PROCESSORS[i % len(PROCESSORS)]
         task_id = hashlib.sha256(f"demo {i}".encode()).hexdigest()  # as long as a real one
         at = now - 40 - i * 95
         labels = {"task_id": task_id, "processor_name": processor, "processor_version": "1.0.0"}
         objects = int(rng.integers(3, 19))
         source = _picture(rng, objects)
+        _record(log, task_id, processor, at)
         report = {"file": f"frame_{i:04}.png", **_report(processor, objects, rng)}
-        storage.put(
-            "artifacts", f"{i:02x}/a/{task_id}r", json.dumps(report).encode(), "application/json", at,
-            name="report.json", **labels,
-        )  # fmt: skip
+        _put_file(storage, json.dumps(report).encode(), "application/json", at, name="report.json", **labels)
         if processor in {"blob_detection", "edge_detection"}:
             png = _marked(source, processor)
-            storage.put("artifacts", f"{i:02x}/b/{task_id}i", png, "image/png", at, name="overlay.png", **labels)
+            _put_file(storage, png, "image/png", at, name="overlay.png", **labels)
+    log.save()
 
     metrics: tuple[tuple[str, str, int, Any], ...] = (
         ("blob_detection", "blob_count", 3, lambda: int(rng.poisson(9))),
@@ -262,8 +332,9 @@ def _fill(storage: DemoStorage, now: float) -> None:
                 "summary": summary,
                 "values": values,
             }
-            key = f"{processor}/{name}/{start}"
-            storage.put("aggregates", key, json.dumps(document).encode(), "application/json", start)
+            key = document_key(Metric.of(document), start, "demo")
+            data = json.dumps(document).encode()
+            storage.put("aggregates", key, data, "application/json", start, **metadata_of(document))
 
 
 @lru_cache(maxsize=1)
@@ -303,7 +374,9 @@ def create_demo(state: str) -> Flask:
     discovery = DiscoveryService(runtime, routes, storage)
     init_metrics_bp(storage, discovery, ArtifactComputer())
     init_artifacts_bp(storage, discovery, get_default_viewer_registry())
-    init_audit_bp(storage)  # Prometheus is not asked: the demo stores no events.
+    integrity = IntegrityServices(LogCheck(storage), FileCheck(storage))
+    init_audit_bp(storage, check=integrity.events)  # Prometheus is not asked: the demo has no Kafka.
+    api_server.app.extensions[INTEGRITY_KEY] = integrity
 
     def answer(name: str, detail: str) -> tuple[ServiceState, str]:
         if state == "down" and name == "Pipeline":
@@ -315,15 +388,13 @@ def create_demo(state: str) -> Flask:
     services = {
         "Pipeline": "Running",
         "Kafka": "1 broker, 4 topics",
-        "MinIO": "4 buckets",
+        "Storage": "5 buckets",
         "Prometheus": "Healthy",
     }
-    checks = [
-        ServiceCheck(name, partial(answer, name, detail), "http://localhost:9001" if name == "MinIO" else None)
-        for name, detail in services.items()
-    ]
+    checks = [ServiceCheck(name, partial(answer, name, detail), None) for name, detail in services.items()]
     prometheus: Any = DemoPrometheus(state, fingerprint(config))
     api_server.app.extensions[ACCESS_KEY] = open_access(place / "data/dashboard.db", config, allow_clients=False)
+    api_server.app.extensions[SIGN_IN_KEY] = False  # On purpose, for every address: there is nothing real to see.
     api_server.app.extensions[EXTENSION_KEY] = PipelineServices(
         stats=PipelineStats(prometheus),
         status=StatusService(checks),
@@ -340,8 +411,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--port", type=int, default=api_server.PORT)
     args = parser.parse_args(argv)
     app = create_demo(args.state)
-    print(f"Sign in as viewer, editor or admin with the password {PASSWORD}")  # noqa: T201
-    app.run(host=args.host, port=args.port)
+    print(f"The demo: http://{args.host}:{args.port}", flush=True)  # noqa: T201
+    print(f"Sign in as viewer, editor or admin with the password {PASSWORD}", flush=True)  # noqa: T201
+    serve(app, args.host, args.port)
 
 
 if __name__ == "__main__":

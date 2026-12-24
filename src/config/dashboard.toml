@@ -1,9 +1,17 @@
 # Dashboard configuration
 
+# Who may look at results and settings. Changing something always needs a user with the right role.
+#   "auto"       everybody while the dashboard listens only on this machine; with another DASHBOARD_HOST, or behind a
+#                proxy, only who is signed in
+#   "open"       everybody who reaches the dashboard, on every address
+#   "signed_in"  only who is signed in, on every address
+[access]
+reading = "auto"
+
 # Addresses the dashboard links to, as seen from the reader's browser.
 # Leave a value empty to show the service without a link.
 [links]
 pipeline = "http://localhost:3000"      # Grafana
 kafka = ""
-minio = "http://localhost:9001"         # MinIO console
+minio = ""                              # The storage. SeaweedFS has no page that is safe to open to others
 prometheus = "http://localhost:9091"

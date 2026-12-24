@@ -20,6 +20,7 @@ prometheus-client = ">=0.19"
 flask = ">=3.0"
 flask-cors = ">=4.0"
 requests = ">=2.31"
+waitress = ">=3.0.2"
 
 # Performance (stdlib json fallback)
 orjson = ">=3.9"
@@ -44,13 +45,14 @@ ruff = ">=0.14.10,<0.15"
 [tasks]
 run = "python -m src.app.main"
 aggregate-sink = "python -m src.app.aggregate_sink"
-run-flink-job = "python src/flink/jobs/submit_job.py"
+run-flink-job = "python -m src.flink.jobs.submit_job"
 pipeline = "python -m src.app.pipeline_runner"
 run-flink-agg = "python -m src.app.flink_aggregation"
 
 test = "pytest -q --ignore=tests/ui --cov=src --cov-report=term-missing"
 test-unit = "pytest tests/unit -q"
 test-e2e = "pytest tests/e2e -v --timeout=300"
+test-services = "pytest tests/integration tests/e2e --fail-on-skip --timeout=300"
 test-all = "pytest tests/ -v"
 test-cov = "pytest -q --ignore=tests/ui --cov=src --cov-report=xml"
 
@@ -66,6 +68,8 @@ check = { depends-on = ["lint", "format-check", "typecheck", "test-unit", "bandi
 precommit-install = "pre-commit install"
 precommit-run = "pre-commit run --all-files"
 
+services = "python -m tools.services up"
+services-down = "python -m tools.services down"
 dashboard = "python -m src.visualization.api_server"
 demo = "python -m tools.demo"
 
@@ -74,6 +78,8 @@ new-processor = "python -m src.setup new"
 watch-folder = "python -m src.setup watch"
 add-client = "python -m src.setup client"
 user = "python -m src.access"
+reprocess = "python -m src.ingest"
+migrate-storage = "python -m src.storage.migration"
 
 [feature.ui]
 platforms = ["linux-64"]

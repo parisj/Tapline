@@ -18,7 +18,8 @@ from werkzeug.exceptions import RequestEntityTooLarge
 
 from src.utils.logging import get_logger
 from src.visualization.routes.access import ACCESS_KEY
-from src.visualization.routes.metrics import summaries_of
+from src.visualization.routes.integrity import integrity_of
+from src.visualization.routes.metrics import has_older_results, summaries_of
 from src.visualization.routes.pipeline import EXTENSION_KEY
 from src.visualization.tools import INSTRUCTIONS, REFUSALS, Services, Tool, allowed
 
@@ -196,7 +197,14 @@ def _call(params: dict[str, Any], caller: Caller, tools: list[Tool]) -> dict[str
     problem = _problem(tool, arguments)
     if problem:
         return _text(problem, is_error=True)
-    services = Services(current_app.extensions[ACCESS_KEY], current_app.extensions[EXTENSION_KEY], summaries_of)
+    access = current_app.extensions[ACCESS_KEY]
+    services = Services(
+        access,
+        current_app.extensions[EXTENSION_KEY],
+        summaries_of,
+        has_older_results,
+        lambda: integrity_of(access.journal),
+    )
     try:
         result = tool.call(services, caller, arguments)
     except REFUSALS as error:

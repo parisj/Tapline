@@ -18,7 +18,8 @@ def course(windows: Sequence[dict[str, Any]], most: int = MOST_STEPS) -> list[di
     values. A step has the ``time`` of its end, and ``avg``, ``min`` and ``max``, which are None where nothing was
     recorded, so that a pause stays visible.
     """
-    known = [window for window in windows if window["numbers"] and None not in (window["start"], window["end"])]
+    needed = ("start", "end", "sum", "min", "max")
+    known = [window for window in windows if window["numbers"] and None not in map(window.get, needed)]
     if not known:
         return []
     first = min(window["start"] for window in known)

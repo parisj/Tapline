@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import hashlib
+import stat
 import threading
 import time
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from confluent_kafka import KafkaException
 
-from src.ingest.readiness import wait_for_file_ready
+from src.ingest.memory import FileState, KnownFile
 from src.observability.metrics import TASKS_CREATED
 from src.streaming.producer import DeliveryError
 from src.utils.hashing import compute_fingerprint
@@ -19,43 +21,72 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     from pathlib import Path
 
-    from src.ingest.dedup import DedupCache
-    from src.streaming.producer import EventProducer
+    from src.ingest.memory import IngestMemory
+    from src.streaming.producer import DeliveryBatch, EventProducer
 
 logger = get_logger("pipeline.ingest.kafka_observer")
+
+# Tasks that wait for Kafka at the same time. One by one, 1,000 files would take minutes.
+_MOST_AT_ONCE = 500
+# How long a stop waits for Kafka to confirm tasks that are on their way. An unconfirmed one is published again.
+_DELIVERY_GRACE_SEC = 5.0
+_SHORTEST_PAUSE_SEC = 0.01
 
 
 class ObserverDiedError(Exception):
     """The thread that looks for files ended with an exception."""
 
 
-class KafkaDirectoryObserver:
-    """Looks for files in one thread and publishes ``TASK_CREATED`` for each.
+@dataclass
+class _Sight:
+    """What the looks so far found out about one file."""
 
-    A file counts as seen once Kafka has confirmed its task. One that cannot be read, or that Kafka did not take, is
-    tried again with the next scan. Events are partitioned by directory to keep their order.
+    state: FileState
+    since: float  # when it was first seen like this
+    is_done: bool
+    is_reported: bool = False
+
+
+@dataclass(frozen=True)
+class _NewFile:
+    path: Path
+    sight: _Sight
+    fingerprint: str
+    content: str
+
+    def known(self) -> KnownFile:
+        return KnownFile(str(self.path.absolute()), self.sight.state, self.content)
+
+
+class KafkaDirectoryObserver:
+    """Looks for files in one thread and publishes ``TASK_CREATED`` for each content that is new in its directory.
+
+    A file is used when it did not change between two looks. It counts as processed once Kafka has confirmed its task,
+    and this is remembered over a restart. One that cannot be read, or that Kafka did not take, is tried again with the
+    next look.
     """
 
     def __init__(
         self,
         directories: Mapping[str, Path],
         producer: EventProducer,
-        dedup: DedupCache,
+        memory: IngestMemory,
         allowed_exts: set[str],
         poll_interval_sec: float,
-        max_wait_sec: float,
         stable_window_sec: float,
     ) -> None:
         self._directories = directories
         self._producer = producer
-        self._dedup = dedup
+        self._memory = memory
         self._poll_interval_sec = poll_interval_sec
         self._allowed_exts = allowed_exts
-        self._stop = threading.Event()
-        self._seen_paths: dict[tuple[str, str], float] = {}
-        self._missing: set[str] = set()
-        self._max_wait_sec = max_wait_sec
         self._stable_window_sec = stable_window_sec
+        self._stop = threading.Event()
+        self._give_up_at: float | None = None
+        self._thread: threading.Thread | None = None
+        self._seen: dict[str, dict[str, _Sight]] = {}  # by directory and path, only files that are there
+        self._is_settling = False
+        self._missing: set[str] = set()
 
         self._error: Exception | None = None
 
@@ -65,16 +96,23 @@ class KafkaDirectoryObserver:
 
     def start(self) -> None:
         """Start observer in background thread."""
-        t = threading.Thread(
+        self._thread = threading.Thread(
             target=self._run,
             name="KafkaDirectoryObserver",
             daemon=True,
         )
-        t.start()
+        self._thread.start()
 
     def stop(self) -> None:
         """Signal observer to stop."""
         self._stop.set()
+
+    def join(self, timeout: float) -> bool:
+        """Wait until the thread has ended after ``stop``. Returns whether it has."""
+        if self._thread is None:
+            return True
+        self._thread.join(timeout)
+        return not self._thread.is_alive()
 
     def raise_if_died(self) -> None:
         """Raise if the thread ended with an exception.
@@ -103,97 +141,176 @@ class KafkaDirectoryObserver:
         )
 
         while not self._stop.is_set():
+            self._is_settling = False
             for directory_key, root in self._directories.items():
                 self._scan_dir(directory_key, root)
-            time.sleep(self._poll_interval_sec)
+            self._stop.wait(self._pause())
 
         # Flush any pending messages before stopping
-        self._producer.flush()
+        self._producer.flush(timeout=_DELIVERY_GRACE_SEC)
         logger.info(
             "KafkaDirectoryObserver stopped. Published %d jobs, skipped %d files.",
             self._jobs_published,
             self._files_skipped,
         )
 
+    def _pause(self) -> float:
+        """Return the time until the next look: shorter while a file only has to prove that it stands still."""
+        if not self._is_settling:
+            return self._poll_interval_sec
+        return min(self._poll_interval_sec, max(self._stable_window_sec, _SHORTEST_PAUSE_SEC))
+
     def _scan_dir(self, directory_key: str, root: Path) -> None:
-        """Scan a directory for new/modified files."""
+        """Look at every file in a directory once, and publish those that are new and complete."""
         if not root.exists():
             if directory_key not in self._missing:  # Said once, and not with every look into the folders.
                 logger.error("The folder %s does not exist. Files are found as soon as it does", root)
                 self._missing.add(directory_key)
             return
         self._missing.discard(directory_key)
+        if self._memory.refresh():
+            self._seen.clear()
 
+        before = self._seen.get(directory_key, {})
+        now: dict[str, _Sight] = {}
+        new: dict[str, _NewFile] = {}
+        copies: list[_NewFile] = []
         try:
             for path in root.rglob("*"):
                 if self._stop.is_set():
                     return
-                self._look_at(directory_key, path)
+                sight = self._look_at(directory_key, path, before)
+                if sight is None:
+                    continue
+                now[str(path)] = sight
+                file = self._read(path, sight)
+                if file is None:
+                    continue
+                if self._memory.knows_content(directory_key, file.content):
+                    copies.append(file)
+                else:
+                    new.setdefault(file.content, file)  # The next look finds the others with this content.
+                if len(new) >= _MOST_AT_ONCE:
+                    self._finish(directory_key, list(new.values()), copies)
+                    new, copies = {}, []
         except OSError as error:  # A directory can vanish while it is listed.
             logger.warning("Could not list all of %s, trying again: %s", root, error)
+            now = before | now
+        self._seen[directory_key] = now
+        self._finish(directory_key, list(new.values()), copies)
 
-    def _look_at(self, directory_key: str, path: Path) -> None:
-        """Publish a task for the file if it is new, ready and of an allowed type."""
+    def _look_at(self, directory_key: str, path: Path, before: Mapping[str, _Sight]) -> _Sight | None:
+        """Compare a file with the look before. Returns None for what is no file of an allowed type."""
+        if path.suffix.lower() not in self._allowed_exts:
+            return None
+        last = before.get(str(path))
         try:
-            if path.suffix.lower() not in self._allowed_exts or not path.is_file():
-                return
-            mtime = path.stat().st_mtime
-            key = (directory_key, str(path))
-            last_mtime = self._seen_paths.get(key)
-            if mtime == last_mtime:  # An older time is a change too, for example a file from a backup.
-                return
-            if not wait_for_file_ready(
-                path=path,
-                stable_window_sec=self._stable_window_sec,
-                max_wait_sec=self._max_wait_sec,
-            ):
-                return
+            state = _state_of(path)
+        except FileNotFoundError:  # Taken away since the directory was listed.
+            return None
+        except OSError as error:
+            sight = last or _Sight(FileState(-1, -1), time.monotonic(), is_done=False)
+            self._report(path, sight, error)
+            return sight
+        if state is None:
+            return None
+        if last is not None and last.state == state:  # An older time is a change too, such as a file from a backup.
+            return last
+        is_done = self._memory.knows_file(directory_key, str(path.absolute()), state)
+        return _Sight(state, time.monotonic(), is_done)
+
+    def _read(self, path: Path, sight: _Sight) -> _NewFile | None:
+        """Read a file that is not processed yet and stands still. Returns None if there is nothing to do or not yet."""
+        if sight.is_done:
+            return None
+        if time.monotonic() - sight.since < self._stable_window_sec:
+            self._is_settling = True
+            return None
+        try:
+            content = self._compute_file_hash(path)
+            if _state_of(path) != sight.state:  # It grew meanwhile. The next look sees its new size.
+                return None
             fingerprint = compute_fingerprint(path)
-            file_hash = self._compute_file_hash(path)
         except OSError as error:  # Deleted, moved or locked by whoever put it there.
+            self._report(path, sight, error)
+            return None
+        return _NewFile(path, sight, fingerprint, content)
+
+    def _report(self, path: Path, sight: _Sight, error: OSError) -> None:
+        if not sight.is_reported:  # Once, and not with every look.
+            sight.is_reported = True
             logger.warning("Could not read %s, trying again: %s", path, error)
-            return
 
-        if self._dedup.seen_recently(fingerprint):
-            self._files_skipped += 1
-        elif not self._publish(directory_key, path, fingerprint, file_hash):
-            self._dedup.forget(fingerprint)
+    def _finish(self, directory_key: str, new: list[_NewFile], copies: list[_NewFile]) -> None:
+        """Publish the new files. Remember those Kafka confirmed, and the copies of what was processed before."""
+        done = [*self._publish(directory_key, new), *copies]
+        if not done:
             return
-        self._seen_paths[key] = mtime
+        self._files_skipped += len(copies)
+        self._memory.remember(directory_key, [file.known() for file in done])
+        for file in done:
+            file.sight.is_done = True
 
-    def _publish(self, directory_key: str, path: Path, fingerprint: str, file_hash: str) -> bool:
-        """Publish the task and wait until Kafka has confirmed it. Returns False if it did not."""
-        task_id = hashlib.sha256(f"{directory_key}|{path.resolve()}|{fingerprint}".encode()).hexdigest()
-        try:
-            with self._producer.track_deliveries() as deliveries:
-                self._producer.publish_job_created(
-                    source_id=directory_key,  # decides the partition
-                    task_id=task_id,
-                    directory_key=directory_key,
-                    path=str(path),
-                    fingerprint=fingerprint,
-                    file_hash=file_hash,
-                )
-            # Ends by itself: the client gives up on a message after its delivery timeout.
-            while not self._producer.wait_delivered(deliveries, timeout=0.5):
-                if self._stop.is_set():
-                    logger.warning("Stopped before Kafka confirmed the task for %s", path)
+    def _publish(self, directory_key: str, files: list[_NewFile]) -> list[_NewFile]:
+        """Publish a task for each file and wait for Kafka. Returns the files whose task is confirmed."""
+        waiting: list[tuple[_NewFile, str, DeliveryBatch]] = []
+        confirmed: list[_NewFile] = []
+        errors: list[Exception] = []
+        for file in files:
+            task_id = _task_id(directory_key, file)
+            try:
+                with self._producer.track_deliveries() as deliveries:
+                    self._producer.publish_job_created(
+                        source_id=directory_key,
+                        task_id=task_id,
+                        directory_key=directory_key,
+                        path=str(file.path),
+                        fingerprint=file.fingerprint,
+                        file_hash=file.content,
+                    )
+            except (DeliveryError, KafkaException, BufferError) as error:
+                errors.append(error)
+                continue
+            waiting.append((file, task_id, deliveries))
+
+        for file, task_id, deliveries in waiting:
+            try:
+                if not self._is_confirmed(deliveries):
+                    continue
+            except (DeliveryError, KafkaException, BufferError) as error:
+                errors.append(error)
+                continue
+            TASKS_CREATED.labels(directory_key=directory_key).inc()
+            self._jobs_published += 1
+            logger.info("Published TASK_CREATED: task_id=%s, path=%s", task_id, file.path)
+            confirmed.append(file)
+
+        if errors:
+            logger.warning(
+                "Kafka did not take %d of %d tasks for %s, trying again: %s",
+                len(errors),
+                len(files),
+                directory_key,
+                errors[0],
+            )
+        elif len(confirmed) < len(files):
+            logger.warning("Stopped before Kafka confirmed %d tasks for %s", len(files) - len(confirmed), directory_key)
+        return confirmed
+
+    def _is_confirmed(self, deliveries: DeliveryBatch) -> bool:
+        """Wait until Kafka has confirmed. Returns False if it did not before the stop ran out of time."""
+        # Ends by itself: the client gives up on a message after its delivery timeout.
+        while not self._producer.wait_delivered(deliveries, timeout=0.5):
+            if self._stop.is_set():
+                self._give_up_at = self._give_up_at or time.monotonic() + _DELIVERY_GRACE_SEC
+                if time.monotonic() >= self._give_up_at:
                     return False
-        except (DeliveryError, KafkaException, BufferError) as error:
-            logger.warning("Kafka did not take the task for %s, trying again: %s", path, error)
-            return False
-        TASKS_CREATED.labels(directory_key=directory_key).inc()
-        self._jobs_published += 1
-        logger.info("Published TASK_CREATED: task_id=%s, path=%s", task_id, path)
         return True
 
     def _compute_file_hash(self, path: Path) -> str:
-        """Compute SHA-256 hash of file contents for audit trail."""
-        sha256 = hashlib.sha256()
+        """Compute SHA-256 hash of file contents."""
         with path.open("rb") as f:
-            for chunk in iter(lambda: f.read(8192), b""):
-                sha256.update(chunk)
-        return sha256.hexdigest()
+            return hashlib.file_digest(f, "sha256").hexdigest()
 
     @property
     def stats(self) -> dict[str, int]:
@@ -203,3 +320,14 @@ class KafkaDirectoryObserver:
             "files_skipped": self._files_skipped,
             "directories_watched": len(self._directories),
         }
+
+
+def _state_of(path: Path) -> FileState | None:
+    """Return size and time of a file, or None for a directory or a device."""
+    found = path.stat()
+    return FileState(found.st_size, found.st_mtime_ns) if stat.S_ISREG(found.st_mode) else None
+
+
+def _task_id(directory_key: str, file: _NewFile) -> str:
+    name = f"{directory_key}|{file.path.resolve()}|{file.fingerprint}"
+    return hashlib.sha256(name.encode("utf-8", "surrogateescape")).hexdigest()  # A path can have any bytes.

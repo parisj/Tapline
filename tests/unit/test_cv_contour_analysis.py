@@ -12,8 +12,8 @@ from src.algorithms.cv.contour_analysis import (
     ContourAnalysisAlgo,
     ContourAnalysisProcessor,
 )
+from src.algorithms.image import ImageError
 from src.domain.evaluation import AggregationType
-from src.domain.results import ProcessorResult
 
 
 def _png(img: np.ndarray) -> bytes:
@@ -41,7 +41,7 @@ class TestContourAnalysisMetadata:
         assert ContourAnalysisProcessor().name == "contour_analysis"
 
     def test_version(self) -> None:
-        assert ContourAnalysisProcessor().version == "1.0.0"
+        assert ContourAnalysisProcessor().version == "2.0.0"
 
     def test_alias_points_to_processor(self) -> None:
         assert ContourAnalysisAlgo is ContourAnalysisProcessor
@@ -91,12 +91,12 @@ class TestContourAnalysisHelpers:
         # A disk approximated as a polygon should be close to 1.0
         assert circ > 0.85
 
-    def test_compute_circularity_with_zero_perimeter_returns_zero(self) -> None:
+    def test_compute_circularity_of_a_single_pixel_does_not_exist(self) -> None:
         proc = ContourAnalysisProcessor()
         proc.initialize({})
         # A single-point contour has zero perimeter
         single_point = np.array([[[10, 10]]], dtype=np.int32)
-        assert proc._compute_circularity(single_point) == 0.0
+        assert proc._compute_circularity(single_point) is None
 
     def test_compute_centroid_returns_floats(self) -> None:
         proc = ContourAnalysisProcessor()
@@ -147,43 +147,35 @@ class TestContourAnalysisHelpers:
 
 
 class TestContourAnalysisRun:
-    def test_invalid_image_bytes_returns_error_metrics(self) -> None:
+    def test_what_is_no_image_fails_the_task(self) -> None:
         proc = ContourAnalysisProcessor()
         proc.initialize({})
-        result = proc.run(b"bogus", {})
-        assert isinstance(result, ProcessorResult)
-        assert result.metrics is not None
-        assert result.metrics["contour_count"].value == 0
-        assert result.metrics["contour_detected"].value is False
-        assert "error" in (result.metrics["contour_count"].meta or {})
+        with pytest.raises(ImageError, match="cannot be decoded"):
+            proc.run(b"bogus", {})
 
-    def test_blank_white_image_yields_full_frame_contour(self) -> None:
-        # Characterisation: OTSU on a uniform white image still returns the
-        # full image frame as a single external contour with RETR_EXTERNAL.
+    def test_blank_white_image_has_no_contour(self) -> None:
         proc = ContourAnalysisProcessor()
         proc.initialize({})
         result = proc.run(_png(_white_image()), {})
         assert result.metrics is not None
-        assert result.metrics["contour_count"].value == 1
-        assert result.metrics["largest_contour_area"].value > 0
+        assert result.metrics["contour_count"].value == 0
+        assert result.metrics["contour_detected"].value is False
 
-    def test_image_with_shapes_detects_at_least_one_contour(self) -> None:
-        # Characterisation: RETR_EXTERNAL + OTSU returns the outer boundary
-        # of the background region rather than each individual dark shape.
-        # We lock in "at least one contour found".
+    def test_image_with_two_dark_shapes_has_two_contours(self) -> None:
         proc = ContourAnalysisProcessor()
         proc.initialize({"detector": {"min_contour_area": 50}})
         result = proc.run(_png(_image_with_shapes()), {})
         assert result.metrics is not None
-        assert result.metrics["contour_count"].value >= 1
-        assert result.metrics["largest_contour_area"].value > 0
-        assert result.metrics["total_contour_area"].value > 0
+        assert result.metrics["contour_count"].value == 2
+        assert result.metrics["largest_contour_area"].value == pytest.approx(81 * 81, abs=8)
+        # The circle has a radius of 40 around the middle of a pixel, so of about 40.4 with that pixel.
+        assert result.metrics["total_contour_area"].value == pytest.approx(81 * 81 + np.pi * 40.2**2, rel=0.01)
         assert result.metrics["contour_detected"].value is True
 
     def test_emits_all_expected_metrics(self) -> None:
         proc = ContourAnalysisProcessor()
         proc.initialize({})
-        result = proc.run(_png(_white_image()), {})
+        result = proc.run(_png(_image_with_shapes()), {})
         assert result.metrics is not None
         expected = {
             "contour_count",
@@ -198,7 +190,7 @@ class TestContourAnalysisRun:
     def test_aggregation_flags(self) -> None:
         proc = ContourAnalysisProcessor()
         proc.initialize({})
-        result = proc.run(_png(_white_image()), {})
+        result = proc.run(_png(_image_with_shapes()), {})
         assert result.metrics is not None
         assert AggregationType.STATS in result.metrics["contour_count"].aggregation
         assert AggregationType.HISTOGRAM in result.metrics["contour_count"].aggregation
@@ -238,7 +230,7 @@ class TestContourAnalysisRun:
         assert artifact.data is not None
         payload = json.loads(artifact.data.decode("utf-8"))
         assert payload["algorithm"] == "contour_analysis"
-        assert payload["version"] == "1.0.0"
+        assert payload["version"] == "2.0.0"
         assert "metrics" in payload
         assert "contours" in payload
         assert isinstance(payload["contours"], list)

@@ -6,7 +6,7 @@ Tests the full data path from event creation through to dashboard visualization:
 3. Metric aggregation
 4. Dashboard API responses
 
-These tests require running infrastructure (docker-compose up -d).
+These tests require running infrastructure (pixi run services).
 """
 
 from __future__ import annotations
@@ -310,10 +310,6 @@ class TestAuditTrailIntegrity:
             for event in events:
                 assert event.content_hash is not None
                 assert len(event.content_hash) == 64
-
-            # Events from same source should form a chain
-            # (Each event's prev_hash should reference the previous event's content_hash)
-            # Note: The exact chain structure depends on source_id partitioning
 
         finally:
             consumer.close()

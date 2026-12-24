@@ -1,14 +1,17 @@
 """Unit tests for event envelope and event types."""
 
+import json
 from datetime import UTC, datetime
+from pathlib import Path
+from typing import ClassVar
 
 import pytest
 
 from src.domain.events import (
     EventEnvelope,
     EventType,
-    compute_chain_hash,
     compute_content_hash,
+    compute_event_hash,
     metric_emitted_payload,
     result_produced_payload,
     task_completed_payload,
@@ -42,25 +45,24 @@ class TestComputeContentHash:
         assert len(hash_val) == 64  # SHA-256 hex
 
 
-class TestComputeChainHash:
-    def test_with_prev_hash(self) -> None:
-        content_hash = "abc123"
-        prev_hash = "def456"
-        chain_hash = compute_chain_hash(content_hash, prev_hash)
-        assert isinstance(chain_hash, str)
-        assert len(chain_hash) == 64
+class TestComputeEventHash:
+    EVENT: ClassVar[dict[str, object]] = {"event_id": "e", "payload": {"a": 1}, "prev_hash": None, "content_hash": "x"}
 
-    def test_without_prev_hash(self) -> None:
-        content_hash = "abc123"
-        chain_hash = compute_chain_hash(content_hash, None)
-        assert isinstance(chain_hash, str)
-        assert len(chain_hash) == 64
+    def test_every_field_counts_but_the_hash_itself(self) -> None:
+        before = compute_event_hash(self.EVENT)
 
-    def test_different_prev_hash_different_result(self) -> None:
-        content_hash = "abc123"
-        hash1 = compute_chain_hash(content_hash, "prev1")
-        hash2 = compute_chain_hash(content_hash, "prev2")
-        assert hash1 != hash2
+        assert compute_event_hash({**self.EVENT, "content_hash": "y"}) == before
+        for name in ("event_id", "payload", "prev_hash", "a_new_field"):
+            assert compute_event_hash({**self.EVENT, name: "other"}) != before
+
+    def test_a_created_event_has_it_also_after_the_way_through_kafka(self) -> None:
+        payload = {"path": Path("/data/x.png"), "values": (1, 2.5, float("nan")), "bins": {10: "a", 9: "b"}, "s": "ä"}
+        event = EventEnvelope.create(EventType.TASK_CREATED, "inbox", payload)
+
+        received = json.loads(event.to_json())
+
+        assert received["hash_version"] == 2
+        assert received["content_hash"] == compute_event_hash(received) == event.content_hash
 
 
 class TestEventEnvelope:
@@ -152,6 +154,13 @@ class TestEventEnvelope:
 
         with pytest.raises(AttributeError):
             event.source_id = "new-source"
+
+    def test_an_event_from_before_keeps_the_version_of_its_hash(self) -> None:
+        data = EventEnvelope.create(EventType.TASK_CREATED, "inbox", {"task_id": "t-1"}).to_dict()
+        del data["hash_version"]
+
+        assert EventEnvelope.from_dict(data).hash_version == 1
+        assert EventEnvelope.from_dict(data).to_dict()["hash_version"] == 1
 
     @pytest.mark.parametrize(
         ("legacy_name", "expected"),

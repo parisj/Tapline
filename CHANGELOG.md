@@ -26,6 +26,56 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A processor has the tabs *Results*, *Settings* and *Code*. *Try it* compares other settings on the newest files before they are saved
 - Metrics stand below their processor, the log is grouped by day and shows changed lines of code, and *Tasks* opens the newest result right away
 
+### Services
+
+- `pixi run services` starts Kafka, SeaweedFS and Prometheus with Docker or Podman, and Grafana on request
+- **SeaweedFS is the storage Tapline ships with**, because MinIO is not maintained any more. An existing MinIO keeps working, and [Operations](docs/operations.md#storage) says how to move
+- One Grafana dashboard with metrics that exist, and alerts for Prometheus. The files for Loki, Promtail and Jaeger are gone, and so are metrics that never counted anything
+- When the pipeline crashes, the runner shows its last output and ends with an error. The aggregation and the collector are started again after pauses that get longer
+- Tracing is off until something receives the traces
+- `SECURITY.md` says how to report a problem. CI runs the integration and end-to-end tests against real services
+
+### Security
+
+- New page *Security*: whether stored files, the history of events and the log of changes are still what was written, checked by their SHA-256 hashes. The same at `GET /api/integrity`, and for Claude as `check_integrity`
+- The events of all tasks are kept in the new bucket `audit`, linked by hashes, so that a changed or missing one is noticed. **Create the bucket if the key of Tapline may not, and let no lifecycle rule delete from it**
+- The log of changes is linked in the same way. Entries from before are counted as not covered. **`dashboard.db` is upgraded, and earlier versions cannot open it any more**
+- Looking at the dashboard needs a sign-in once others can reach it: on another address than this machine, or behind a proxy. `[access] reading` in `dashboard.toml` changes that
+- The dashboard runs on waitress, a server made for production
+
+### Files and tasks
+
+- A file is processed once per folder and content, also after a restart. **The first start after the update processes everything that is still in the folders once more.** A second file with the same content in the same folder is not processed
+- `pixi run reprocess <folder key>` processes a folder again
+- Files are found faster: 1,000 are published in under 5 seconds
+- The files of one folder are shared by all workers. Missing topics are created with the partitions in `kafka.toml`, existing ones are not changed
+- A task can take longer than 5 minutes and runs once
+- A worker reads only files inside the folder of the task, with the content they were found with
+
+### Metrics and storage
+
+- A measurement counts in the minute in which it was taken, also after an outage. How long a window waits for late ones: `windows.allowed_lateness_sec`
+- A crash or a move between processes no longer loses or doubles measurements when several windows are open
+- Metrics are stored under readable keys, and a page reads only what it shows: with 20,000 documents the last hour takes under a second instead of 20
+- **Metrics stored by earlier versions are shown again after `pixi run migrate-storage`**
+- The storage can delete old objects: number of days per bucket in the new section `[retention]` of `minio.toml`. Everything is kept unless you change it. The section `[lifecycle]`, which was never applied, still has no effect
+
+### Processors
+
+- The included processors measured some images wrongly, and are corrected: the direction and number of edges, peaks in a histogram, dark objects on a light ground, noise, and the coverage of YOLO. **Raise `version` in your `routes.toml` as in the shipped one, and check `max_noise`, whose default is now 0.1**
+- A file that is no image fails. Before, it was counted with the value 0. What an image does not have, such as the size of a blob when there is none, is left out
+- Settings that contradict each other are refused, at the start and in the dashboard
+
+### Settings without effect
+
+- Removed from the shipped files, and ignored in yours: `queue_maxsize`, `max_wait_sec` and `[evaluation]` in `pipeline.toml`, `max_object_size` in `minio.toml`, `[schema_registry]` in `kafka.toml`, and all of `flink.toml` but the length and lateness of a window, the consumer group and the address of Kafka
+- The packages `src.evaluation` and `src.query` and the PyFlink jobs, which nothing used, are gone
+
+### Flink (experimental)
+
+- Flink aggregates completely or not at all: when its job does not run, the pipeline changes to its own aggregation, and it stops when nobody can say
+- The job takes topics, window and security from the configuration. `pixi run run-flink-job` ends with an error unless the job runs
+
 ### Editing, users and the log
 
 - Settings of processors and of the pipeline can be changed in the dashboard, with a sign-in. Comments in the files stay, wrong values are refused, and nobody overwrites someone else's change

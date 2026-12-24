@@ -24,21 +24,16 @@ def test_load_runtime_config_success_minimal_valid(tmp_path: Path) -> None:
         tmp_path,
         """
         [ingest]
-        queue_maxsize = 100
         poll_interval_sec = 0.25
         allowed_image_exts = [".png", " .jpg ", ""]
 
         [readiness]
         stable_window_sec = 2.0
-        max_wait_sec = 30
 
         [workers]
         max_workers = "auto"
         auto_divisor = 2
         min_workers = 2
-
-        [evaluation]
-        interval_sec = 10
 
         [directories]
         inbox = "/tmp/inbox"
@@ -51,12 +46,9 @@ def test_load_runtime_config_success_minimal_valid(tmp_path: Path) -> None:
     cfg = load_runtime_config(path)
 
     assert isinstance(cfg, RuntimeConfig)
-    assert cfg.ingest_queue_maxsize == 100
     assert cfg.ingest_poll_interval_sec == pytest.approx(0.25)
     assert cfg.allowed_image_exts == [".png", ".jpg"]  # stripped + empty removed
     assert cfg.readiness_stable_window_sec == pytest.approx(2.0)
-    assert cfg.readiness_max_wait_sec == pytest.approx(30.0)
-    assert cfg.evaluation_interval_sec == pytest.approx(10.0)
 
     # directories: only non-empty strings, converted to Path (note: value isn't stripped in code)
     assert "inbox" in cfg.directories
@@ -69,15 +61,11 @@ def test_load_runtime_config_requires_each_top_level_table(tmp_path: Path) -> No
         tmp_path,
         """
         [ingest]
-        queue_maxsize = 1
         poll_interval_sec = 1
         allowed_image_exts = [".png"]
 
         [workers]
         max_workers = 2
-
-        [evaluation]
-        interval_sec = 1
 
         [directories]
         inbox = "/tmp/inbox"
@@ -93,15 +81,6 @@ def test_load_runtime_config_requires_each_top_level_table(tmp_path: Path) -> No
     [
         (
             """
-            queue_maxsize = "100"
-            poll_interval_sec = 0.1
-            allowed_image_exts = [".png"]
-            """,
-            "queue_maxsize must be an integer",
-        ),
-        (
-            """
-            queue_maxsize = 100
             poll_interval_sec = "0.1"
             allowed_image_exts = [".png"]
             """,
@@ -109,7 +88,6 @@ def test_load_runtime_config_requires_each_top_level_table(tmp_path: Path) -> No
         ),
         (
             """
-            queue_maxsize = 100
             poll_interval_sec = 0.1
             allowed_image_exts = ".png"
             """,
@@ -117,7 +95,6 @@ def test_load_runtime_config_requires_each_top_level_table(tmp_path: Path) -> No
         ),
         (
             """
-            queue_maxsize = 100
             poll_interval_sec = 0.1
             allowed_image_exts = [1, 2]
             """,
@@ -125,17 +102,9 @@ def test_load_runtime_config_requires_each_top_level_table(tmp_path: Path) -> No
         ),
         (
             """
-            queue_maxsize = 100
             allowed_image_exts = [".png"]
             """,
             "poll_interval_sec must be a number",
-        ),
-        (
-            """
-            poll_interval_sec = 0.1
-            allowed_image_exts = [".png"]
-            """,
-            "queue_maxsize must be an integer",
         ),
     ],
 )
@@ -152,13 +121,9 @@ def test_load_runtime_config_validates_ingest_fields(
 
         [readiness]
         stable_window_sec = 1
-        max_wait_sec = 10
 
         [workers]
         max_workers = 2
-
-        [evaluation]
-        interval_sec = 5
 
         [directories]
         inbox = "/tmp/inbox"
@@ -175,28 +140,13 @@ def test_load_runtime_config_validates_ingest_fields(
         (
             """
             stable_window_sec = "1"
-            max_wait_sec = 10
             """,
             "stable_window_sec must be a number",
         ),
         (
             """
-            stable_window_sec = 1
-            max_wait_sec = "10"
-            """,
-            "max_wait_sec must be a number",
-        ),
-        (
-            """
-            max_wait_sec = 10
             """,
             "stable_window_sec must be a number",
-        ),
-        (
-            """
-            stable_window_sec = 1
-            """,
-            "max_wait_sec must be a number",
         ),
     ],
 )
@@ -209,7 +159,6 @@ def test_load_runtime_config_validates_readiness_fields(
         tmp_path,
         f"""
         [ingest]
-        queue_maxsize = 10
         poll_interval_sec = 0.1
         allowed_image_exts = [".png"]
 
@@ -218,9 +167,6 @@ def test_load_runtime_config_validates_readiness_fields(
 
         [workers]
         max_workers = 2
-
-        [evaluation]
-        interval_sec = 5
 
         [directories]
         inbox = "/tmp/inbox"
@@ -231,52 +177,19 @@ def test_load_runtime_config_validates_readiness_fields(
         load_runtime_config(path)
 
 
-def test_load_runtime_config_validates_evaluation_interval(tmp_path: Path) -> None:
-    path = _write_toml(
-        tmp_path,
-        """
-        [ingest]
-        queue_maxsize = 10
-        poll_interval_sec = 0.1
-        allowed_image_exts = [".png"]
-
-        [readiness]
-        stable_window_sec = 1
-        max_wait_sec = 10
-
-        [workers]
-        max_workers = 2
-
-        [evaluation]
-        interval_sec = "nope"
-
-        [directories]
-        inbox = "/tmp/inbox"
-        """,
-    )
-
-    with pytest.raises(ConfigError, match=r"interval_sec must be a number"):
-        load_runtime_config(path)
-
-
 def test_load_runtime_config_directories_must_have_at_least_one_valid_mapping(tmp_path: Path) -> None:
     path = _write_toml(
         tmp_path,
         """
         [ingest]
-        queue_maxsize = 10
         poll_interval_sec = 0.1
         allowed_image_exts = [".png"]
 
         [readiness]
         stable_window_sec = 1
-        max_wait_sec = 10
 
         [workers]
         max_workers = 2
-
-        [evaluation]
-        interval_sec = 5
 
         [directories]
         empty = ""
@@ -319,3 +232,30 @@ def test_parse_workers_max_auto_divisor_guardrails(monkeypatch) -> None:
 def test_parse_workers_max_rejects_invalid_string() -> None:
     with pytest.raises(ConfigError, match=r"workers\.max_workers must be 'auto' or an integer"):
         _parse_workers_max({"max_workers": "four"})
+
+
+def test_settings_of_an_earlier_version_are_ignored(tmp_path: Path) -> None:
+    path = _write_toml(
+        tmp_path,
+        """
+        [ingest]
+        queue_maxsize = 10000
+        poll_interval_sec = 1
+        allowed_image_exts = [".png"]
+
+        [readiness]
+        stable_window_sec = 1
+        max_wait_sec = 0.3
+
+        [workers]
+        max_workers = 2
+
+        [evaluation]
+        interval_sec = 10.0
+
+        [directories]
+        inbox = "/tmp/inbox"
+        """,
+    )
+
+    assert load_runtime_config(path).workers_max == 2

@@ -22,13 +22,13 @@ ProcessorFactory = Callable[[], "Processor"]
 # (name, version): "module:class". A module is imported when its processor is used, so an unused one costs nothing.
 PROCESSORS = {
     ("analysis_probe", "1.0.0"): "src.algorithms.cv.analysis_probe:AnalysisProbeProcessor",
-    ("blob_detection", "1.0.0"): "src.algorithms.cv.blob_detection:BlobDetectionProcessor",
-    ("contour_analysis", "1.0.0"): "src.algorithms.cv.contour_analysis:ContourAnalysisProcessor",
-    ("edge_detection", "1.0.0"): "src.algorithms.cv.edge_detection:EdgeDetectionProcessor",
-    ("histogram_analysis", "1.0.0"): "src.algorithms.cv.histogram_analysis:HistogramAnalysisProcessor",
-    ("image_quality", "1.0.0"): "src.algorithms.cv.image_quality:ImageQualityProcessor",
+    ("blob_detection", "1.1.0"): "src.algorithms.cv.blob_detection:BlobDetectionProcessor",
+    ("contour_analysis", "2.0.0"): "src.algorithms.cv.contour_analysis:ContourAnalysisProcessor",
+    ("edge_detection", "2.0.0"): "src.algorithms.cv.edge_detection:EdgeDetectionProcessor",
+    ("histogram_analysis", "2.0.0"): "src.algorithms.cv.histogram_analysis:HistogramAnalysisProcessor",
+    ("image_quality", "2.0.0"): "src.algorithms.cv.image_quality:ImageQualityProcessor",
     ("model_inference", "0.1.0"): "src.algorithms.models.inference:ModelInferenceProcessor",
-    ("model_yolo_segmentation", "1.0.0"): "src.algorithms.models.yolo_segmentation:YoloSegmentationProcessor",
+    ("model_yolo_segmentation", "1.1.0"): "src.algorithms.models.yolo_segmentation:YoloSegmentationProcessor",
 }
 
 

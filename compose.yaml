@@ -1,0 +1,129 @@
+# The services Tapline needs, for one machine with Linux: Kafka, SeaweedFS and Prometheus.
+#
+#   pixi run services                            start them and wait until they work
+#   pixi run services --profile observability    also Grafana, with the dashboard of Tapline
+#   pixi run services-down                       stop them; the data stays in the volumes
+#
+# The pipeline and the dashboard run outside, with pixi. Every port is open to this machine only.
+# Images are named with their registry, because Podman does not guess it.
+# Passwords come from .env, see .env.example. Compose does not start anything while one is missing.
+
+name: tapline
+
+services:
+  kafka:
+    image: docker.io/apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
+    restart: unless-stopped
+    stop_grace_period: 30s
+    ports:
+      - "127.0.0.1:9092:9092"
+    environment:
+      # One node that is broker and controller. Setting any of these replaces the whole default configuration.
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://127.0.0.1:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://127.0.0.1:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@127.0.0.1:9093
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      # Topics are created on first use. A folder stays on one partition, so this many folders can be worked on at once.
+      KAFKA_NUM_PARTITIONS: "8"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+    volumes:
+      - kafka:/var/lib/kafka/data
+    healthcheck:
+      # Kafka opens this port last, when it takes requests. Its own programs would start Java for every check.
+      test: ["CMD", "nc", "-z", "127.0.0.1", "9092"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
+  seaweedfs:
+    # The storage, which speaks S3. Master, volume server, filer and S3 gateway in one process.
+    image: docker.io/chrislusf/seaweedfs:4.59@sha256:99e4fa17c0e5e449e75faa67957a6216b4c342f9c5ab868474c25d5f028c3aef
+    restart: unless-stopped
+    stop_grace_period: 30s
+    init: true
+    ports:
+      # Never publish another one: only the S3 port asks for a key.
+      - "127.0.0.1:9000:8333"
+    environment:
+      # The only user. In the environment, because a flag or a file would show the keys or leave them behind.
+      AWS_ACCESS_KEY_ID: ${MINIO_ACCESS_KEY:?Set MINIO_ACCESS_KEY in .env, see .env.example}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_SECRET_KEY:?Set MINIO_SECRET_KEY in .env, see .env.example}
+    entrypoint: ["/bin/sh", "-c"]
+    # First, in the background: have every object written to the disk before it is confirmed. SeaweedFS does not do so by
+    # itself, and Tapline counts a file as done once its results are confirmed. The setting is kept with the data; the
+    # service counts as healthy only when it can be read back.
+    # Then the server. ip.bind closes all ports but those of S3 to other containers and to this machine. volume.max=0:
+    # as many volumes as fit on the disk. With the default of 10, writes to new buckets fail once these are used up.
+    command:
+      - |
+        rm -f /tmp/durable
+        shell() { weed shell -master=127.0.0.1:9333 -filer=127.0.0.1:8888 2>/dev/null; }
+        (until echo 'fs.configure -locationPrefix=/buckets/ -fsync -apply' | shell >/dev/null
+        echo 'fs.configure' | shell | grep -q '"fsync": *true'; do sleep 1; done; touch /tmp/durable) &
+        exec /entrypoint.sh server -ip=127.0.0.1 -ip.bind=127.0.0.1 -master.telemetry=false \
+          -master.electionTimeout=1s -master.volumeSizeLimitMB=64 -volume.max=0 -volume.preStopSeconds=1 -filer -s3 \
+          -s3.ip.bind=0.0.0.0 -s3.port=8333 -s3.port.iceberg=0 -s3.port.lance=0
+    volumes:
+      - seaweedfs:/data
+    healthcheck:
+      test: ["CMD", "sh", "-c", "test -e /tmp/durable && wget -q --spider http://127.0.0.1:8333/readyz"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
+  prometheus:
+    image: docker.io/prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+    restart: unless-stopped
+    # In the network of the host, because it reads the pipeline there. A bridge to the host has another address in
+    # Docker than in Podman, and firewalls often block it.
+    network_mode: host
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --web.listen-address=127.0.0.1:9091
+    volumes:
+      # z: lets the container read the files where SELinux is on. It has no effect elsewhere.
+      - ./observability:/etc/prometheus:ro,z
+      - prometheus:/prometheus
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--spider", "http://127.0.0.1:9091/-/ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  grafana:
+    profiles: ["observability"]
+    image: docker.io/grafana/grafana:13.4.1@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7
+    restart: unless-stopped
+    network_mode: host # Prometheus listens there
+    environment:
+      GF_SERVER_HTTP_ADDR: 127.0.0.1
+      GF_SECURITY_ADMIN_USER: admin
+      # Compose checks this also when Grafana is not started. Without the check, Grafana would start with "admin".
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?Set GRAFANA_PASSWORD in .env, see .env.example}
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro,z
+      - ./observability/grafana/dashboards:/etc/grafana/dashboards:ro,z
+      - grafana:/var/lib/grafana
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--spider", "http://127.0.0.1:3000/api/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
+volumes:
+  kafka:
+  seaweedfs:
+  prometheus:
+  grafana:

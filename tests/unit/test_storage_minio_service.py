@@ -5,7 +5,6 @@ so no live MinIO connection is required. Tests cover:
 
 - Bucket existence checks and creation on initialisation
 - Content-addressed store path including dedup short-circuit
-- Hash-checked store via store_with_hash
 - Retrieve / retrieve_by_hash / retrieve_by_key (including S3Error mapping)
 - Existence and metadata helpers
 - iter_objects / list_objects pagination semantics
@@ -41,8 +40,8 @@ class MockMinioConfig:
     bucket_inputs: str = "inputs"
     bucket_aggregates: str = "aggregates"
     bucket_metric_values: str = "metric-values"
+    bucket_audit: str = "audit"
     path_prefix_length: int = 4
-    max_object_size: int = 104857600
     max_retries: int = 3
     retry_delay_sec: float = 0.0  # 0 keeps retry tests fast
     artifacts_retention_days: int = 0
@@ -97,16 +96,16 @@ class TestInitAndBucketEnsure:
     def test_init_does_not_make_existing_buckets(self) -> None:
         _, client = _build_service(bucket_exists=True)
 
-        # All four buckets exist, so make_bucket must not be called.
+        # All five buckets exist, so make_bucket must not be called.
         assert client.make_bucket.call_count == 0
         # Existence was probed once per configured bucket.
-        assert client.bucket_exists.call_count == 4
+        assert client.bucket_exists.call_count == 5
 
     def test_init_creates_missing_buckets(self) -> None:
         _, client = _build_service(bucket_exists=False)
 
         created = {call.args[0] for call in client.make_bucket.call_args_list}
-        assert created == {"artifacts", "inputs", "aggregates", "metric-values"}
+        assert created == {"artifacts", "inputs", "aggregates", "metric-values", "audit"}
 
     def test_buckets_property_returns_named_mapping(self) -> None:
         service, _ = _build_service()
@@ -116,6 +115,7 @@ class TestInitAndBucketEnsure:
             "inputs": "inputs",
             "aggregates": "aggregates",
             "metric-values": "metric-values",
+            "audit": "audit",
         }
 
 
@@ -157,41 +157,6 @@ class TestStore:
         assert client.put_object.call_count == 0
         assert ref.bucket == "artifacts"
         assert ref.size == len(b"hello world")
-
-
-class TestStoreWithHash:
-    def test_rejects_hash_mismatch(self) -> None:
-        service, _ = _build_service()
-
-        with pytest.raises(ValueError, match="Hash mismatch"):
-            service.store_with_hash(b"data", content_hash="bad", bucket="artifacts")
-
-    def test_uses_provided_hash_when_matching(self) -> None:
-        import hashlib
-
-        service, client = _build_service()
-        client.stat_object.side_effect = _make_s3_error("NoSuchKey")
-        data = b"matched"
-        ch = hashlib.sha256(data).hexdigest()
-
-        ref = service.store_with_hash(data, content_hash=ch, bucket="inputs")
-
-        assert ref.content_hash == ch
-        assert ref.bucket == "inputs"
-        assert client.put_object.call_count == 1
-
-    def test_dedup_path_skips_put(self) -> None:
-        import hashlib
-
-        service, client = _build_service()
-        client.stat_object.return_value = MagicMock()
-        data = b"already-stored"
-        ch = hashlib.sha256(data).hexdigest()
-
-        ref = service.store_with_hash(data, content_hash=ch, bucket="artifacts")
-
-        assert ref.content_hash == ch
-        assert client.put_object.call_count == 0
 
 
 class TestRetrieve:
@@ -277,20 +242,6 @@ class TestExistsAndInfo:
         with pytest.raises(S3Error):
             service.exists("artifacts", "abc123")
 
-    def test_exists_ref(self) -> None:
-        service, client = _build_service()
-        client.stat_object.return_value = MagicMock()
-        ref = ArtifactRef(
-            content_hash="h",
-            bucket="artifacts",
-            key="k",
-            size=1,
-            stored_at=datetime.now(),
-        )
-
-        assert service.exists_ref(ref) is True
-        client.stat_object.assert_called_with("artifacts", "k")
-
     def test_get_object_info_returns_metadata(self) -> None:
         service, client = _build_service()
         stat = MagicMock(
@@ -372,6 +323,27 @@ class TestListing:
         client.list_objects.assert_called_once()
         assert client.list_objects.call_args.kwargs["prefix"] == "ab/"
         assert client.list_objects.call_args.kwargs["recursive"] is True
+
+    def test_metadata_are_listed_on_request_with_names_in_lower_case(self) -> None:
+        service, client = _build_service()
+        listed = MagicMock(object_name="k", metadata={"X-Amz-Meta-Facts": "{}", "content-type": "a/b"})
+        client.list_objects.return_value = iter([listed, MagicMock(object_name="l", metadata=None)])
+
+        first, second = service.iter_objects("aggregates", "p/", start_after="p/2026", with_metadata=True)
+
+        assert first["metadata"] == {"x-amz-meta-facts": "{}", "content-type": "a/b"}
+        assert second["metadata"] == {}
+        assert client.list_objects.call_args.kwargs["start_after"] == "p/2026"
+        assert client.list_objects.call_args.kwargs["include_user_meta"] is True
+
+    def test_folders_are_listed_without_what_is_below(self) -> None:
+        service, client = _build_service()
+        client.list_objects.return_value = iter(
+            [MagicMock(object_name="p/1.0/", is_dir=True), MagicMock(object_name="p/file", is_dir=False)]
+        )
+
+        assert service.list_folders("aggregates", "p/") == ["1.0"]
+        assert client.list_objects.call_args.kwargs["recursive"] is False
 
 
 class TestDelete:

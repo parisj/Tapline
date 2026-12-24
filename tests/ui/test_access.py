@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from urllib.parse import quote
 
 import pytest
@@ -11,6 +12,10 @@ pytest.importorskip("playwright")
 
 from playwright.sync_api import Page, expect
 
+from src.access.accounts import COMMAND_LINE, Role
+from src.visualization import api_server
+from src.visualization.reading import SIGN_IN_KEY
+from src.visualization.routes.access import ACCESS_KEY
 from tests.ui.test_dashboard import answer_with
 from tools.demo import PASSWORD
 
@@ -28,6 +33,13 @@ def sign_in(page: Page, name: str, password: str = PASSWORD) -> None:
 
 def go(page: Page, address: str) -> None:
     page.evaluate("(address) => { location.hash = address; }", address)
+
+
+def leave_form(page: Page, move: Callable[[], object]) -> None:
+    """Go to another address that shows a form as well, and wait until it is the new one."""
+    page.locator("form").evaluate("(form) => form.setAttribute('data-before', '')")
+    move()
+    expect(page.locator("form[data-before]")).to_have_count(0)
 
 
 @pytest.fixture
@@ -415,3 +427,139 @@ def test_a_client_shows_how_to_let_tapline_in_and_whether_it_works(signed_in, wi
     page.get_by_role("button", name="Check the connection").click()
     expect(page.get_by_text("line_pc does not know the key of Tapline")).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth") <= width
+
+
+@pytest.fixture
+def open_closed(open_page, monkeypatch):
+    """Return open_closed(address): a dashboard that shows nothing without a sign-in."""
+
+    def open_(address: str, prepare: Callable[[Page], None] = lambda _page: None) -> Page:
+        def close(page: Page) -> None:
+            prepare(page)
+            monkeypatch.setitem(api_server.app.extensions, SIGN_IN_KEY, value=True)
+
+        return open_page(address, prepare=close)
+
+    return open_
+
+
+@pytest.mark.parametrize("address", ["#/tasks?processor=blob_detection", "#/metrics", "#/system", SETTINGS])
+def test_a_stranger_is_led_to_the_sign_in_and_back_to_where_they_were(open_closed, address: str) -> None:
+    page = open_closed(address)
+    expect(page.locator(".entry h1")).to_have_text("Sign in")
+    expect(page.get_by_text("Look around")).to_have_count(0)
+    expect(page.locator(".side")).to_be_hidden()
+
+    sign_in(page, "viewer")
+
+    expect(page.locator(".entry")).to_have_count(0)
+    assert page.url.split("#")[1].startswith(address[1:])
+    expect(page.locator("#health")).to_have_text("All services up")
+    expect(page.locator("#sources a")).to_have_count(5)
+    expect(page.get_by_text("unknown:")).to_have_count(0)
+
+
+def test_signing_out_closes_a_dashboard_that_needs_a_user(open_closed) -> None:
+    page = open_closed("#/account")
+    sign_in(page, "viewer")
+    expect(page.locator("h1")).to_have_text("Overview")
+    expect(page.locator("#account")).to_contain_text("viewer")
+
+    go(page, "#/account")
+    page.get_by_role("button", name="Sign out").click()
+    expect(page.locator(".entry h1")).to_have_text("Sign in")
+    leave_form(page, page.go_back)
+
+    expect(page.locator(".entry h1")).to_have_text("Sign in")
+    sign_in(page, "viewer")
+    expect(page.locator("h1")).to_have_text("Overview")
+
+
+def test_a_late_answer_from_before_the_sign_in_does_not_lead_back_to_it(open_closed) -> None:
+    held = []
+
+    def hold_one(route) -> None:
+        if held or route.request.method != "GET" or not holding:
+            route.fallback()
+        else:
+            held.append((route, route.fetch()))  # nobody is signed in, says the server at this moment
+
+    holding = []
+    page = open_closed(
+        "#/metrics", prepare=lambda page: (page.clock.install(), page.route("**/api/session*", hold_one))
+    )
+    holding.append(True)
+    with page.expect_request("**/api/session*"):
+        page.clock.run_for(30_500)
+    page.wait_for_timeout(100)
+    sign_in(page, "viewer")
+    expect(page.locator("h1")).to_have_text("Metrics")
+    expect(page.locator("#account")).to_contain_text("viewer")
+
+    [(route, response)] = held
+    route.fulfill(response=response)
+    page.wait_for_timeout(300)
+
+    expect(page.locator("h1")).to_have_text("Metrics")
+    expect(page.locator("#account")).to_contain_text("viewer")
+
+
+def test_a_session_that_ended_leads_to_the_sign_in(open_closed) -> None:
+    page = open_closed("#/tasks")
+    sign_in(page, "viewer")
+    expect(page.locator("h1")).to_have_text("Tasks")
+    # Everything has arrived. Otherwise what is still asked for would lead to the sign-in before the click.
+    expect(page.locator("#sources a")).to_have_count(5)
+    expect(page.locator("#health")).to_have_text("All services up")
+    expect(page.locator(".detail img")).to_be_visible()
+    page.context.clear_cookies()
+
+    page.locator(".pages").get_by_role("link", name="Metrics").click()
+
+    expect(page.locator(".entry h1")).to_have_text("Sign in")
+    sign_in(page, "viewer")
+    expect(page.locator("h1")).to_have_text("Metrics")
+
+
+def test_a_session_that_ended_does_not_empty_a_form(open_closed) -> None:
+    page = open_closed(EDIT, prepare=lambda page: page.clock.install())
+    sign_in(page, "editor")
+    page.get_by_label("detector.min_area").fill("250")
+    page.context.clear_cookies()
+    page.clock.run_for(65_000)  # it asks again who is signed in
+
+    page.get_by_role("button", name="Save").click()
+
+    expect(page.get_by_text("Sign in first")).to_be_visible()
+    expect(page.get_by_label("detector.min_area")).to_have_value("250")
+
+
+def test_a_first_password_comes_before_looking(open_closed) -> None:
+    page = open_closed("#/metrics")
+    access = api_server.app.extensions[ACCESS_KEY]
+    first = access.accounts.create("eve", Role.VIEWER, actor=COMMAND_LINE)
+    sign_in(page, "eve", first)
+    expect(page.locator("h1")).to_have_text("Choose a password")
+    leave_form(page, lambda: go(page, "#/overview"))
+    expect(page.locator("h1")).to_have_text("Choose a password")
+
+    page.get_by_label("Current password").fill(first)
+    page.get_by_role("textbox", name="New password", exact=True).fill("another long password")
+    page.get_by_label("New password again").fill("another long password")
+    page.get_by_role("button", name="Save the password").click()
+
+    expect(page.locator("h1")).to_have_text("Overview")
+    expect(page.locator("#account")).to_have_text("eveViewer")
+
+
+@pytest.mark.parametrize("closed", [True, False])
+def test_the_page_security_says_who_can_look(open_page, monkeypatch, closed: bool) -> None:
+    page = open_page(
+        "#/account", prepare=lambda _page: monkeypatch.setitem(api_server.app.extensions, SIGN_IN_KEY, value=closed)
+    )
+    sign_in(page, "admin")
+    expect(page.locator("#account")).to_contain_text("admin")
+
+    go(page, "#/security")
+
+    expect(page.locator(".access")).to_have_text("Only users can look" if closed else "Everybody can look")

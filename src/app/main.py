@@ -10,6 +10,7 @@ import threading
 import time
 from pathlib import Path
 
+from confluent_kafka import KafkaException
 from dotenv import load_dotenv
 
 from src.access.store import data_directory
@@ -20,8 +21,9 @@ from src.clients.fetch import ClientFetcher
 from src.config.loader import RuntimeConfig, load_runtime_config
 from src.dispatch.dispatcher import Dispatcher
 from src.dispatch.routes import RoutesConfigError, build_dispatch_plans, load_routes_toml
-from src.ingest.dedup import DedupCache
 from src.ingest.kafka_observer import KafkaDirectoryObserver
+from src.ingest.memory import FILE as MEMORY_FILE
+from src.ingest.memory import IngestMemory
 from src.observability.config import ObservabilityConfig, load_observability_config
 from src.observability.metrics import (
     PIPELINE_UP,
@@ -34,12 +36,18 @@ from src.observability.tracing import configure_tracing, shutdown_tracing
 from src.setup.review import SetupError, fingerprint, require_valid
 from src.storage.config import load_minio_config
 from src.storage.minio_service import MinioStorageService
+from src.storage.retention import apply_retention
 from src.streaming.config import load_kafka_config
 from src.streaming.producer import EventProducer
+from src.streaming.topics import create_missing_topics
 from src.utils.logging import configure_logging, get_logger
 from src.workers.kafka_pool import KafkaWorkerPool
 
 logger = get_logger("pipeline.app.main")
+
+# How long a stop waits for the search for files, so that it can remember what it has published
+_OBSERVER_STOP_TIMEOUT_SEC = 6.0
+_KAFKA_RETRY_SEC = 2.0
 
 # Version
 __version__ = "0.1.0"
@@ -53,6 +61,7 @@ def build_app(
     minio_config = load_minio_config(Path("src/config/minio.toml"))
 
     storage = MinioStorageService(minio_config)
+    apply_retention(storage, minio_config)
     producer = EventProducer(kafka_config)
 
     registry = build_default_registry()
@@ -69,15 +78,12 @@ def build_app(
     plans = build_dispatch_plans(loaded_routes, registry=registry)
     dispatcher = Dispatcher(routes=plans)
 
-    dedup = DedupCache(ttl_sec=3600.0)
-
     observer = KafkaDirectoryObserver(
         directories=cfg.directories,
         producer=producer,
-        dedup=dedup,
+        memory=IngestMemory(data_directory() / MEMORY_FILE),
         poll_interval_sec=cfg.ingest_poll_interval_sec,
         allowed_exts=set(cfg.allowed_image_exts),
-        max_wait_sec=cfg.readiness_max_wait_sec,
         stable_window_sec=cfg.readiness_stable_window_sec,
     )
 
@@ -86,6 +92,7 @@ def build_app(
         dispatcher=dispatcher,
         storage=storage,
         producer=producer,
+        directories=cfg.directories,
         max_workers=cfg.workers_max,
         commit_batch_size=cfg.commit_batch_size,
         io_workers=cfg.io_workers,
@@ -93,6 +100,26 @@ def build_app(
     )
 
     return observer, worker_pool, producer, storage
+
+
+def _topics_are_there(workers: int, stop: threading.Event) -> bool:
+    """Wait for Kafka and create what is missing. Returns False if the pipeline is stopped before Kafka answers.
+
+    Nothing may be published earlier, because that would create a topic with the default number of partitions.
+    """
+    config = load_kafka_config(Path("src/config/kafka.toml"))
+    is_reported = False
+    while not stop.is_set():
+        try:
+            create_missing_topics(config, workers)
+        except KafkaException as error:
+            if not is_reported:
+                logger.warning("Kafka does not answer at %s, waiting for it: %s", config.bootstrap_servers, error)
+                is_reported = True
+            stop.wait(_KAFKA_RETRY_SEC)
+        else:
+            return True
+    return False
 
 
 def run(cfg: RuntimeConfig, obs_config: ObservabilityConfig) -> None:
@@ -119,12 +146,13 @@ def run(cfg: RuntimeConfig, obs_config: ObservabilityConfig) -> None:
         PIPELINE_UP.set(1)
         WORKER_POOL_SIZE.set(cfg.workers_max)
 
-        worker_pool.start()
-        time.sleep(0.5)  # Allow consumer group stabilization
-        fetcher.start()
-        observer.start()
+        if _topics_are_there(cfg.workers_max, stop):
+            worker_pool.start()
+            time.sleep(0.5)  # Allow consumer group stabilization
+            fetcher.start()
+            observer.start()
+            logger.info("Pipeline started. Ctrl+C to stop.")
 
-        logger.info("Pipeline started. Ctrl+C to stop.")
         logger.info(
             "Workers: %d, Directories: %d",
             cfg.workers_max,
@@ -148,6 +176,8 @@ def run(cfg: RuntimeConfig, obs_config: ObservabilityConfig) -> None:
         fetcher.stop()
         observer.stop()
         worker_pool.stop()
+        if not observer.join(_OBSERVER_STOP_TIMEOUT_SEC):
+            logger.warning("The search for files did not stop in time; its last files are published again")
         producer.close()
 
     # A worker can also die while it finishes its last task

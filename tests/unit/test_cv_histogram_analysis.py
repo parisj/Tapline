@@ -12,8 +12,8 @@ from src.algorithms.cv.histogram_analysis import (
     HistogramAnalysisAlgo,
     HistogramAnalysisProcessor,
 )
+from src.algorithms.image import ImageError
 from src.domain.evaluation import AggregationType
-from src.domain.results import ProcessorResult
 
 
 def _png(img: np.ndarray) -> bytes:
@@ -25,9 +25,7 @@ def _png(img: np.ndarray) -> bytes:
 def _bimodal_image(h: int = 200, w: int = 200, seed: int = 42) -> np.ndarray:
     """Two intensity clusters with Gaussian spread -> bimodal histogram.
 
-    The processor's peak detection smooths the histogram with a 9-bin kernel,
-    so isolated single-bin spikes get washed out. We use Gaussian-spread
-    intensity blobs to produce broad peaks that survive smoothing.
+    Broad peaks with noise, as in a photo. Single grey levels are in test_processors_by_hand.py.
     """
     rng = np.random.default_rng(seed)
     img = np.zeros((h, w, 3), dtype=np.uint8)
@@ -48,7 +46,7 @@ class TestHistogramAnalysisMetadata:
         assert HistogramAnalysisProcessor().name == "histogram_analysis"
 
     def test_version(self) -> None:
-        assert HistogramAnalysisProcessor().version == "1.0.0"
+        assert HistogramAnalysisProcessor().version == "2.0.0"
 
     def test_alias_points_to_processor(self) -> None:
         assert HistogramAnalysisAlgo is HistogramAnalysisProcessor
@@ -104,14 +102,12 @@ class TestHistogramAnalysisHelpers:
     def test_count_peaks_returns_int(self) -> None:
         proc = HistogramAnalysisProcessor()
         proc.initialize({})
-        # Use a broad Gaussian-like peak that survives the smoothing kernel
-        # (single-bin spikes get washed out by the 9-bin average filter).
         x = np.arange(256)
         hist = np.exp(-((x - 100) ** 2) / (2 * 15**2))
         hist = hist / hist.sum()
         peaks = proc._count_peaks(hist)
         assert isinstance(peaks, int)
-        assert peaks >= 1
+        assert peaks == 1
 
     def test_count_peaks_zero_for_flat_histogram(self) -> None:
         proc = HistogramAnalysisProcessor()
@@ -184,15 +180,11 @@ class TestHistogramAnalysisHelpers:
 
 
 class TestHistogramAnalysisRun:
-    def test_invalid_image_bytes_returns_error_metrics(self) -> None:
+    def test_what_is_no_image_fails_the_task(self) -> None:
         proc = HistogramAnalysisProcessor()
         proc.initialize({})
-        result = proc.run(b"garbage", {})
-        assert isinstance(result, ProcessorResult)
-        assert result.metrics is not None
-        assert result.metrics["histogram_peaks"].value == 0
-        assert result.metrics["is_bimodal"].value is False
-        assert "error" in (result.metrics["histogram_peaks"].meta or {})
+        with pytest.raises(ImageError, match="cannot be decoded"):
+            proc.run(b"garbage", {})
 
     def test_uniform_image_metrics(self) -> None:
         proc = HistogramAnalysisProcessor()
@@ -200,7 +192,7 @@ class TestHistogramAnalysisRun:
         result = proc.run(_png(_uniform_image()), {})
         assert result.metrics is not None
         # Uniform grayscale of 128 means a single dominant peak
-        assert result.metrics["histogram_peaks"].value >= 0
+        assert result.metrics["histogram_peaks"].value == 1
         assert result.metrics["is_bimodal"].value is False
         # Dynamic range should be tiny for a uniform image
         assert 0.0 <= result.metrics["dynamic_range"].value <= 1.0

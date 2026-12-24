@@ -29,6 +29,7 @@ class TestTaskFields:
             "path",
             "created_at_unix",
             "fingerprint",
+            "file_hash",
         ]
 
     def test_task_field_types(self) -> None:

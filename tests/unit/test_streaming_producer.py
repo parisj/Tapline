@@ -45,7 +45,6 @@ class MockKafkaConfig:
     metrics_partitions: int = 32
     audit_log_partitions: int = 1
     aggregates_partitions: int = 16
-    schema_registry_url: str = "http://localhost:8085"
     security_protocol: str = "PLAINTEXT"
     ssl_ca_location: str | None = None
     ssl_certificate_location: str | None = None
@@ -144,10 +143,6 @@ class TestEventProducerInit:
             assert producer_config["enable.idempotence"] is True
             assert producer_config["security.protocol"] == "PLAINTEXT"
 
-    def test_init_default_chain_tracker(self) -> None:
-        producer, _ = _build_producer()
-        assert producer._chain_tracker is not None
-
 
 class TestPublish:
     def test_publish_serializes_event_to_json_bytes(self) -> None:
@@ -224,18 +219,6 @@ class TestPublish:
 
         client.poll.assert_called()
 
-    def test_publish_updates_chain_tracker(self) -> None:
-        producer, _ = _build_producer()
-        event = EventEnvelope.create(
-            event_type=EventType.TASK_CREATED,
-            source_id="src-1",
-            payload={"task_id": "t-1"},
-        )
-
-        producer.publish("tapline.tasks", event)
-
-        assert producer._chain_tracker.get_prev_hash("src-1") == event.content_hash
-
     def test_publish_after_close_raises(self) -> None:
         producer, client = _build_producer()
         client.flush.return_value = 0  # close calls flush -> int comparison
@@ -280,6 +263,21 @@ class TestPublishWithAudit:
         assert header_dict["source-topic"] == b"tapline.tasks"
         assert header_dict["source-partition-key"] == b"partition-k"
 
+    def test_the_copy_is_the_same_event_and_all_copies_share_one_partition(self) -> None:
+        """Their order there is the order of the log, also when Kafka created the topic with more partitions."""
+        producer, client = _build_producer()
+
+        producer.publish_job_started("src-1", "task-1", "probe", "1.0")
+
+        task, copy = (call.kwargs for call in client.produce.call_args_list)
+        assert copy["value"] == task["value"]
+        assert copy["partition"] == 0
+        assert "partition" not in task
+
+
+def _task_keys(client: MagicMock) -> list[bytes]:
+    return [c.kwargs["key"] for c in client.produce.call_args_list if c.kwargs["topic"] == "tapline.tasks"]
+
 
 class TestConvenienceEvents:
     def test_publish_job_created_writes_to_jobs_topic(self) -> None:
@@ -299,6 +297,30 @@ class TestConvenienceEvents:
         assert client.produce.call_count == 2
         topics = {c.kwargs["topic"] for c in client.produce.call_args_list}
         assert topics == {"tapline.tasks", "tapline.audit"}
+
+    def test_tasks_of_one_folder_are_spread_by_the_content_of_their_file(self) -> None:
+        """AC-TASK-3.1: the key decides the partition, and a partition has one worker. The source stays the folder."""
+        producer, client = _build_producer()
+
+        events = [
+            producer.publish_job_created(
+                source_id="inbox", task_id=content, directory_key="inbox", path="p", fingerprint="f", file_hash=content
+            )
+            for content in ("aa", "bb")
+        ]
+
+        assert _task_keys(client) == [b"aa", b"bb"]
+        assert [event.source_id for event in events] == ["inbox", "inbox"]
+
+    def test_what_happens_to_a_task_stays_in_the_partition_of_the_task(self) -> None:
+        producer, client = _build_producer()
+
+        producer.publish_job_started("inbox", "t", "proc", "1.0", key="aa")
+        producer.publish_job_completed("inbox", "t", "proc", "1.0", 1.0, key="aa")
+        producer.publish_job_failed("inbox", "t", "error", key="aa")
+        producer.publish_job_failed("inbox", "t", "error")
+
+        assert _task_keys(client) == [b"aa", b"aa", b"aa", b"inbox"]
 
     def test_publish_metric_uses_processor_name_as_key(self) -> None:
         producer, client = _build_producer()

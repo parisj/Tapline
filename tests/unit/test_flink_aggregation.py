@@ -9,6 +9,8 @@ import numpy as np
 import pytest
 
 from src.app.flink_aggregation import MetricAggregate, TumblingWindowAggregator
+from src.storage.metric_documents import Metric
+from tests.unit.aggregation_fakes import FakeClock
 
 
 class TestMetricAggregate:
@@ -346,6 +348,14 @@ class TestMetricAggregate:
         assert agg.meta == {"unit": "percent", "source": "validation"}
 
 
+def _flushed(aggregator: TumblingWindowAggregator, storage: MagicMock) -> dict[str, dict[str, Any]]:
+    """Store everything and return the documents by the name of their metric."""
+    aggregator.flush()
+    documents = [json.loads(call.kwargs["data"]) for call in storage.store_with_key.call_args_list]
+    assert len({document["metric_name"] for document in documents}) == len(documents)
+    return {document["metric_name"]: document for document in documents}
+
+
 class TestTumblingWindowAggregator:
     def test_create_aggregator(self) -> None:
         mock_storage = MagicMock()
@@ -355,6 +365,7 @@ class TestTumblingWindowAggregator:
             window_size_sec=60,
             storage=mock_storage,
             producer=mock_producer,
+            clock=FakeClock(),
         )
 
         assert aggregator._window_size_sec == 60
@@ -368,6 +379,7 @@ class TestTumblingWindowAggregator:
             window_size_sec=60,
             storage=mock_storage,
             producer=mock_producer,
+            clock=FakeClock(),
         )
 
         payload = {
@@ -380,8 +392,7 @@ class TestTumblingWindowAggregator:
 
         aggregator.add_metric(payload)
 
-        assert aggregator._window_start is not None
-        assert aggregator._window_end is not None
+        assert not aggregator.is_empty
 
     def test_add_metric_accumulates_values(self) -> None:
         mock_storage = MagicMock()
@@ -391,6 +402,7 @@ class TestTumblingWindowAggregator:
             window_size_sec=60,
             storage=mock_storage,
             producer=mock_producer,
+            clock=FakeClock(),
         )
 
         for i in range(5):
@@ -403,9 +415,9 @@ class TestTumblingWindowAggregator:
             }
             aggregator.add_metric(payload)
 
-        key = ("test_processor", "1.0.0", "accuracy")
-        assert key in aggregator._current_window
-        assert aggregator._current_window[key].count == 5
+        document = _flushed(aggregator, mock_storage)["accuracy"]
+        assert (document["processor_name"], document["processor_version"]) == ("test_processor", "1.0.0")
+        assert document["summary"]["count"] == 5
 
     def test_add_metric_skips_none_values(self) -> None:
         mock_storage = MagicMock()
@@ -415,6 +427,7 @@ class TestTumblingWindowAggregator:
             window_size_sec=60,
             storage=mock_storage,
             producer=mock_producer,
+            clock=FakeClock(),
         )
 
         payload = {
@@ -427,7 +440,7 @@ class TestTumblingWindowAggregator:
 
         aggregator.add_metric(payload)
 
-        assert len(aggregator._current_window) == 0
+        assert aggregator.is_empty
 
     def test_add_metric_handles_boolean_values(self) -> None:
         mock_storage = MagicMock()
@@ -437,6 +450,7 @@ class TestTumblingWindowAggregator:
             window_size_sec=60,
             storage=mock_storage,
             producer=mock_producer,
+            clock=FakeClock(),
         )
 
         aggregator.add_metric(
@@ -458,8 +472,7 @@ class TestTumblingWindowAggregator:
             },
         )
 
-        key = ("test_processor", "1.0.0", "passed")
-        assert aggregator._current_window[key].values == [1, 0]
+        assert _flushed(aggregator, mock_storage)["passed"]["values"] == [1, 0]
 
     def test_add_metric_handles_dict_values(self) -> None:
         mock_storage = MagicMock()
@@ -469,6 +482,7 @@ class TestTumblingWindowAggregator:
             window_size_sec=60,
             storage=mock_storage,
             producer=mock_producer,
+            clock=FakeClock(),
         )
 
         aggregator.add_metric(
@@ -481,18 +495,17 @@ class TestTumblingWindowAggregator:
             },
         )
 
-        key = ("test_processor", "1.0.0", "position")
-        assert aggregator._current_window[key].values == [{"x": 1.0, "y": 2.0}]
+        assert _flushed(aggregator, mock_storage)["position"]["values"] == [{"x": 1.0, "y": 2.0}]
 
     def test_flush_stores_aggregates(self) -> None:
         mock_storage = MagicMock()
-        mock_storage.store.return_value = MagicMock(full_path="aggregates/ab/cd/hash123")
         mock_producer = MagicMock()
 
         aggregator = TumblingWindowAggregator(
             window_size_sec=60,
             storage=mock_storage,
             producer=mock_producer,
+            clock=FakeClock(),
         )
 
         # Add metrics
@@ -511,7 +524,7 @@ class TestTumblingWindowAggregator:
         aggregator.flush()
 
         # Verify storage was called
-        mock_storage.store.assert_called_once()
+        mock_storage.store_with_key.assert_called_once()
         mock_producer.publish_aggregate_produced.assert_called_once()
         assert aggregator.aggregates_produced == 1
 
@@ -523,22 +536,23 @@ class TestTumblingWindowAggregator:
             window_size_sec=60,
             storage=mock_storage,
             producer=mock_producer,
+            clock=FakeClock(),
         )
 
         aggregator.flush()
 
-        mock_storage.store.assert_not_called()
+        mock_storage.store_with_key.assert_not_called()
         mock_producer.publish_aggregate_produced.assert_not_called()
 
     def test_flush_skips_empty_aggregates(self) -> None:
         mock_storage = MagicMock()
-        mock_storage.store.return_value = MagicMock(full_path="aggregates/ab/cd/hash123")
         mock_producer = MagicMock()
 
         aggregator = TumblingWindowAggregator(
             window_size_sec=60,
             storage=mock_storage,
             producer=mock_producer,
+            clock=FakeClock(),
         )
 
         # Initialize window but don't add values
@@ -553,8 +567,9 @@ class TestTumblingWindowAggregator:
         )
 
         # Manually create an empty aggregate
-        key = ("empty_processor", "1.0.0", "empty_metric")
-        aggregator._current_window[key] = MetricAggregate(
+        key = Metric("empty_processor", "1.0.0", "empty_metric")
+        window = aggregator._windows.window_at(aggregator.time_of(None))
+        window.aggregates[key] = MetricAggregate(
             processor_name="empty_processor",
             processor_version="1.0.0",
             metric_name="empty_metric",
@@ -565,7 +580,7 @@ class TestTumblingWindowAggregator:
         aggregator.flush()
 
         # Should only store one (non-empty) aggregate
-        assert mock_storage.store.call_count == 1
+        assert mock_storage.store_with_key.call_count == 1
 
     def test_window_alignment(self) -> None:
         mock_storage = MagicMock()
@@ -575,6 +590,7 @@ class TestTumblingWindowAggregator:
             window_size_sec=60,
             storage=mock_storage,
             producer=mock_producer,
+            clock=FakeClock(),
         )
 
         # Initialize window
@@ -589,18 +605,19 @@ class TestTumblingWindowAggregator:
         )
 
         # Window should be aligned to 60-second boundary
-        if aggregator._window_start is not None:
-            assert aggregator._window_start.second == 0
+        document = _flushed(aggregator, mock_storage)["accuracy"]
+        assert document["window_start_unix"] % 60 == 0
+        assert document["window_end_unix"] - document["window_start_unix"] == 60
 
     def test_multiple_metrics_same_window(self) -> None:
         mock_storage = MagicMock()
-        mock_storage.store.return_value = MagicMock(full_path="aggregates/ab/cd/hash123")
         mock_producer = MagicMock()
 
         aggregator = TumblingWindowAggregator(
             window_size_sec=60,
             storage=mock_storage,
             producer=mock_producer,
+            clock=FakeClock(),
         )
 
         # Add different metrics
@@ -623,19 +640,21 @@ class TestTumblingWindowAggregator:
             },
         )
 
-        assert len(aggregator._current_window) == 2
-        assert ("processor1", "1.0.0", "accuracy") in aggregator._current_window
-        assert ("processor2", "2.0.0", "precision") in aggregator._current_window
+        documents = _flushed(aggregator, mock_storage)
+        assert {name: document["processor_name"] for name, document in documents.items()} == {
+            "accuracy": "processor1",
+            "precision": "processor2",
+        }
 
     def test_thread_safety(self) -> None:
         mock_storage = MagicMock()
-        mock_storage.store.return_value = MagicMock(full_path="aggregates/ab/cd/hash123")
         mock_producer = MagicMock()
 
         aggregator = TumblingWindowAggregator(
             window_size_sec=60,
             storage=mock_storage,
             producer=mock_producer,
+            clock=FakeClock(),
         )
 
         errors: list[Exception] = []
@@ -662,18 +681,18 @@ class TestTumblingWindowAggregator:
             t.join()
 
         assert len(errors) == 0
-        key = ("test_processor", "1.0.0", "accuracy")
-        assert aggregator._current_window[key].count == 50
+        assert _flushed(aggregator, mock_storage)["accuracy"]["summary"]["count"] == 50
 
     def test_storage_error_handling(self) -> None:
         mock_storage = MagicMock()
-        mock_storage.store.side_effect = Exception("Storage error")
+        mock_storage.store_with_key.side_effect = Exception("Storage error")
         mock_producer = MagicMock()
 
         aggregator = TumblingWindowAggregator(
             window_size_sec=60,
             storage=mock_storage,
             producer=mock_producer,
+            clock=FakeClock(),
         )
 
         aggregator.add_metric(
@@ -703,7 +722,9 @@ class TestNonFiniteValues:
     def _stored_document(self, values: str, meta: str = "null") -> dict[str, Any]:
         """Aggregate the values of one metric and return the document written to storage."""
         storage = MagicMock()
-        aggregator = TumblingWindowAggregator(window_size_sec=60, storage=storage, producer=MagicMock())
+        aggregator = TumblingWindowAggregator(
+            window_size_sec=60, storage=storage, producer=MagicMock(), clock=FakeClock()
+        )
         for value in json.loads(values):
             aggregator.add_metric(
                 {
@@ -717,7 +738,7 @@ class TestNonFiniteValues:
             )
         aggregator.flush()
         document: dict[str, Any] = json.loads(
-            storage.store.call_args.kwargs["data"],
+            storage.store_with_key.call_args.kwargs["data"],
             parse_constant=_reject_constant,
         )
         return document

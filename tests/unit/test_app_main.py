@@ -10,12 +10,15 @@ from __future__ import annotations
 import threading
 from pathlib import Path
 from threading import Timer
+from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
 import pytest
+from confluent_kafka import KafkaError, KafkaException
 from prometheus_client import REGISTRY
 
 import src.app.main as main_mod
+from src.access.store import data_directory
 from src.ingest.kafka_observer import ObserverDiedError
 from src.setup.review import SetupError, fingerprint
 from src.workers.kafka_pool import KafkaWorkerPool, WorkerDiedError
@@ -28,6 +31,9 @@ from tests.unit.kafka_doubles import (
     task_created,
 )
 
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
 
 def _make_runtime_config(**overrides: object) -> MagicMock:
     """Build a stand-in RuntimeConfig MagicMock with sensible defaults."""
@@ -35,7 +41,6 @@ def _make_runtime_config(**overrides: object) -> MagicMock:
     cfg.directories = {"inbox": Path("/tmp/inbox")}
     cfg.ingest_poll_interval_sec = 0.1
     cfg.allowed_image_exts = [".png", ".jpg"]
-    cfg.readiness_max_wait_sec = 5.0
     cfg.readiness_stable_window_sec = 1.0
     cfg.workers_max = 3
     cfg.commit_batch_size = 10
@@ -54,6 +59,57 @@ def _make_obs_config() -> MagicMock:
     return obs
 
 
+@pytest.fixture(autouse=True)
+def create_missing_topics() -> Iterator[MagicMock]:
+    """No test asks a broker for its topics."""
+    with patch.object(main_mod, "create_missing_topics") as create:
+        yield create
+
+
+class TestTopics:
+    def test_the_pipeline_begins_when_kafka_has_answered(self, create_missing_topics: MagicMock) -> None:
+        """Otherwise the first file would create a topic with the default number of partitions."""
+        pool, observer = MagicMock(), MagicMock()
+        stop_events: list[threading.Event] = []
+        begun_too_early = []
+
+        def away_twice(*_: object) -> None:
+            begun_too_early.append(pool.start.called or observer.start.called)
+            if create_missing_topics.call_count < 3:
+                raise KafkaException(KafkaError(KafkaError._TRANSPORT))
+
+        create_missing_topics.side_effect = away_twice
+        observer.start.side_effect = lambda: stop_events[0].set()
+        with (
+            patch.object(main_mod, "build_app", return_value=(observer, pool, MagicMock(), MagicMock())),
+            patch.object(main_mod, "install_signal_handlers", side_effect=stop_events.append),
+            patch.object(main_mod, "_KAFKA_RETRY_SEC", 0.01),
+        ):
+            main_mod.run(_make_runtime_config(workers_max=3), _make_obs_config())
+
+        assert begun_too_early == [False, False, False]
+        assert create_missing_topics.call_args.args[1] == 3
+        pool.start.assert_called_once()
+
+    def test_a_stop_while_kafka_is_away_starts_nothing(self, create_missing_topics: MagicMock) -> None:
+        pool, observer = MagicMock(), MagicMock()
+        stop_events: list[threading.Event] = []
+
+        def away(*_: object) -> None:
+            stop_events[0].set()
+            raise KafkaException(KafkaError(KafkaError._TRANSPORT))
+
+        create_missing_topics.side_effect = away
+        with (
+            patch.object(main_mod, "build_app", return_value=(observer, pool, MagicMock(), MagicMock())),
+            patch.object(main_mod, "install_signal_handlers", side_effect=stop_events.append),
+        ):
+            main_mod.run(_make_runtime_config(), _make_obs_config())
+
+        pool.start.assert_not_called()
+        observer.start.assert_not_called()
+
+
 class TestBuildApp:
     def test_build_app_returns_four_tuple(self) -> None:
         cfg = _make_runtime_config()
@@ -62,12 +118,13 @@ class TestBuildApp:
             patch.object(main_mod, "load_kafka_config") as mock_load_kafka,
             patch.object(main_mod, "load_minio_config") as mock_load_minio,
             patch.object(main_mod, "MinioStorageService") as mock_storage_cls,
+            patch.object(main_mod, "apply_retention") as mock_apply_retention,
             patch.object(main_mod, "EventProducer") as mock_producer_cls,
             patch.object(main_mod, "build_default_registry") as mock_registry,
             patch.object(main_mod, "load_routes_toml") as mock_load_routes,
             patch.object(main_mod, "build_dispatch_plans") as mock_build_plans,
             patch.object(main_mod, "Dispatcher") as mock_dispatcher_cls,
-            patch.object(main_mod, "DedupCache") as mock_dedup_cls,
+            patch.object(main_mod, "IngestMemory") as mock_memory_cls,
             patch.object(main_mod, "KafkaDirectoryObserver") as mock_observer_cls,
             patch.object(main_mod, "KafkaWorkerPool") as mock_pool_cls,
         ):
@@ -83,6 +140,7 @@ class TestBuildApp:
         # Config loaders called with expected paths
         mock_load_kafka.assert_called_once_with(Path("src/config/kafka.toml"))
         mock_load_minio.assert_called_once_with(Path("src/config/minio.toml"))
+        mock_apply_retention.assert_called_once_with(storage, mock_load_minio.return_value)
         mock_load_routes.assert_called_once_with(
             Path("src/config/routes.toml"),
             config_root=Path("src/config"),
@@ -92,14 +150,13 @@ class TestBuildApp:
             registry=mock_registry.return_value,
         )
         mock_dispatcher_cls.assert_called_once_with(routes=mock_build_plans.return_value)
-        mock_dedup_cls.assert_called_once_with(ttl_sec=3600.0)
+        mock_memory_cls.assert_called_once_with(data_directory() / "ingest.db")
 
     def test_build_app_forwards_cfg_to_observer(self) -> None:
         cfg = _make_runtime_config(
             directories={"x": Path("/dir-x")},
             ingest_poll_interval_sec=2.5,
             allowed_image_exts=[".png"],
-            readiness_max_wait_sec=99.0,
             readiness_stable_window_sec=7.0,
         )
 
@@ -107,12 +164,13 @@ class TestBuildApp:
             patch.object(main_mod, "load_kafka_config"),
             patch.object(main_mod, "load_minio_config"),
             patch.object(main_mod, "MinioStorageService"),
+            patch.object(main_mod, "apply_retention"),
             patch.object(main_mod, "EventProducer") as mock_producer_cls,
             patch.object(main_mod, "build_default_registry"),
             patch.object(main_mod, "load_routes_toml"),
             patch.object(main_mod, "build_dispatch_plans"),
             patch.object(main_mod, "Dispatcher"),
-            patch.object(main_mod, "DedupCache") as mock_dedup_cls,
+            patch.object(main_mod, "IngestMemory") as mock_memory_cls,
             patch.object(main_mod, "KafkaDirectoryObserver") as mock_observer_cls,
             patch.object(main_mod, "KafkaWorkerPool"),
         ):
@@ -121,10 +179,9 @@ class TestBuildApp:
         mock_observer_cls.assert_called_once_with(
             directories={"x": Path("/dir-x")},
             producer=mock_producer_cls.return_value,
-            dedup=mock_dedup_cls.return_value,
+            memory=mock_memory_cls.return_value,
             poll_interval_sec=2.5,
             allowed_exts={".png"},
-            max_wait_sec=99.0,
             stable_window_sec=7.0,
         )
 
@@ -140,12 +197,13 @@ class TestBuildApp:
             patch.object(main_mod, "load_kafka_config") as mock_load_kafka,
             patch.object(main_mod, "load_minio_config"),
             patch.object(main_mod, "MinioStorageService") as mock_storage_cls,
+            patch.object(main_mod, "apply_retention"),
             patch.object(main_mod, "EventProducer") as mock_producer_cls,
             patch.object(main_mod, "build_default_registry"),
             patch.object(main_mod, "load_routes_toml"),
             patch.object(main_mod, "build_dispatch_plans"),
             patch.object(main_mod, "Dispatcher") as mock_dispatcher_cls,
-            patch.object(main_mod, "DedupCache"),
+            patch.object(main_mod, "IngestMemory"),
             patch.object(main_mod, "KafkaDirectoryObserver"),
             patch.object(main_mod, "KafkaWorkerPool") as mock_pool_cls,
         ):
@@ -156,6 +214,7 @@ class TestBuildApp:
             dispatcher=mock_dispatcher_cls.return_value,
             storage=mock_storage_cls.return_value,
             producer=mock_producer_cls.return_value,
+            directories=cfg.directories,
             max_workers=8,
             commit_batch_size=20,
             io_workers=2,
@@ -169,6 +228,7 @@ class TestBuildApp:
             patch.object(main_mod, "load_kafka_config"),
             patch.object(main_mod, "load_minio_config"),
             patch.object(main_mod, "MinioStorageService"),
+            patch.object(main_mod, "apply_retention"),
             patch.object(main_mod, "EventProducer"),
             patch.object(main_mod, "build_default_registry"),
             patch.object(
@@ -178,7 +238,7 @@ class TestBuildApp:
             ),
             patch.object(main_mod, "build_dispatch_plans"),
             patch.object(main_mod, "Dispatcher"),
-            patch.object(main_mod, "DedupCache"),
+            patch.object(main_mod, "IngestMemory"),
             patch.object(main_mod, "KafkaDirectoryObserver"),
             patch.object(main_mod, "KafkaWorkerPool"),
             pytest.raises(main_mod.RoutesConfigError),
@@ -231,6 +291,7 @@ class TestRun:
         mock_observer.start.assert_called_once()
         mock_observer.stop.assert_called_once()
         mock_worker_pool.stop.assert_called_once()
+        mock_observer.join.assert_called_once()
         mock_producer.close.assert_called_once()
 
         # Metrics updates: PIPELINE_UP set to 1 then 0
@@ -284,6 +345,7 @@ class TestRun:
             dispatcher=MagicMock(),
             storage=MagicMock(),
             producer=event_producer(kafka),
+            directories={},
             max_workers=1,
         )
         observer, producer = MagicMock(), MagicMock()

@@ -1,419 +1,100 @@
-"""Hash chain implementation for tamper-evident audit trails.
+"""The stored history as a chain: every entry has a hash over all its fields and names the hash of the one before.
 
-This module provides:
-- Per-partition hash chain tracking for event ordering
-- Chain verification for tamper detection
-- Signature provider interface for future PKI integration
-- Persistent chain state for restart recovery
+The chain is made by whoever stores the events, not by those who publish them. Any number of processes and threads can
+publish at the same time, and none knows what the others do. Kafka puts their events into one order, and the recorder
+(``src/app/audit_recorder.py``) turns this order into one chain for all sources. A producer that is killed or starts
+again leaves no trace in it.
 
-The hash chain creates a cryptographic link between events:
-    event_n.prev_hash = event_{n-1}.content_hash
-
-This allows verification that:
-1. No events have been removed from the chain
-2. No events have been modified after creation
-3. Event ordering is preserved
+What this shows: an entry that was changed, removed, added or moved, also the first (the chain starts with entry 1) and
+the last one (``log.py`` keeps the number and the hash of the newest entry in an object of its own). What it cannot
+show: that someone who may write everything has written a whole new chain. That would need signatures with a key this
+person does not have.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-import threading
-import time
-from dataclasses import asdict, dataclass
-from typing import TYPE_CHECKING, Protocol
+from dataclasses import asdict, dataclass, fields
+from enum import StrEnum
+from typing import Any
 
-from src.domain.events import compute_content_hash
-from src.utils.logging import get_logger
-
-if TYPE_CHECKING:
-    from src.domain.events import EventEnvelope
-    from src.storage.minio_service import MinioStorageService
-
-logger = get_logger(__name__)
+from src.domain.events import HASH_OF_PAYLOAD, HASH_VERSION, compute_content_hash, compute_event_hash
 
 
-class SignatureProvider(Protocol):
-    """Protocol for PKI signature providers.
+class Kind(StrEnum):
+    """What an entry is about."""
 
-    Implementations can use various signing mechanisms:
-    - Local private key (for development)
-    - HSM-backed keys (for production)
-    - Cloud KMS (AWS KMS, Azure Key Vault, etc.)
-
-    This is an interface-only definition for future implementation.
-    """
-
-    def sign(self, data: bytes) -> str:
-        """Sign data and return base64-encoded signature."""
-        ...
-
-    def verify(self, data: bytes, signature: str) -> bool:
-        """Verify signature against data."""
-        ...
-
-    @property
-    def key_id(self) -> str:
-        """Return identifier for the signing key."""
-        ...
+    EVENT = "event"
+    MISSING = "missing"  # events Kafka had deleted before they were stored
+    NEW_TOPIC = "new_topic"  # the topic was created anew, so its positions start again
+    DAMAGED = "damaged"  # the recorder found the end of the log changed when it went on
 
 
-class NullSignatureProvider:
-    """No-op signature provider for development/testing."""
+@dataclass(frozen=True)
+class Entry:
+    """One step of the chain."""
 
-    def sign(self, _data: bytes) -> str:
-        return ""
+    sequence: int
+    previous: str | None
+    kind: Kind
+    partition: int | None
+    offset: int | None
+    content: str  # an event exactly as it was in Kafka, otherwise a sentence that says what happened
+    missing: int
+    hash: str
 
-    def verify(self, _data: bytes, _signature: str) -> bool:
-        return True
+    @classmethod
+    def create(
+        cls,
+        sequence: int,
+        previous: str | None,
+        kind: Kind,
+        partition: int | None,
+        offset: int | None,
+        content: str,
+        missing: int = 0,
+    ) -> Entry:
+        """Make an entry with its hash."""
+        given = (sequence, previous, kind, partition, offset, content, missing)
+        return cls(*given, hash=_hash(given))
 
     @property
-    def key_id(self) -> str:
-        return "null"
+    def is_unchanged(self) -> bool:
+        """Whether the hash fits to the other fields."""
+        return self.hash == _hash(tuple(getattr(self, field.name) for field in fields(self) if field.name != "hash"))
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return what is stored."""
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Entry:
+        """Read a stored entry as it is, right or wrong. Raises when a field is missing or was added."""
+        return cls(**data)
 
 
-@dataclass
-class ChainState:
-    """State of a hash chain for a single partition."""
-
-    partition_id: str
-    last_hash: str | None
-    event_count: int
+def _hash(values: tuple[Any, ...]) -> str:
+    return hashlib.sha256(json.dumps(values).encode()).hexdigest()
 
 
-class HashChainTracker:
-    """Thread-safe tracker for per-partition hash chains.
+def problem_of_event(content: str) -> tuple[dict[str, Any], str | None]:
+    """Read an event and say what is wrong with it, if anything.
 
-    Maintains the last hash for each partition to enable proper
-    chain linking when creating new events.
-
-    Usage:
-        tracker = HashChainTracker()
-
-        # Get prev_hash for new event
-        prev = tracker.get_prev_hash("partition-1")
-
-        # After event is created and persisted
-        tracker.update("partition-1", event.content_hash)
+    Events from before version 2 of the hash are accepted for what they are: their hash covers the payload only.
     """
-
-    def __init__(self) -> None:
-        self._chains: dict[str, ChainState] = {}
-        self._lock = threading.Lock()
-
-    def get_prev_hash(self, partition_id: str) -> str | None:
-        """Get the last hash for a partition (for linking new events).
-
-        Args:
-            partition_id: Partition identifier (typically source_id)
-
-        Returns:
-            Last content_hash in the partition, or None for genesis event
-
-        """
-        with self._lock:
-            state = self._chains.get(partition_id)
-            return state.last_hash if state else None
-
-    def update(self, partition_id: str, content_hash: str) -> None:
-        """Update chain state after event is persisted.
-
-        Args:
-            partition_id: Partition identifier
-            content_hash: Hash of the newly persisted event
-
-        """
-        with self._lock:
-            state = self._chains.get(partition_id)
-            if state:
-                state = ChainState(
-                    partition_id=partition_id,
-                    last_hash=content_hash,
-                    event_count=state.event_count + 1,
-                )
-            else:
-                state = ChainState(
-                    partition_id=partition_id,
-                    last_hash=content_hash,
-                    event_count=1,
-                )
-            self._chains[partition_id] = state
-
-    def get_state(self, partition_id: str) -> ChainState | None:
-        """Get current chain state for a partition."""
-        with self._lock:
-            return self._chains.get(partition_id)
-
-    def get_all_partitions(self) -> list[str]:
-        """Get list of all tracked partition IDs."""
-        with self._lock:
-            return list(self._chains.keys())
-
-    def reset(self, partition_id: str | None = None) -> None:
-        """Reset chain state for a partition or all partitions.
-
-        Args:
-            partition_id: Specific partition to reset, or None for all
-
-        """
-        with self._lock:
-            if partition_id is None:
-                self._chains.clear()
-            elif partition_id in self._chains:
-                del self._chains[partition_id]
+    try:
+        event = json.loads(content)
+        expected = compute_content_hash(event["payload"]) if is_old(event) else compute_event_hash(event)
+        if event.get("hash_version", HASH_OF_PAYLOAD) not in {HASH_OF_PAYLOAD, HASH_VERSION}:
+            return event, "has a hash this version of Tapline does not know"
+        if event["content_hash"] != expected:
+            return event, "is an event that was changed before it was stored: its hash does not fit"
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return {}, "is not an event"
+    return event, None
 
 
-class HashChainVerifier:
-    """Verifier for hash chain integrity.
-
-    Checks that a sequence of events forms a valid chain:
-    1. Each event's content_hash matches its payload
-    2. Each event's prev_hash matches the previous event's content_hash
-    3. No gaps in the chain
-    """
-
-    def __init__(self, signature_provider: SignatureProvider | None = None) -> None:
-        self._signature_provider = signature_provider or NullSignatureProvider()
-
-    def verify_chain(self, events: list[EventEnvelope]) -> VerificationResult:
-        """Verify a sequence of events forms a valid chain.
-
-        Args:
-            events: Ordered list of events to verify
-
-        Returns:
-            VerificationResult with status and any errors
-
-        """
-        if not events:
-            return VerificationResult(valid=True, errors=[], event_count=0)
-
-        errors: list[str] = []
-
-        for i, event in enumerate(events):
-            # Verify content hash
-            expected_hash = compute_content_hash(event.payload)
-            if event.content_hash != expected_hash:
-                errors.append(
-                    f"Event {i} ({event.event_id}): content_hash mismatch. "
-                    f"Expected {expected_hash}, got {event.content_hash}",
-                )
-
-            # Verify chain linkage
-            if i == 0:
-                # Genesis event should have no prev_hash
-                if event.prev_hash is not None:
-                    # Allow non-None for mid-chain verification
-                    logger.debug(
-                        "First event in verification set has prev_hash=%s",
-                        event.prev_hash,
-                    )
-            else:
-                expected_prev = events[i - 1].content_hash
-                if event.prev_hash != expected_prev:
-                    errors.append(
-                        f"Event {i} ({event.event_id}): prev_hash mismatch. "
-                        f"Expected {expected_prev}, got {event.prev_hash}",
-                    )
-
-            # Verify signature if present
-            if event.signature:
-                data = (event.content_hash + (event.prev_hash or "")).encode()
-                if not self._signature_provider.verify(data, event.signature):
-                    errors.append(
-                        f"Event {i} ({event.event_id}): invalid signature",
-                    )
-
-        return VerificationResult(
-            valid=len(errors) == 0,
-            errors=errors,
-            event_count=len(events),
-        )
-
-    def verify_single(
-        self,
-        event: EventEnvelope,
-        expected_prev_hash: str | None = None,
-    ) -> bool:
-        """Verify a single event's integrity.
-
-        Args:
-            event: Event to verify
-            expected_prev_hash: Expected prev_hash (for chain verification)
-
-        Returns:
-            True if event is valid
-
-        """
-        # Verify content hash
-        expected_content = compute_content_hash(event.payload)
-        if event.content_hash != expected_content:
-            logger.warning(
-                "Event %s: content_hash mismatch",
-                event.event_id,
-            )
-            return False
-
-        # Verify chain linkage if expected_prev_hash provided
-        if expected_prev_hash is not None and event.prev_hash != expected_prev_hash:
-            logger.warning(
-                "Event %s: prev_hash mismatch. Expected %s, got %s",
-                event.event_id,
-                expected_prev_hash,
-                event.prev_hash,
-            )
-            return False
-
-        return True
-
-
-@dataclass
-class VerificationResult:
-    """Result of chain verification."""
-
-    valid: bool
-    errors: list[str]
-    event_count: int
-
-    def __bool__(self) -> bool:
-        return self.valid
-
-
-def verify_event_chain(events: list[EventEnvelope]) -> VerificationResult:
-    """Convenience function to verify an event chain.
-
-    Args:
-        events: Ordered list of events to verify
-
-    Returns:
-        VerificationResult with status and any errors
-
-    """
-    verifier = HashChainVerifier()
-    return verifier.verify_chain(events)
-
-
-def compute_event_hash(payload: dict, prev_hash: str | None) -> str:
-    """Compute hash for an event including chain linkage.
-
-    This is the hash that would be used for signatures.
-
-    Args:
-        payload: Event payload
-        prev_hash: Previous event's content hash
-
-    Returns:
-        Combined hash of payload and chain
-
-    """
-    content_hash = compute_content_hash(payload)
-    chain_data = content_hash + (prev_hash or "")
-    return hashlib.sha256(chain_data.encode()).hexdigest()
-
-
-class PersistentHashChainTracker(HashChainTracker):
-    """Hash chain tracker with MinIO-backed persistence.
-
-    Extends HashChainTracker to persist chain state to MinIO,
-    allowing recovery after restarts.
-
-    State is saved with debouncing to avoid excessive writes.
-    """
-
-    def __init__(
-        self,
-        storage: MinioStorageService,
-        bucket: str = "aggregates",
-        state_key: str = "audit/chain_state.json",
-        save_debounce_sec: float = 5.0,
-    ) -> None:
-        """Initialize persistent hash chain tracker.
-
-        Args:
-            storage: MinIO storage service instance
-            bucket: Bucket for storing chain state
-            state_key: Key for state JSON file
-            save_debounce_sec: Minimum seconds between saves
-
-        """
-        super().__init__()
-        self._storage = storage
-        self._bucket = bucket
-        self._state_key = state_key
-        self._save_debounce_sec = save_debounce_sec
-        self._last_save_time = 0.0
-        self._pending_save = False
-        self._save_lock = threading.Lock()
-
-        # Load existing state on initialization
-        self._load_state()
-
-    def _load_state(self) -> None:
-        """Load chain state from MinIO."""
-        try:
-            data = self._storage.retrieve_by_key(self._bucket, self._state_key)
-            if data:
-                state_dict = json.loads(data.decode("utf-8"))
-                with self._lock:
-                    for partition_id, state_data in state_dict.items():
-                        self._chains[partition_id] = ChainState(
-                            partition_id=partition_id,
-                            last_hash=state_data.get("last_hash"),
-                            event_count=state_data.get("event_count", 0),
-                        )
-                logger.info(
-                    "Loaded chain state from MinIO: %d partitions",
-                    len(self._chains),
-                )
-        except FileNotFoundError:
-            logger.info("No existing chain state found, starting fresh")
-        except Exception as e:
-            logger.warning("Failed to load chain state: %s", e)
-
-    def _save_state(self) -> None:
-        """Save chain state to MinIO (debounced)."""
-        with self._save_lock:
-            now = time.time()
-            if now - self._last_save_time < self._save_debounce_sec:
-                self._pending_save = True
-                return
-
-            self._do_save()
-            self._last_save_time = now
-            self._pending_save = False
-
-    def _do_save(self) -> None:
-        """Actually save state to MinIO."""
-        try:
-            with self._lock:
-                state_dict = {pid: asdict(state) for pid, state in self._chains.items()}
-            data = json.dumps(state_dict, indent=2).encode("utf-8")
-            self._storage.store_with_key(
-                data=data,
-                bucket=self._bucket,
-                key=self._state_key,
-                mime="application/json",
-            )
-            logger.debug("Saved chain state to MinIO: %d partitions", len(state_dict))
-        except Exception as e:
-            logger.warning("Failed to save chain state: %s", e)
-
-    def update(self, partition_id: str, content_hash: str) -> None:
-        """Update chain state and persist.
-
-        Args:
-            partition_id: Partition identifier
-            content_hash: Hash of the newly persisted event
-
-        """
-        super().update(partition_id, content_hash)
-        self._save_state()
-
-    def flush(self) -> None:
-        """Force save any pending state."""
-        with self._save_lock:
-            if self._pending_save:
-                self._do_save()
-                self._pending_save = False
-                self._last_save_time = time.time()
+def is_old(event: dict[str, Any]) -> bool:
+    """Whether the hash of an event covers its payload only."""
+    return bool(event.get("hash_version", HASH_OF_PAYLOAD) == HASH_OF_PAYLOAD)

@@ -9,7 +9,7 @@ from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Any
 
 from src.algorithms.registry import build_default_registry
-from src.algorithms.settings import Setting, find_problems
+from src.algorithms.settings import Setting, find_contradictions, find_problems
 from src.clients.config import FILE as CLIENTS
 from src.clients.config import Client, Clients, ClientsError, RemoteFolder, load_clients
 from src.config.base import load_toml
@@ -108,6 +108,12 @@ class Module:
             problem = setting.problem(setting.default)
             if problem:
                 return f"The default of a setting is wrong: {problem}"
+        numbers = {setting.name for setting in self.settings if setting.kind in {"whole", "number"}}
+        for setting in self.settings:
+            if setting.at_most and not {setting.name, setting.at_most} <= numbers:
+                return f"at_most of {setting.name} has to name another setting, and both have to be numbers"
+        for problem in find_contradictions(self.settings, {}).values():
+            return f"The default of a setting is wrong: {problem}"
         return None
 
 

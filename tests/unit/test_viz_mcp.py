@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     from werkzeug.test import TestResponse
 
 PASSWORD = "correct horse battery"
-READ = {"get_overview", "get_processor", "processor_guide", "get_log"}
+READ = {"get_overview", "get_processor", "processor_guide", "get_log", "check_integrity"}
 EDIT = READ | {"evaluate_processor", "change_settings"}
 DEVELOP = EDIT | {"watch_folder", "stop_watching", "add_client", "check_client", "read_processor_code"}
 CODE = DEVELOP | {"create_processor", "change_processor_code"}

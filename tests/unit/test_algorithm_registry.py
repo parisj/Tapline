@@ -93,11 +93,11 @@ class TestBuildDefaultRegistry:
         reg = build_default_registry()
         expected = [
             ("analysis_probe", "1.0.0"),
-            ("blob_detection", "1.0.0"),
-            ("image_quality", "1.0.0"),
-            ("edge_detection", "1.0.0"),
-            ("histogram_analysis", "1.0.0"),
-            ("contour_analysis", "1.0.0"),
+            ("blob_detection", "1.1.0"),
+            ("image_quality", "2.0.0"),
+            ("edge_detection", "2.0.0"),
+            ("histogram_analysis", "2.0.0"),
+            ("contour_analysis", "2.0.0"),
         ]
         for name, version in expected:
             instance = reg.create(name, version)
@@ -111,7 +111,7 @@ class TestBuildDefaultRegistry:
         # in the internal registry mapping.
         reg = build_default_registry()
         assert ("model_inference", "0.1.0") in reg._factories
-        assert ("model_yolo_segmentation", "1.0.0") in reg._factories
+        assert ("model_yolo_segmentation", "1.1.0") in reg._factories
 
     def test_unknown_processor_raises_key_error(self) -> None:
         reg = build_default_registry()

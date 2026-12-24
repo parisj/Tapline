@@ -3,7 +3,6 @@
 # ============================================================================
 
 [ingest]
-queue_maxsize = 10000
 poll_interval_sec = 0.1
 allowed_image_exts = [
   ".jpg",
@@ -15,8 +14,8 @@ allowed_image_exts = [
 ]
 
 [readiness]
+# A file is used when it did not change for this long
 stable_window_sec = 0.05
-max_wait_sec = 0.3
 
 [workers]
 # "auto" = cpu_count // auto_divisor, clamped by min_workers
@@ -29,9 +28,6 @@ commit_batch_size = 10
 io_workers = 4
 # Number of threads for parallel artifact uploads (0 = sequential)
 artifact_upload_workers = 4
-
-[evaluation]
-interval_sec = 10.0
 
 [gpu]
 # Enable GPU acceleration for supported algorithms

@@ -4,7 +4,7 @@ Computes various image quality metrics useful for filtering or preprocessing dec
 - Sharpness (Laplacian variance for blur detection)
 - Brightness (mean pixel intensity)
 - Contrast (standard deviation of intensities)
-- Noise estimate (high-frequency content ratio)
+- Noise estimate (spread of the noise, as a share of the brightest value)
 - Saturation (color saturation level)
 """
 
@@ -17,6 +17,7 @@ import cv2
 import numpy as np
 
 from src.algorithms.base import Processor
+from src.algorithms.image import decode_image
 from src.algorithms.settings import Setting
 from src.domain.evaluation import AggregationType
 from src.domain.results import Artifact, Measurement, ProcessorResult
@@ -26,6 +27,8 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 logger = get_logger(__name__)
+
+_NOISE_FILTER = np.array([[1, -2, 1], [-2, 4, -2], [1, -2, 1]], np.float64)
 
 
 class ImageQualityProcessor(Processor):
@@ -38,10 +41,23 @@ class ImageQualityProcessor(Processor):
     description = "Measures sharpness, brightness, contrast, noise and saturation, and checks them against limits."
     settings = (
         Setting("thresholds.min_sharpness", 100.0, "Lowest sharpness. Good images reach 100 to 500", low=0),
-        Setting("thresholds.min_brightness", 30.0, "Darker images do not pass", low=0, high=255),
+        Setting(
+            "thresholds.min_brightness",
+            30.0,
+            "Darker images do not pass",
+            low=0,
+            high=255,
+            at_most="thresholds.max_brightness",
+        ),
         Setting("thresholds.max_brightness", 225.0, "Brighter images do not pass", low=0, high=255),
         Setting("thresholds.min_contrast", 20.0, "Lowest contrast, as spread of the grey levels", low=0),
-        Setting("thresholds.max_noise", 0.3, "Highest noise", low=0, high=1),
+        Setting(
+            "thresholds.max_noise",
+            0.1,
+            "Highest noise, as spread of the grey levels. 1 is the whole range from black to white",
+            low=0,
+            high=1,
+        ),
         Setting("thresholds.min_saturation", 0.1, "Lowest saturation. 0 lets grey images pass", low=0, high=1),
     )
 
@@ -51,7 +67,7 @@ class ImageQualityProcessor(Processor):
 
     @property
     def version(self) -> str:
-        return "1.0.0"
+        return "2.0.0"
 
     def initialize(self, settings: Mapping[str, Any]) -> None:
         """Initialize with quality thresholds from settings."""
@@ -90,26 +106,17 @@ class ImageQualityProcessor(Processor):
         """Compute contrast as standard deviation of intensities."""
         return float(np.std(gray))
 
-    def _compute_noise_estimate(self, gray: np.ndarray) -> float:
-        """Estimate noise level using high-frequency content ratio.
+    def _compute_noise_estimate(self, gray: np.ndarray) -> float | None:
+        """Estimate the standard deviation of the noise, as a share of 255. Images below 3 x 3 pixels have none.
 
-        Uses the ratio of high-frequency energy (from Laplacian) to total energy.
-        Higher values indicate more noise.
+        The method of J. Immerkaer, Fast Noise Variance Estimation, 1996: a filter that lets neither even areas nor
+        straight edges through leaves the noise, whatever the brightness is.
         """
-        # Compute Laplacian (high-frequency content)
-        laplacian = cv2.Laplacian(gray, cv2.CV_64F)
-        high_freq_energy = np.sum(laplacian**2)
-
-        # Total energy from original image
-        total_energy = np.sum(gray.astype(np.float64) ** 2)
-
-        if total_energy == 0:
-            return 0.0
-
-        # Normalize to 0-1 range (approximately)
-        ratio = high_freq_energy / total_energy
-        # Clamp and scale to reasonable range
-        return float(min(1.0, ratio / 100.0))
+        if min(gray.shape) < 3:
+            return None
+        filtered = cv2.filter2D(gray, cv2.CV_64F, _NOISE_FILTER)[1:-1, 1:-1]  # At the rim there are no neighbours.
+        deviation = np.sqrt(np.pi / 2) * np.abs(filtered).mean() / np.sqrt((_NOISE_FILTER**2).sum())
+        return float(min(1.0, deviation / 255.0))
 
     def _compute_saturation(self, img: np.ndarray) -> float:
         """Compute mean saturation from HSV color space.
@@ -125,25 +132,7 @@ class ImageQualityProcessor(Processor):
 
     def run(self, image_bytes: bytes, settings: Mapping[str, Any]) -> ProcessorResult:  # noqa: ARG002
         """Compute image quality metrics."""
-        # Decode image
-        nparr = np.frombuffer(image_bytes, np.uint8)
-        img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
-
-        if img is None:
-            return ProcessorResult(
-                metrics={
-                    "sharpness": Measurement(
-                        value=0.0,
-                        aggregation=AggregationType.STATS | AggregationType.HISTOGRAM | AggregationType.OUTLIERS,
-                        meta={"error": "Failed to decode image"},
-                    ),
-                    "quality_passed": Measurement(
-                        value=False,
-                        aggregation=AggregationType.TALLY | AggregationType.RATE,
-                        meta={"true_label": "pass", "false_label": "fail"},
-                    ),
-                },
-            )
+        img = decode_image(image_bytes)
 
         # Convert to grayscale for most metrics
         gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
@@ -160,6 +149,7 @@ class ImageQualityProcessor(Processor):
             sharpness >= self._min_sharpness
             and self._min_brightness <= brightness <= self._max_brightness
             and contrast >= self._min_contrast
+            and noise_estimate is not None  # An image too small to tell does not pass.
             and noise_estimate <= self._max_noise
             and saturation >= self._min_saturation,
         )
@@ -191,16 +181,6 @@ class ImageQualityProcessor(Processor):
                 meta={
                     "units": "std_dev",
                     "threshold": self._min_contrast,
-                },
-            ),
-            "noise_estimate": Measurement(
-                value=noise_estimate,
-                aggregation=AggregationType.STATS | AggregationType.OUTLIERS,
-                meta={
-                    "units": "ratio",
-                    "range": [0.0, 1.0],
-                    "threshold": self._max_noise,
-                    "description": "High-frequency energy ratio (lower = less noise)",
                 },
             ),
             "saturation": Measurement(
@@ -236,6 +216,18 @@ class ImageQualityProcessor(Processor):
                 },
             ),
         }
+
+        if noise_estimate is not None:
+            metrics["noise_estimate"] = Measurement(
+                value=noise_estimate,
+                aggregation=AggregationType.STATS | AggregationType.OUTLIERS,
+                meta={
+                    "units": "ratio",
+                    "range": [0.0, 1.0],
+                    "threshold": self._max_noise,
+                    "description": "Standard deviation of the noise / 255 (lower = less noise)",
+                },
+            )
 
         # Generate JSON artifact with detailed results
         artifact_data = {

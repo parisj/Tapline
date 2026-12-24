@@ -4,7 +4,7 @@ import { failure, get } from "../api.js";
 import { bars, course, heatmap, line, scatter } from "../charts.js";
 import { h } from "../dom.js";
 import { UNKNOWN, axis, count, number, percent, plural, timeAxis } from "../format.js";
-import { INCOMPLETE, block, breakable, choice, empty, figures, heading, loading, notice, processorLink, select } from "../parts.js";
+import { INCOMPLETE, OLDER, block, breakable, choice, empty, figures, heading, loading, notice, processorLink, select } from "../parts.js";
 import { address } from "../router.js";
 
 const RANGES = [["60", "1 hour"], ["1440", "24 hours"], ["", "All"]];
@@ -60,6 +60,7 @@ function list(result, details, params) {
   return [
     head,
     !data.complete && notice(INCOMPLETE),
+    data.older_results && notice(OLDER),
     rows.length
       ? h("div", { class: "panels" }, rows.map((metric) => panel(metric, open(metric), details?.[keyOf(metric)])))
       : empty("No metrics in this period."),
@@ -135,10 +136,11 @@ function detail(result, params) {
   if (!result) return [head, loading()];
   if (!result.ok) return [head, notice(failure(result, "The values are"))];
   const { data } = result;
-  if (data.no_data) return [head, empty("No values in this period.")];
+  if (data.no_data) return [head, data.older_results && notice(OLDER), empty("No values in this period.")];
   return [
     head,
     data.complete === false && notice(INCOMPLETE),
+    data.older_results && notice(OLDER),
     figures(
       [
         ["Values", count(data.count)],

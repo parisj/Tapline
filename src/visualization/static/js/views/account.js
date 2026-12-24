@@ -32,22 +32,23 @@ function goOn({ next }) {
 
 export function render({ session: answer, keys }, params) {
   // Both answers first: drawing a form a second time would empty it under the hands of the reader.
-  if (!answer || keys === undefined) return [heading("Account"), loading()];
+  const isReady = answer?.data?.user && !answer.data.user.must_change_password;
+  if (!answer || keys === undefined || (isReady && !keys)) return [heading("Account"), loading()];
   if (!answer.ok) return [heading("Sign in"), notice(failure(answer, "Whether you are signed in is"))];
-  const { user, has_users: hasUsers, code_enabled: hasCode } = answer.data;
-  if (!user) return [hasUsers ? signIn(params) : first()];
+  const { user, has_users: hasUsers, needs_sign_in: isClosed, code_enabled: hasCode } = answer.data;
+  if (!user) return [hasUsers ? signIn(params, isClosed) : first(isClosed)];
   if (user.must_change_password) {
     return [entry("Choose a password", `Welcome, ${user.name}. The password you were given is for this one time. Choose one that nobody else knows.`, newPassword(params))];
   }
   return [heading("Account"), about(user), claude(user, keys, hasCode), part("Password", null, newPassword({ next: address("account") }))];
 }
 
-const first = () =>
+const first = (isClosed) =>
   entry(
     "Create the first administrator",
     "There are no users yet. Run this on the machine of the dashboard. It prints a first password, with which you sign in here.",
     copyable("pixi run user add ada --role admin"),
-    lookAround(),
+    !isClosed && lookAround(),
   );
 
 const lookAround = () => h("p", { class: "entry-more" }, h("a", { class: "link", href: address("overview") }, "Look around without signing in"));
@@ -74,7 +75,7 @@ function password(id, autocomplete) {
   return { input, box: h("div", { class: "with-button" }, input, button) };
 }
 
-function signIn(params) {
+function signIn(params, isClosed) {
   const name = h("input", { id: "name", autocomplete: "username", autocapitalize: "none", spellcheck: "false", maxlength: 60 });
   const secret = password("password", "current-password");
   const { element } = form(
@@ -91,7 +92,8 @@ function signIn(params) {
     field("Name", name),
     field("Password", secret.input, "Forgotten? An administrator can give you a new one.", secret.box),
   );
-  return entry("Sign in", "To change settings, write processors and see who changed what.", element, lookAround());
+  const why = isClosed ? "The results and settings here are only for those who have a user." : "To change settings, write processors and see who changed what.";
+  return entry("Sign in", why, element, !isClosed && lookAround());
 }
 
 function about({ name, role }) {

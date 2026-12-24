@@ -12,7 +12,6 @@ from src.utils.logging import (
     TextLogFormatter,
     configure_logging,
     get_logger,
-    log_with_context,
 )
 
 
@@ -344,70 +343,3 @@ class TestGetLogger:
         logger2 = get_logger("test.same")
 
         assert logger1 is logger2
-
-
-class TestLogWithContext:
-    def test_log_with_extra_context(self) -> None:
-        # Use a list to capture log records
-        captured_records: list[logging.LogRecord] = []
-
-        class CaptureHandler(logging.Handler):
-            def emit(self, record: logging.LogRecord) -> None:
-                captured_records.append(record)
-
-        # Use a unique logger name to avoid test pollution
-        logger = logging.getLogger("test.context.extra.isolated")
-        logger.propagate = False  # Don't propagate to root logger
-        # Clear any existing handlers
-        logger.handlers.clear()
-
-        handler = CaptureHandler()
-        handler.setLevel(logging.DEBUG)
-        logger.addHandler(handler)
-        logger.setLevel(logging.DEBUG)
-
-        try:
-            log_with_context(
-                logger,
-                logging.INFO,
-                "Test message",
-                task_id="task-123",
-                metric_name="accuracy",
-            )
-
-            # Verify log was captured
-            assert len(captured_records) == 1
-            record = captured_records[0]
-            assert record.msg == "Test message"
-            assert record.task_id == "task-123"  # type: ignore[attr-defined]
-            assert record.metric_name == "accuracy"  # type: ignore[attr-defined]
-        finally:
-            logger.removeHandler(handler)
-
-    def test_log_different_levels(self) -> None:
-        captured_records: list[logging.LogRecord] = []
-
-        class CaptureHandler(logging.Handler):
-            def emit(self, record: logging.LogRecord) -> None:
-                captured_records.append(record)
-
-        # Use a unique logger name to avoid test pollution
-        logger = logging.getLogger("test.levels.context.isolated")
-        logger.propagate = False  # Don't propagate to root logger
-        # Clear any existing handlers
-        logger.handlers.clear()
-
-        handler = CaptureHandler()
-        handler.setLevel(logging.DEBUG)
-        logger.addHandler(handler)
-        logger.setLevel(logging.DEBUG)
-
-        try:
-            log_with_context(logger, logging.WARNING, "Warning message", code=500)
-
-            assert len(captured_records) == 1
-            record = captured_records[0]
-            assert record.levelno == logging.WARNING
-            assert record.code == 500  # type: ignore[attr-defined]
-        finally:
-            logger.removeHandler(handler)

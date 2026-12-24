@@ -1,14 +1,15 @@
 """Signing in, and everything that needs it: settings, the log and users.
 
-Looking at the dashboard needs no user. The role is read from the database for every request, so a change counts at
-once. What the page shows or hides is a convenience; what someone may do is decided here.
+Whether looking needs a user too is decided in ``reading.py`` and enforced here, by ``refuse_strangers``. The role is
+read from the database for every request, so a change counts at once. What the page shows or hides is a convenience;
+what someone may do is decided here.
 """
 
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from functools import wraps
-from typing import TYPE_CHECKING, Any, ParamSpec, cast
+from typing import TYPE_CHECKING, Any, ParamSpec, TypeVar, cast
 
 from flask import Blueprint, Response, current_app, g, jsonify, request
 
@@ -20,6 +21,7 @@ from src.setup.edit import Change, EditRefusedError, SettingsEditor
 from src.setup.extend import RefusedError as CommandRefusedError
 from src.setup.folders import Folders
 from src.setup.trial import Trials
+from src.visualization.reading import SIGN_IN_KEY
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -30,9 +32,26 @@ if TYPE_CHECKING:
 
 FlaskResponse = Response | tuple[Response, int]
 P = ParamSpec("P")
+R = TypeVar("R")
 
 ACCESS_KEY = "tapline.access"
 COOKIE = "tapline_session"
+# What answers without a session when looking needs one: the page itself, whether the server runs, and signing in.
+# Changing the password and the interface for assistants check for themselves. Everything else is refused, also what is
+# added later.
+_FOR_EVERYBODY = frozenset(
+    {
+        "serve_dashboard",
+        "static",
+        "metrics.health",
+        "access.session",
+        "access.sign_in",
+        "access.sign_out",
+        "access.change_password",
+        "mcp.endpoint",
+        "mcp.no_stream",
+    }
+)
 _PAGE = 50
 _MAX_REASON = 500
 _MAX_CHANGES = 100
@@ -79,15 +98,15 @@ def _user() -> User | None:
     return _services().accounts.user_of(token) if token else None
 
 
-def needs(role: Role) -> Callable[[Callable[P, FlaskResponse]], Callable[P, FlaskResponse]]:
+def needs(role: Role) -> Callable[[Callable[P, R]], Callable[P, R | FlaskResponse]]:
     """Let only users with this role, or one that includes it, use an endpoint.
 
     They are in ``g.user`` then, the token of their session in ``g.session``, and both together in ``g.caller``.
     """
 
-    def decorate(endpoint: Callable[P, FlaskResponse]) -> Callable[P, FlaskResponse]:
+    def decorate(endpoint: Callable[P, R]) -> Callable[P, R | FlaskResponse]:
         @wraps(endpoint)
-        def guarded(*args: P.args, **kwargs: P.kwargs) -> FlaskResponse:
+        def guarded(*args: P.args, **kwargs: P.kwargs) -> R | FlaskResponse:
             user = _user()
             if user is None:
                 return jsonify({"error": "Sign in first"}), 401
@@ -103,6 +122,22 @@ def needs(role: Role) -> Callable[[Callable[P, FlaskResponse]], Callable[P, Flas
         return guarded
 
     return decorate
+
+
+def _sign_in_to_look() -> bool:
+    return bool(current_app.extensions.get(SIGN_IN_KEY, True))
+
+
+def refuse_strangers() -> FlaskResponse | None:
+    """Answer every request without a session with 401 when looking needs one. Runs before each request."""
+    if not _sign_in_to_look() or request.endpoint in _FOR_EVERYBODY:
+        return None
+    return _let_in()
+
+
+@needs(Role.VIEWER)
+def _let_in() -> None:
+    """Do nothing: the check is in ``needs``."""
 
 
 @access_bp.errorhandler(_BadRequestError)
@@ -160,13 +195,15 @@ def _shown(user: User) -> dict[str, Any]:
 
 @access_bp.get("/session")
 def session() -> FlaskResponse:
-    """Return who is signed in, and whether anybody could sign in at all."""
+    """Return who is signed in, whether that is needed to look, and whether anybody could sign in at all."""
     user = _user()
+    is_stranger = user is None and _sign_in_to_look()
     return jsonify(
         {
             "user": _shown(user) if user else None,
             "has_users": bool(_services().accounts.users()),
-            "code_enabled": _services().code.is_enabled,
+            "needs_sign_in": _sign_in_to_look(),
+            "code_enabled": None if is_stranger else _services().code.is_enabled,
         }
     )
 

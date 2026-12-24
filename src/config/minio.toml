@@ -25,20 +25,23 @@ aggregates = "aggregates"
 # Raw metric values for analysis computation (histograms, ellipses, etc.)
 metric_values = "metric-values"
 
+# History of the task and result events, as a chain. Let no lifecycle rule delete objects in it: a history that lost
+# its beginning looks like one that somebody changed
+audit = "audit"
+
 [storage]
 # Content-addressed path format: bucket/ab/cd/{full_hash}
 # Uses first 4 chars of hash for directory sharding
 path_prefix_length = 4
 
-# Maximum object size in bytes (100MB default)
-max_object_size = 104857600
-
 # Retry configuration
 max_retries = 3
 retry_delay_sec = 0.5
 
-[lifecycle]
-# Retention policy (0 = infinite)
-artifacts_retention_days = 0
-inputs_retention_days = 30
-aggregates_retention_days = 90
+[retention]
+# The storage DELETES objects that are older than this many days. 0 keeps them for ever.
+# Applied when the pipeline starts.
+artifacts_days = 0
+inputs_days = 0
+aggregates_days = 0
+metric_values_days = 0

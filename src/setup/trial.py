@@ -21,7 +21,7 @@ from statistics import fmean, stdev
 from typing import Any, BinaryIO, cast
 
 from src.algorithms import registry
-from src.algorithms.settings import Setting, find_problems, is_secret
+from src.algorithms.settings import Setting, find_contradictions, find_problems, is_secret
 from src.config.loader import load_runtime_config
 from src.dispatch.routes import load_routes_toml
 from src.setup.extend import CONFIG, Module, RefusedError
@@ -79,7 +79,7 @@ class Trials:
         if code is None and not changes:
             return {**answer, "now": _summary(self._ask(now)), "changed": None}
         if changes:
-            self._check_changes(name, key, changes, code)
+            self._check_changes(name, key, changes, code, changed)
         what = {"name": name, "code": code} if code is not None else {"location": registry.PROCESSORS[name, version]}
         return {
             **answer,
@@ -121,7 +121,9 @@ class Trials:
             raise RefusedError(msg)
         return [path for _, path in sorted(files, reverse=True)[:count]]
 
-    def _check_changes(self, name: str, key: str, changes: Mapping[str, Any], code: str | None) -> None:
+    def _check_changes(
+        self, name: str, key: str, changes: Mapping[str, Any], code: str | None, together: dict[str, Any]
+    ) -> None:
         if code is not None:
             declared = {setting.name: setting for setting in self.check(name, code).settings}
         else:
@@ -134,6 +136,8 @@ class Trials:
             problems = find_problems([declared[setting]], {setting: value})
             if problems:
                 raise RefusedError(problems[0])
+        for problem in find_contradictions(tuple(declared.values()), together).values():
+            raise RefusedError(problem)
 
     def _ask(self, request: dict[str, Any]) -> dict[str, Any]:
         """Ask the other process, and end it with everything it started when it takes too long."""

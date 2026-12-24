@@ -25,7 +25,6 @@ from src.observability.correlation import (
     generate_correlation_id,
     get_correlation_id,
     get_or_create_correlation_id,
-    inject_correlation_header,
     propagate_from_kafka_headers,
     reset_correlation_id,
     set_correlation_id,
@@ -246,47 +245,6 @@ class TestContextIsolation:
             reset_correlation_id(outer_token)
 
 
-class TestInjectCorrelationHeader:
-    def test_injects_into_empty_dict(self) -> None:
-        token = set_correlation_id("inject-id")
-        try:
-            headers = inject_correlation_header()
-            assert DEFAULT_KAFKA_HEADER in headers
-            assert headers[DEFAULT_KAFKA_HEADER] == b"inject-id"
-        finally:
-            reset_correlation_id(token)
-
-    def test_injects_into_existing_headers(self) -> None:
-        token = set_correlation_id("xyz")
-        try:
-            existing = {"foo": b"bar"}
-            result = inject_correlation_header(existing)
-            assert result["foo"] == b"bar"
-            assert result[DEFAULT_KAFKA_HEADER] == b"xyz"
-            # Returns the same (mutated) dict
-            assert result is existing
-        finally:
-            reset_correlation_id(token)
-
-    def test_uses_custom_header_name(self) -> None:
-        token = set_correlation_id("hdr-test")
-        try:
-            headers = inject_correlation_header(header_name="X-Custom-CID")
-            assert headers["X-Custom-CID"] == b"hdr-test"
-        finally:
-            reset_correlation_id(token)
-
-    def test_generates_id_if_not_set(self) -> None:
-        def runner() -> dict[str, bytes]:
-            return inject_correlation_header()
-
-        ctx = contextvars.copy_context()
-        headers = ctx.run(runner)
-        assert DEFAULT_KAFKA_HEADER in headers
-        value = headers[DEFAULT_KAFKA_HEADER].decode("utf-8")
-        uuid.UUID(value)
-
-
 class TestExtractCorrelationHeader:
     def test_extracts_matching_header(self) -> None:
         headers = [("x-correlation-id", b"abc-456")]
@@ -345,16 +303,3 @@ class TestPropagateFromKafkaHeaders:
         ctx = contextvars.copy_context()
         result = ctx.run(runner)
         uuid.UUID(result)
-
-
-class TestKafkaHeaderRoundTrip:
-    def test_inject_extract_roundtrip(self) -> None:
-        token = set_correlation_id("round-trip-id")
-        try:
-            injected = inject_correlation_header({})
-            # Convert dict to list-of-tuples (Kafka header format)
-            as_list = list(injected.items())
-            extracted = extract_correlation_header(as_list)
-            assert extracted == "round-trip-id"
-        finally:
-            reset_correlation_id(token)

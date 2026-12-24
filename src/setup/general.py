@@ -85,13 +85,6 @@ GENERAL = (
     ),
     General(
         "pipeline.toml",
-        "readiness.max_wait_sec",
-        None,
-        "Seconds to wait for that. Then the file is tried later",
-        rule=Setting("readiness.max_wait_sec", 0.3, "", low=0, high=3600),
-    ),
-    General(
-        "pipeline.toml",
         "workers.max_workers",
         "auto",
         "Files processed at the same time. auto follows the CPU",
@@ -110,6 +103,13 @@ GENERAL = (
         60,
         "Seconds that are summed up into one value of a metric",
         rule=Setting("windows.tumbling_size_sec", 60, "", low=1, high=86_400),
+    ),
+    General(
+        "flink.toml",
+        "windows.allowed_lateness_sec",
+        10,
+        "Seconds to wait for late measurements before a value is stored",
+        rule=Setting("windows.allowed_lateness_sec", 10, "", low=0, high=3600),
     ),
     General("kafka.toml", "broker.bootstrap_servers", "localhost:9092", "Address of Kafka", "KAFKA_BOOTSTRAP_SERVERS"),
     General("kafka.toml", "security.protocol", "PLAINTEXT", "Encryption and sign-in of Kafka"),

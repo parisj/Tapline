@@ -46,7 +46,6 @@ class TestMinioConfig:
             bucket_aggregates="aggregates",
             bucket_metric_values="metric-values",
             path_prefix_length=4,
-            max_object_size=104857600,
             max_retries=3,
             retry_delay_sec=0.5,
             artifacts_retention_days=0,
@@ -80,7 +79,6 @@ class TestMinioConfig:
             bucket_aggregates="aggregates",
             bucket_metric_values="metric-values",
             path_prefix_length=4,
-            max_object_size=104857600,
             max_retries=3,
             retry_delay_sec=0.5,
             artifacts_retention_days=0,
@@ -240,14 +238,14 @@ class TestLoadMinioConfig:
 
         # Storage defaults
         assert config.path_prefix_length == 4
-        assert config.max_object_size == 104857600
         assert config.max_retries == 3
         assert config.retry_delay_sec == 0.5
 
         # Lifecycle defaults
         assert config.artifacts_retention_days == 0
-        assert config.inputs_retention_days == 30
-        assert config.aggregates_retention_days == 90
+        assert config.inputs_retention_days == 0
+        assert config.aggregates_retention_days == 0
+        assert config.metric_values_retention_days == 0
 
     def test_load_config_custom_connection(self, tmp_path: Path) -> None:
         """Test custom connection settings."""
@@ -313,7 +311,6 @@ class TestLoadMinioConfig:
 
             [storage]
             path_prefix_length = 8
-            max_object_size = 52428800
             max_retries = 5
             retry_delay_sec = 1.0
 
@@ -324,7 +321,6 @@ class TestLoadMinioConfig:
         config = load_minio_config(path)
 
         assert config.path_prefix_length == 8
-        assert config.max_object_size == 52428800
         assert config.max_retries == 5
         assert config.retry_delay_sec == 1.0
 
@@ -340,10 +336,11 @@ class TestLoadMinioConfig:
             [buckets]
             [storage]
 
-            [lifecycle]
-            artifacts_retention_days = 365
-            inputs_retention_days = 7
-            aggregates_retention_days = 180
+            [retention]
+            artifacts_days = 365
+            inputs_days = 7
+            aggregates_days = 180
+            metric_values_days = 30
             """,
         )
 
@@ -352,6 +349,7 @@ class TestLoadMinioConfig:
         assert config.artifacts_retention_days == 365
         assert config.inputs_retention_days == 7
         assert config.aggregates_retention_days == 180
+        assert config.metric_values_retention_days == 30
 
     def test_load_file_not_found(self, tmp_path: Path) -> None:
         """Test that FileNotFoundError is raised for missing file."""
@@ -391,3 +389,29 @@ class TestLoadMinioConfig:
         assert config.access_key == "config-access"
         config_secret = "config-secret"
         assert config.secret_key == config_secret
+
+
+def test_numbers_of_an_earlier_version_never_delete_anything(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Earlier versions shipped 30 and 90 days and did not apply them. Whoever kept the file did not choose them."""
+    monkeypatch.setenv("MINIO_ACCESS_KEY", "key")
+    monkeypatch.setenv("MINIO_SECRET_KEY", "secret")
+    path = _write_toml(tmp_path, "[lifecycle]\ninputs_retention_days = 30\naggregates_retention_days = 90\n")
+
+    config = load_minio_config(path)
+
+    assert config.inputs_retention_days == config.aggregates_retention_days == 0
+    assert "[lifecycle] in minio.toml is not applied" in caplog.text
+    assert "[retention]" in caplog.text
+
+
+def test_an_earlier_section_that_keeps_everything_is_not_worth_a_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MINIO_ACCESS_KEY", "key")
+    monkeypatch.setenv("MINIO_SECRET_KEY", "secret")
+
+    load_minio_config(_write_toml(tmp_path, "[lifecycle]\ninputs_retention_days = 0\n"))
+
+    assert not caplog.records
