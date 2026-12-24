@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import stat
 import threading
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from confluent_kafka import KafkaException
@@ -18,8 +20,7 @@ from src.utils.hashing import compute_fingerprint
 from src.utils.logging import get_logger
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
-    from pathlib import Path
+    from collections.abc import Iterator, Mapping
 
     from src.ingest.memory import IngestMemory
     from src.streaming.producer import DeliveryBatch, EventProducer
@@ -31,6 +32,14 @@ _MOST_AT_ONCE = 500
 # How long a stop waits for Kafka to confirm tasks that are on their way. An unconfirmed one is published again.
 _DELIVERY_GRACE_SEC = 5.0
 _SHORTEST_PAUSE_SEC = 0.01
+# The search never ends, so in large folders it has to rest. After a look that found nothing to do, it does for this
+# many times as long as the look took.
+_REST_PER_LOOK = 4.0
+# Asking for size and time of every file takes about ten times as long as listing their names. A new file has a new
+# name. Whether a processed one has another content now is asked again after this many times as long as asking took,
+# at the latest after half a minute.
+_REST_PER_FULL_LOOK = 19.0
+_LONGEST_REST_SEC = 30.0
 
 
 class ObserverDiedError(Exception):
@@ -86,6 +95,7 @@ class KafkaDirectoryObserver:
         self._thread: threading.Thread | None = None
         self._seen: dict[str, dict[str, _Sight]] = {}  # by directory and path, only files that are there
         self._is_settling = False
+        self._has_read = False  # Whether the last look had to read a file
         self._missing: set[str] = set()
 
         self._error: Exception | None = None
@@ -140,11 +150,17 @@ class KafkaDirectoryObserver:
             ", ".join(f"{k}={v}" for k, v in self._directories.items()),
         )
 
+        next_full_look = 0.0
         while not self._stop.is_set():
-            self._is_settling = False
+            self._is_settling = self._has_read = False
+            began = time.perf_counter()
+            is_full = began >= next_full_look
             for directory_key, root in self._directories.items():
-                self._scan_dir(directory_key, root)
-            self._stop.wait(self._pause())
+                self._scan_dir(directory_key, root, names_only=not is_full)
+            ended = time.perf_counter()
+            if is_full:
+                next_full_look = ended + min(_LONGEST_REST_SEC, _REST_PER_FULL_LOOK * (ended - began))
+            self._stop.wait(self._pause(ended - began))
 
         # Flush any pending messages before stopping
         self._producer.flush(timeout=_DELIVERY_GRACE_SEC)
@@ -154,14 +170,17 @@ class KafkaDirectoryObserver:
             self._files_skipped,
         )
 
-    def _pause(self) -> float:
+    def _pause(self, took: float) -> float:
         """Return the time until the next look: shorter while a file only has to prove that it stands still."""
         if not self._is_settling:
-            return self._poll_interval_sec
+            return self._poll_interval_sec if self._has_read else max(self._poll_interval_sec, _REST_PER_LOOK * took)
         return min(self._poll_interval_sec, max(self._stable_window_sec, _SHORTEST_PAUSE_SEC))
 
-    def _scan_dir(self, directory_key: str, root: Path) -> None:
-        """Look at every file in a directory once, and publish those that are new and complete."""
+    def _scan_dir(self, directory_key: str, root: Path, *, names_only: bool = False) -> None:
+        """Look at every file in a directory once, and publish those that are new and complete.
+
+        With ``names_only``, a file that was processed counts as unchanged as long as it is there.
+        """
         if not root.exists():
             if directory_key not in self._missing:  # Said once, and not with every look into the folders.
                 logger.error("The folder %s does not exist. Files are found as soon as it does", root)
@@ -176,14 +195,20 @@ class KafkaDirectoryObserver:
         new: dict[str, _NewFile] = {}
         copies: list[_NewFile] = []
         try:
-            for path in root.rglob("*"):
+            for entry in _entries_below(root):
                 if self._stop.is_set():
                     return
-                sight = self._look_at(directory_key, path, before)
+                last = before.get(entry.path)
+                if names_only and last is not None and last.is_done:
+                    now[entry.path] = last
+                    continue
+                sight = self._look_at(directory_key, entry, last)
                 if sight is None:
                     continue
-                now[str(path)] = sight
-                file = self._read(path, sight)
+                now[entry.path] = sight
+                if sight.is_done:
+                    continue
+                file = self._read(Path(entry.path), sight)
                 if file is None:
                     continue
                 if self._memory.knows_content(directory_key, file.content):
@@ -199,33 +224,31 @@ class KafkaDirectoryObserver:
         self._seen[directory_key] = now
         self._finish(directory_key, list(new.values()), copies)
 
-    def _look_at(self, directory_key: str, path: Path, before: Mapping[str, _Sight]) -> _Sight | None:
+    def _look_at(self, directory_key: str, entry: os.DirEntry[str], last: _Sight | None) -> _Sight | None:
         """Compare a file with the look before. Returns None for what is no file of an allowed type."""
-        if path.suffix.lower() not in self._allowed_exts:
+        if os.path.splitext(entry.name)[1].lower() not in self._allowed_exts:  # noqa: PTH122  a Path for each is slow
             return None
-        last = before.get(str(path))
         try:
-            state = _state_of(path)
+            state = _state_of(entry)
         except FileNotFoundError:  # Taken away since the directory was listed.
             return None
         except OSError as error:
             sight = last or _Sight(FileState(-1, -1), time.monotonic(), is_done=False)
-            self._report(path, sight, error)
+            self._report(Path(entry.path), sight, error)
             return sight
         if state is None:
             return None
         if last is not None and last.state == state:  # An older time is a change too, such as a file from a backup.
             return last
-        is_done = self._memory.knows_file(directory_key, str(path.absolute()), state)
+        is_done = self._memory.knows_file(directory_key, str(Path(entry.path).absolute()), state)
         return _Sight(state, time.monotonic(), is_done)
 
     def _read(self, path: Path, sight: _Sight) -> _NewFile | None:
-        """Read a file that is not processed yet and stands still. Returns None if there is nothing to do or not yet."""
-        if sight.is_done:
-            return None
+        """Read a file that is not processed yet. Returns None if it does not stand still or cannot be read."""
         if time.monotonic() - sight.since < self._stable_window_sec:
             self._is_settling = True
             return None
+        self._has_read = True
         try:
             content = self._compute_file_hash(path)
             if _state_of(path) != sight.state:  # It grew meanwhile. The next look sees its new size.
@@ -322,9 +345,30 @@ class KafkaDirectoryObserver:
         }
 
 
-def _state_of(path: Path) -> FileState | None:
+def _entries_below(root: Path) -> Iterator[os.DirEntry[str]]:
+    """List everything below a folder but the folders. Links to folders are not followed.
+
+    Raises:
+        OSError: A folder vanished meanwhile. One that may not be read is left out.
+
+    """
+    waiting = [str(root)]
+    while waiting:
+        try:
+            with os.scandir(waiting.pop()) as found:
+                entries = list(found)
+        except PermissionError:
+            continue
+        for entry in entries:
+            if entry.is_dir(follow_symlinks=False):
+                waiting.append(entry.path)
+            else:
+                yield entry
+
+
+def _state_of(file: Path | os.DirEntry[str]) -> FileState | None:
     """Return size and time of a file, or None for a directory or a device."""
-    found = path.stat()
+    found = file.stat()
     return FileState(found.st_size, found.st_mtime_ns) if stat.S_ISREG(found.st_mode) else None
 
 

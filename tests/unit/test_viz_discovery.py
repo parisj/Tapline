@@ -487,6 +487,36 @@ class TestWhatIsRead:
         assert service.discover_metrics_from_minio(refresh=True) == expected
         assert storage.retrieve_by_key.call_count == len(docs)
 
+    def test_values_are_read_once_as_long_as_the_document_is_the_same(self) -> None:
+        docs = [self._doc("a", minutes, value=minutes) for minutes in (3, 2, 1)]
+        service, storage = self._service(docs)
+        etags = {"d0": "x", "d1": "x", "d2": "x"}
+        listing = storage.iter_objects.side_effect
+        storage.iter_objects.side_effect = lambda *args, **kwargs: iter(
+            [{**obj, "etag": etags[f"d{i}"]} for i, obj in enumerate(listing(*args, **kwargs))]
+        )
+
+        def values() -> list[float]:
+            return service.get_metric_values_with_meta("p/1", "1.0", "a")["values"]
+
+        assert values() == values() == [3, 2, 1]
+        assert storage.retrieve_by_key.call_count == 3
+        etags["d2"] = "y"
+        assert values() == [3, 2, 1]
+        assert storage.retrieve_by_key.call_count == 4
+
+    def test_the_memory_for_values_has_a_limit(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("src.visualization.discovery._CACHED_VALUES", 5)
+        service, storage = self._service([self._doc("a", minutes, value=minutes) for minutes in range(9, 0, -1)])
+        listing = storage.iter_objects.side_effect
+        storage.iter_objects.side_effect = lambda *args, **kwargs: iter(
+            [{**obj, "etag": "x"} for obj in listing(*args, **kwargs)]
+        )
+
+        for _ in range(2):
+            assert service.get_metric_values_with_meta("p/1", "1.0", "a")["values"] == list(range(9, 0, -1))
+        assert service._values_cached <= 5
+
     def test_one_metric_lists_only_its_prefix(self) -> None:
         service, storage = self._service([self._doc("a", 1), self._doc("ab", 1), self._doc("b", 1)])
 
@@ -921,6 +951,22 @@ class TestListTaskArtifacts:
         svc.list_task_artifacts("t")
 
         assert storage._client.stat_object.call_count == 2
+
+    def test_a_new_artifact_is_listed_a_few_seconds_later_at_most(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        now = [1000.0]
+        monkeypatch.setattr("src.visualization.discovery.time_module", SimpleNamespace(time=lambda: now[0]))
+        storage = DemoStorage(reachable=True)
+        listing = MagicMock(side_effect=storage.iter_objects)
+        monkeypatch.setattr(storage, "iter_objects", listing)
+        svc = DiscoveryService(_make_runtime_config({}), {}, storage)
+        assert svc.list_recent_tasks() == []
+        storage.put("artifacts", "ab/r", b"{}", "application/json", 0, task_id="t1", name="r.json", processor_name="p")
+
+        svc.list_latest_tasks()
+        assert listing.call_count == 1
+        now[0] += 10
+
+        assert [task["task_id"] for task in svc.list_recent_tasks()] == ["t1"]
 
     def test_a_storage_that_lists_metadata_is_asked_once_for_all_artifacts(self) -> None:
         storage = DemoStorage(reachable=True)

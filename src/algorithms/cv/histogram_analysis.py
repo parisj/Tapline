@@ -19,6 +19,7 @@ import numpy as np
 
 from src.algorithms.base import Processor
 from src.algorithms.image import decode_image
+from src.algorithms.levels import count_levels, percentile
 from src.algorithms.settings import Setting
 from src.domain.evaluation import AggregationType
 from src.domain.results import Artifact, Measurement, ProcessorResult
@@ -113,7 +114,7 @@ class HistogramAnalysisProcessor(Processor):
             return 1.0  # Grayscale is "balanced"
 
         # Compute mean of each channel
-        means = [float(np.mean(img[:, :, i])) for i in range(3)]
+        means = cv2.mean(img)[:3]
 
         # Compute coefficient of variation (lower = more balanced)
         mean_of_means = np.mean(means)
@@ -134,8 +135,8 @@ class HistogramAnalysisProcessor(Processor):
         Returns (min_used, max_used, range_ratio).
         """
         # Find the actual used range (ignoring outliers)
-        p1 = float(np.percentile(gray, 1))
-        p99 = float(np.percentile(gray, 99))
+        counts = count_levels(gray)
+        p1, p99 = percentile(counts, 1), percentile(counts, 99)
 
         range_used = p99 - p1
         range_ratio = range_used / 255.0

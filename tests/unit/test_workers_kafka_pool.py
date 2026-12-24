@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import threading
 import time
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -384,6 +385,48 @@ class TestStoreArtifacts:
             assert sorted(refs) == sorted(["hash-1", "hash-2", "hash-3"])
         finally:
             pool._executor.shutdown(wait=True, cancel_futures=True)
+
+    def test_tasks_share_the_threads_for_uploads(self) -> None:
+        pool = self._make_pool(artifact_upload_workers=2)
+        used = set()
+        store = pool._storage.store
+
+        def noting_store(**arguments: object) -> object:
+            used.add(threading.current_thread().name)
+            return store(**arguments)
+
+        pool._storage.store = noting_store
+        try:
+            for _ in range(5):
+                pool._store_artifacts_parallel(
+                    [Artifact(name=name, mime="image/png", data=name.encode()) for name in "ab"], "t", "s", "p", "1.0"
+                )
+        finally:
+            pool.stop()
+
+        assert used <= {"ArtifactUpload_0", "ArtifactUpload_1"}
+
+    def test_the_other_uploads_of_a_task_end_before_it_fails(self) -> None:
+        pool = self._make_pool(artifact_upload_workers=2)
+        begun, finished, full = threading.Event(), [], RuntimeError("full")
+
+        def store(*, data: bytes, **_: object) -> object:
+            if data == b"bad":
+                begun.wait(5)
+                raise full
+            begun.set()
+            time.sleep(0.05)
+            finished.append(data)
+            return MagicMock()
+
+        pool._storage.store = store
+        artifacts = [Artifact(name=text, mime="text/plain", data=text.encode()) for text in ("bad", "good")]
+        try:
+            with pytest.raises(RuntimeError, match="full"):
+                pool._store_artifacts_parallel(artifacts, "t", "s", "p", "1.0")
+            assert finished == [b"good"]
+        finally:
+            pool.stop()
 
     def test_sequential_store_when_zero_upload_workers(self) -> None:
         pool = self._make_pool(artifact_upload_workers=0)

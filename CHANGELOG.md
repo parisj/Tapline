@@ -52,6 +52,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A task can take longer than 5 minutes and runs once
 - A worker reads only files inside the folder of the task, with the content they were found with
 
+### Speed
+
+- The included processors measure the same with less work, and OpenCV no longer starts more threads than a worker has cores. The same images take about a third less processor time
+- Watching large folders costs less while nothing arrives: with 20,000 files 15 % of a core instead of 56 %. A new file is found by its name with every look, within 0.2 s instead of 1.3 s. In such folders it can take a few seconds, half a minute at most, until a file whose **content was replaced under the same name** is noticed
+- An open page reads again only what is new. Pages are sent compressed, and all parts of the dashboard load at the same time
+- The first start no longer stops one of the processes when two of them create the same bucket
+
 ### Metrics and storage
 
 - A measurement counts in the minute in which it was taken, also after an outage. How long a window waits for late ones: `windows.allowed_lateness_sec`

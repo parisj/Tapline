@@ -66,7 +66,7 @@ def _build_http_client(connect_timeout: float, read_timeout: float) -> urllib3.P
     """
     return urllib3.PoolManager(
         timeout=urllib3.Timeout(connect=connect_timeout, read=read_timeout),
-        maxsize=10,
+        maxsize=32,  # Connections kept for the next request, as many as threads of the dashboard or of uploads.
         retries=urllib3.Retry(
             total=3,
             # A request that timed out has already waited read_timeout. Kafka consumers store between two polls and
@@ -138,8 +138,14 @@ class MinioStorageService:
             self._config.bucket_audit,
         ]
         for bucket in buckets:
-            if not self._client.bucket_exists(bucket):
+            if self._client.bucket_exists(bucket):
+                continue
+            try:
                 self._client.make_bucket(bucket)
+            except S3Error:  # At the first start, several processes find it missing, and one of them is faster.
+                if not self._client.bucket_exists(bucket):
+                    raise
+            else:
                 logger.info("Created bucket: %s", bucket)
 
     def store(

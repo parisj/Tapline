@@ -211,37 +211,53 @@ class TestKafkaDirectoryObserverScanDir:
         assert observer.stats["files_skipped"] == 1
         assert observer.stats["jobs_published"] == 1
 
-    def test_file_disappears_between_glob_and_stat(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
+    def test_file_disappears_between_listing_and_stat(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         file = tmp_path / "ghost.png"
         file.write_bytes(b"data")
-
-        path_type = type(file)
-        original_stat = path_type.stat
-        ghost_stat_calls = {"n": 0}
-
-        def fake_stat(self, *args, **kwargs):  # type: ignore[no-untyped-def]
-            if str(self).endswith("ghost.png"):
-                ghost_stat_calls["n"] += 1
-                # First stat is from p.is_file() — let it succeed.
-                # The subsequent stat in _scan_dir should raise.
-                if ghost_stat_calls["n"] >= 2:
-                    raise FileNotFoundError
-            return original_stat(self, *args, **kwargs)
-
-        monkeypatch.setattr(path_type, "stat", fake_stat)
-
         observer, producer = _make_observer({"inbox": tmp_path})
+        real = kafka_observer_module._state_of
 
-        # Should not raise; the file is silently skipped via the
-        # `except FileNotFoundError: continue` path in _scan_dir.
+        def too_late(entry: object) -> object:
+            file.unlink()
+            return real(entry)
+
+        monkeypatch.setattr(kafka_observer_module, "_state_of", too_late)
+
         observer._scan_dir("inbox", tmp_path)
 
         producer.publish_job_created.assert_not_called()
-        assert ghost_stat_calls["n"] >= 2
+
+    def test_folders_below_are_searched_but_links_to_folders_are_not_followed(self, tmp_path: Path) -> None:
+        inbox, elsewhere = tmp_path / "inbox", tmp_path / "elsewhere"
+        for folder in (inbox / "a" / "b", inbox / "folder.png", elsewhere):
+            folder.mkdir(parents=True)
+        for file in (inbox / "a" / "b" / "deep.png", inbox / "folder.png" / "inner.png", elsewhere / "other.png"):
+            file.write_bytes(str(file).encode())
+        (inbox / "linked").symlink_to(elsewhere)
+        (inbox / "circle").symlink_to(inbox)
+        (elsewhere / "one.png").write_bytes(b"a link to a file is a file")
+        (inbox / "link.png").symlink_to(elsewhere / "one.png")
+        observer, producer = _make_observer({"inbox": inbox})
+
+        observer._scan_dir("inbox", inbox)
+
+        assert sorted(_published(producer)) == ["deep.png", "inner.png", "link.png"]
+
+    def test_a_folder_that_may_not_be_read_does_not_hide_the_others(self, tmp_path: Path) -> None:
+        (tmp_path / "a.png").write_bytes(b"a")
+        (tmp_path / "closed").mkdir()
+        observer, producer = _make_observer({"inbox": tmp_path})
+        real = os.scandir
+
+        def refuse(folder: str) -> object:
+            if folder.endswith("closed"):
+                raise PermissionError(folder)
+            return real(folder)
+
+        with patch.object(kafka_observer_module.os, "scandir", refuse):
+            observer._scan_dir("inbox", tmp_path)
+
+        assert _published(producer) == ["a.png"]
 
     def test_a_file_with_new_content_is_published_again(self, tmp_path: Path) -> None:
         file = tmp_path / "img.png"
@@ -612,12 +628,10 @@ class TestFailures:
         assert observer.stats["jobs_published"] == 0
 
     def test_a_directory_that_vanishes_during_the_scan_does_not_end_the_watching(self, tmp_path: Path) -> None:
-        root = MagicMock()
-        root.exists.return_value = True
-        root.rglob.side_effect = FileNotFoundError
         observer, _ = _make_observer({"inbox": tmp_path})
 
-        observer._scan_dir("inbox", root)
+        with patch.object(kafka_observer_module.os, "scandir", side_effect=FileNotFoundError):
+            observer._scan_dir("inbox", tmp_path)
 
     def test_a_watcher_that_died_is_reported(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         observer, _ = _make_observer({"inbox": tmp_path})
@@ -629,6 +643,77 @@ class TestFailures:
         with pytest.raises(ObserverDiedError) as died:
             observer.raise_if_died()
         assert isinstance(died.value.__cause__, ZeroDivisionError)
+
+
+class TestLargeFolders:
+    """The search goes on all the time, so what it costs while nothing happens counts most."""
+
+    def test_the_pause_grows_with_the_time_a_look_takes(self, tmp_path: Path) -> None:
+        observer, _ = _make_observer({"inbox": tmp_path})
+
+        assert observer._pause(took=0.0) == observer._poll_interval_sec
+        assert observer._pause(took=2.0) == pytest.approx(8.0)
+
+    def test_while_files_arrive_the_next_look_comes_at_once(self, tmp_path: Path) -> None:
+        (tmp_path / "a.png").write_bytes(b"a")
+        observer, _ = _make_observer({"inbox": tmp_path})
+
+        observer._scan_dir("inbox", tmp_path)
+
+        assert observer._pause(took=2.0) == observer._poll_interval_sec
+
+    def test_a_look_at_the_names_finds_new_files_and_asks_nothing_about_processed_ones(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        for i in range(20):
+            (tmp_path / f"{i}.png").write_bytes(b"%d" % i)
+        observer, producer = _make_observer({"inbox": tmp_path})
+        observer._scan_dir("inbox", tmp_path)
+        real, asked = kafka_observer_module._state_of, []
+        monkeypatch.setattr(kafka_observer_module, "_state_of", lambda file: asked.append(file.name) or real(file))
+
+        (tmp_path / "new.png").write_bytes(b"new")
+        observer._scan_dir("inbox", tmp_path, names_only=True)
+
+        assert _published(producer)[20:] == ["new.png"]
+        assert set(asked) == {"new.png"}
+
+    def test_a_processed_file_that_was_taken_away_and_comes_back_changed_is_found_by_its_name(
+        self, tmp_path: Path
+    ) -> None:
+        file = tmp_path / "a.png"
+        file.write_bytes(b"first")
+        observer, producer = _make_observer({"inbox": tmp_path})
+        observer._scan_dir("inbox", tmp_path)
+        file.unlink()
+        observer._scan_dir("inbox", tmp_path, names_only=True)
+
+        file.write_bytes(b"second")
+        observer._scan_dir("inbox", tmp_path, names_only=True)
+
+        assert _published(producer) == ["a.png", "a.png"]
+
+    @pytest.mark.parametrize(("took", "full_looks"), [(0.0, 10), (0.1, 1)])
+    def test_processed_files_are_asked_about_less_often_when_that_takes_long(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, took: float, full_looks: int
+    ) -> None:
+        observer, _ = _make_observer({"inbox": tmp_path})
+        now, looks = [100.0], []
+
+        def scan(*_: object, names_only: bool) -> None:
+            looks.append(names_only)
+            now[0] += 0.0 if names_only else took
+            if len(looks) == 10:
+                observer.stop()
+
+        monkeypatch.setattr(observer, "_scan_dir", scan)
+        monkeypatch.setattr(kafka_observer_module.time, "perf_counter", lambda: now[0])
+        monkeypatch.setattr(observer._stop, "wait", lambda _: None)
+
+        observer._watch()
+
+        assert looks.count(False) == full_looks
+        assert looks[0] is False
 
 
 def _wait_for(condition: Callable[[], bool]) -> None:

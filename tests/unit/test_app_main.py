@@ -305,6 +305,13 @@ class TestRun:
         assert 0.5 in sleep_calls
         assert 1.0 in sleep_calls
 
+    @pytest.mark.parametrize(("cores", "workers", "threads"), [(8, 4, 2), (8, 3, 2), (2, 4, 1), (None, 2, 1)])
+    def test_the_workers_share_the_cores(self, cores: int | None, workers: int, threads: int) -> None:
+        with patch.object(main_mod.os, "cpu_count", return_value=cores), patch.object(main_mod, "cv2") as cv2:
+            main_mod._share_cores(workers)
+
+        cv2.setNumThreads.assert_called_once_with(threads)
+
     def test_run_stops_immediately_when_event_preset(self) -> None:
         cfg = _make_runtime_config()
         obs = _make_obs_config()
