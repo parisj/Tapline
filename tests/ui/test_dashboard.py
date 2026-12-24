@@ -86,17 +86,30 @@ def test_a_panel_shows_what_fits_to_the_kind_of_metric(open_page) -> None:
 
 
 def test_the_course_of_a_metric_can_be_read_with_the_keyboard(open_page) -> None:
-    page = open_page("#/metrics")
+    def end_with_a_pause(body: dict) -> None:
+        known = {"min": 5.0, "max": 9.0}
+        for metric in body["metrics"]:
+            if metric["metric_name"] == "blob_count":
+                values = [{"avg": None, "min": None, "max": None}, {"avg": 7.0, **known}, {"avg": 8.0, **known}]
+                for step, value in zip(metric["trend"][-3:], values, strict=True):
+                    step.update(value)
+
+    page = open_page("#/metrics", prepare=lambda page: answer_with(page, "**/api/metrics?*", end_with_a_pause))
     panel = page.get_by_role("region", name=re.compile("^Blob count of "))
+    tip, dot = panel.locator(".tip"), panel.locator(".at")
     panel.locator("[tabindex]").focus()
-    last = panel.locator(".tip").inner_text()
+    expect(tip).to_have_text(re.compile(r"^\d\d:\d\d\s*8$"))  # time and value, and nothing that covers the chart
 
     page.keyboard.press("ArrowLeft")
 
-    assert panel.locator(".tip").inner_text() != last
-    assert re.fullmatch(r"\d\d:\d\d\s+[\d.]+", last), "time and value, and nothing that covers the chart"
-    assert panel.locator(".tip").bounding_box()["height"] < 28
-    expect(panel.locator(".at")).to_be_visible()
+    expect(tip).to_have_text(re.compile(r"^\d\d:\d\d\s*7$"))
+    assert tip.bounding_box()["height"] < 28
+    expect(dot).to_be_visible()
+
+    page.keyboard.press("ArrowLeft")
+
+    expect(tip).to_contain_text(UNKNOWN)
+    expect(dot).to_be_hidden()
 
 
 def test_a_lane_leads_from_the_folder_to_the_processor_and_what_it_did(open_page) -> None:
