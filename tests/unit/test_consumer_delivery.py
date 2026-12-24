@@ -293,3 +293,80 @@ class TestRebalance:
         consumer.mark_processed()
 
         assert list(handed_out(consumer, polls=2)) == ["p1-5"]
+
+
+class TestHold:
+    """A caller that is busy calls ``hold`` again and again, so that Kafka does not take its partitions away."""
+
+    def test_all_partitions_are_paused_until_the_next_poll(self) -> None:
+        client = FakeConsumerClient([_message(0)])
+        consumer = event_consumer(client)
+        consumer.poll()
+
+        consumer.hold()
+        assert client.paused == {0, 1, 2, 3}
+
+        consumer.poll()
+        assert client.paused == set()
+
+    def test_a_message_that_comes_anyway_is_handed_out_by_the_next_polls_in_order(self) -> None:
+        """From a partition that was assigned a moment ago and is not paused yet."""
+        client = FakeConsumerClient([_message(0), _message(3, partition=1), _message(4, partition=1), _message(1)])
+        consumer = event_consumer(client)
+        consumer.poll()
+
+        consumer.hold()
+        consumer.hold()
+        consumer.mark_processed()
+        assert consumer.stats["consumed"] == 1
+
+        assert list(handed_out(consumer, polls=3)) == ["p1-3", "p1-4", "p0-1"]
+        consumer.commit_processed()
+        assert client.commits == [{("tasks", 0): 1}]
+
+    def test_a_partition_that_arrives_meanwhile_is_paused_too(self) -> None:
+        client = FakeConsumerClient([_message(0)])
+        client.assigned = {0}
+        consumer = event_consumer(client)
+        consumer.poll()
+        consumer.hold()
+
+        client.gain(2)
+        consumer.hold()
+
+        assert client.paused == {0, 2}
+
+    def test_a_partition_that_goes_takes_its_waiting_message_along_and_is_not_left_paused(self) -> None:
+        """Otherwise it would stay silent when it comes back."""
+        client = FakeConsumerClient([_message(0), _message(7, partition=1), lambda: client.revoke(1)])
+        consumer = event_consumer(client)
+        consumer.poll()
+
+        for _ in range(3):
+            consumer.hold()
+        assert client.paused == {0, 2, 3}
+
+        assert list(handed_out(consumer, polls=2)) == []
+
+    def test_what_the_caller_paused_stays_paused(self) -> None:
+        client = FakeConsumerClient([])
+        consumer = event_consumer(client)
+        consumer.poll()
+        consumer.pause_partition("tasks", 3)
+
+        consumer.hold()
+        consumer.poll()
+
+        assert client.paused == {3}
+
+    def test_it_can_be_asked_whether_the_partition_is_still_there(self) -> None:
+        client = FakeConsumerClient([_message(0), _message(5, partition=1), lambda: client.lose(1)])
+        consumer = event_consumer(client)
+        consumer.poll()
+        assert consumer.is_current_ours
+        consumer.poll()
+        assert consumer.is_current_ours
+
+        consumer.hold()
+
+        assert not consumer.is_current_ours

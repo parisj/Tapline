@@ -141,6 +141,8 @@ class FakeConsumerClient:
         self.away = False
         self.coordinator_checks = 0
         self.refused_partitions: set[int] = set()
+        self.assigned = set(range(PARTITIONS))
+        self.paused: set[int] = set()
 
     def subscribe(self, topics: list[str], **callbacks: Any) -> None:
         self._topic = topics[0]
@@ -174,11 +176,25 @@ class FakeConsumerClient:
         self.commits.append({(tp.topic, tp.partition): tp.offset for tp in accepted})
         return [tp if tp in accepted else _refused(tp) for tp in offsets]
 
+    def assignment(self) -> list[TopicPartition]:
+        return [TopicPartition(self._topic, p) for p in sorted(self.assigned)]
+
+    def pause(self, partitions: list[TopicPartition]) -> None:
+        self.paused |= {tp.partition for tp in partitions}
+
+    def resume(self, partitions: list[TopicPartition]) -> None:
+        self.paused -= {tp.partition for tp in partitions}
+
     def revoke(self, *partitions: int) -> None:
         self._callbacks["on_revoke"](self, [TopicPartition(self._topic, p) for p in partitions])
+        self.assigned -= set(partitions)
 
     def lose(self, *partitions: int) -> None:
         self._callbacks["on_lost"](self, [TopicPartition(self._topic, p) for p in partitions])
+        self.assigned -= set(partitions)
+
+    def gain(self, *partitions: int) -> None:
+        self.assigned |= set(partitions)
 
     def assert_nothing_committed(self) -> None:
         assert self.commits == []

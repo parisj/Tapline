@@ -247,7 +247,9 @@ work, and starts again where it left off.
 - What was processed is remembered without an end, with about 200 bytes per file. If the machine crashes between
   the confirmation of Kafka and the entry, the files of that moment are processed twice.
 - Files of a directory are processed at the same time, so they do not finish in the order in which they came.
-- A task may take 5 minutes at most. A longer one is given to another worker and runs twice.
+- A task that runs while its partition moves to another *process* runs there again. Between the workers of one pipeline
+  this does not happen, however long a task takes. A stop waits 12 seconds for running tasks; longer ones begin again
+  after the next start.
 - An image that cannot be decoded counts as completed for the included processors, with 0 as result.
 - The dashboard reads the first 10,000 objects of a bucket and says so when there are more. Nothing is deleted
   automatically: set a lifecycle rule in MinIO.

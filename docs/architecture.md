@@ -64,6 +64,9 @@ The same content is stored once. A file that two tasks produced identically belo
 **At least once.** After a crash, work may run again. It is not skipped.
 
 - A worker commits its position in Kafka only for tasks whose events Kafka has confirmed, after 10 tasks or 5 seconds.
+- A task can take as long as it needs. After a second, its worker pauses its partitions and keeps answering Kafka. When
+  a partition moves to another worker of the same process meanwhile, that one waits for the running task instead of
+  starting it again.
 - The aggregation and the collector commit a window only after it is stored.
 - A window that cannot be stored stays in memory and is tried again every 5 seconds. When 100,000 measurements wait,
   reading pauses and the rest stays in Kafka.

@@ -41,6 +41,7 @@ class MockKafkaConfig:
     topic_metrics: str = "tapline.metrics"
     topic_aggregates: str = "tapline.aggregates"
     topic_audit_log: str = "tapline.audit"
+    consumer_max_poll_interval_ms: int = 300_000
 
 
 def _make_processor(name: str = "proc", version: str = "1.0") -> MagicMock:
@@ -335,44 +336,6 @@ class TestReadFile:
             pool._executor.shutdown(wait=True, cancel_futures=True)
             if pool._io_executor is not None:
                 pool._io_executor.shutdown(wait=True)
-
-
-class TestIsSlowJob:
-    def _make_plan(self, name: str) -> DispatchPlan:
-        return DispatchPlan(processor=_make_processor(name=name), settings={})
-
-    def test_model_prefix_is_slow(self) -> None:
-        pool = KafkaWorkerPool(
-            kafka_config=MockKafkaConfig(),
-            dispatcher=_make_dispatcher(),
-            storage=_make_storage(),
-            producer=_make_producer(),
-            directories=EVERYWHERE,
-            max_workers=1,
-            io_workers=0,
-        )
-        try:
-            assert pool._is_slow_job(self._make_plan("model_yolo")) is True
-            assert pool._is_slow_job(self._make_plan("model_anything")) is True
-        finally:
-            pool._executor.shutdown(wait=True, cancel_futures=True)
-
-    def test_non_model_prefix_is_not_slow(self) -> None:
-        pool = KafkaWorkerPool(
-            kafka_config=MockKafkaConfig(),
-            dispatcher=_make_dispatcher(),
-            storage=_make_storage(),
-            producer=_make_producer(),
-            directories=EVERYWHERE,
-            max_workers=1,
-            io_workers=0,
-        )
-        try:
-            assert pool._is_slow_job(self._make_plan("analysis_probe")) is False
-            assert pool._is_slow_job(self._make_plan("Model_uppercase")) is False
-            assert pool._is_slow_job(self._make_plan("")) is False
-        finally:
-            pool._executor.shutdown(wait=True, cancel_futures=True)
 
 
 class TestStoreArtifacts:
@@ -677,41 +640,6 @@ class TestProcessJobEvent:
             # processor_name/version remain None since dispatch failed first
             assert kwargs["processor_name"] is None
             assert kwargs["processor_version"] is None
-        finally:
-            pool._executor.shutdown(wait=True, cancel_futures=True)
-
-    def test_slow_job_pauses_then_resumes_partition(self, tmp_path: Path) -> None:
-        f = tmp_path / "i.png"
-        f.write_bytes(b"img")
-        slow_proc = _make_processor(name="model_yolo", version="1")
-        slow_proc.run.return_value = ProcessorResult()
-        pool, _proc = self._build_pool(processor=slow_proc)
-        try:
-            mock_consumer = MagicMock()
-            event = _make_job_event(path=str(f))
-
-            pool._process_job_event(mock_consumer, event, worker_id=0)
-
-            mock_consumer.pause_current.assert_called_once()
-            mock_consumer.resume_current.assert_called_once()
-        finally:
-            pool._executor.shutdown(wait=True, cancel_futures=True)
-
-    def test_slow_job_resumes_partition_even_on_failure(self, tmp_path: Path) -> None:
-        f = tmp_path / "i.png"
-        f.write_bytes(b"img")
-        slow_proc = _make_processor(name="model_yolo", version="1")
-        slow_proc.run.side_effect = RuntimeError("boom")
-        pool, _proc = self._build_pool(processor=slow_proc)
-        try:
-            mock_consumer = MagicMock()
-            event = _make_job_event(path=str(f))
-
-            pool._process_job_event(mock_consumer, event, worker_id=0)
-
-            mock_consumer.pause_current.assert_called_once()
-            mock_consumer.resume_current.assert_called_once()
-            pool._producer.publish_job_failed.assert_called_once()  # type: ignore[attr-defined]
         finally:
             pool._executor.shutdown(wait=True, cancel_futures=True)
 
