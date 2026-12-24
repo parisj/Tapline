@@ -160,7 +160,8 @@ def _stays_up(url: str) -> bool:
 
 def _is_up(job: dict[str, Any]) -> bool:
     tasks = job.get("tasks", {})
-    return bool(job.get("state") == "RUNNING" and tasks.get("running") == tasks.get("total"))
+    total = tasks.get("total")
+    return bool(total and job.get("state") == "RUNNING" and tasks.get("running") == total)
 
 
 def _cancel(url: str) -> None:

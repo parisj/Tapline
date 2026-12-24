@@ -26,6 +26,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A processor has the tabs *Results*, *Settings* and *Code*. *Try it* compares other settings on the newest files before they are saved
 - Metrics stand below their processor, the log is grouped by day and shows changed lines of code, and *Tasks* opens the newest result right away
 
+### Processors
+
+- The included processors measured some images wrongly, and are corrected: the direction and number of edges, peaks in a histogram, dark objects on a light ground, noise, and the coverage of YOLO. **Raise `version` in your `routes.toml` as in the shipped one, and check `max_noise`, whose default is now 0.1**
+- A file that is no image fails. Before, it was counted with the value 0. What an image does not have, such as the size of a blob when there is none, is left out
+- Settings that contradict each other are refused, at the start and in the dashboard
+
+### Flink (experimental)
+
+- Flink aggregates completely or not at all: when its job does not run, the pipeline changes to its own aggregation, and it stops when nobody can say
+- The job takes topics, window and security from the configuration. `pixi run run-flink-job` ends with an error unless the job runs
+
 ### Editing, users and the log
 
 - Settings of processors and of the pipeline can be changed in the dashboard, with a sign-in. Comments in the files stay, wrong values are refused, and nobody overwrites someone else's change

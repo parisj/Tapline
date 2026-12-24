@@ -340,3 +340,8 @@ class TestCommand:
 
 def test_the_stand_in_is_a_program(notes: Path) -> None:
     assert (notes / "docker").stat().st_mode & stat.S_IXUSR
+
+
+@pytest.mark.parametrize("job", [{"state": "RUNNING"}, {"state": "RUNNING", "tasks": {"total": 0, "running": 0}}])
+def test_a_job_without_tasks_is_not_up(job: dict[str, Any]) -> None:
+    assert not submit._is_up(job)
