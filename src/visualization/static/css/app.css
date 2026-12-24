@@ -319,17 +319,16 @@ td > select { margin-left: -1.0625rem; }
 .chart .bar, .chart .dot, .chart .cell { fill: var(--data); }
 .chart .bar.failed { fill: var(--failed); }
 .chart .dot { fill-opacity: 0.65; }
-.chart .cursor { stroke: var(--text); }
+.chart .cursor { stroke: var(--edge); }
+.chart .at { fill: var(--data); stroke: var(--surface); stroke-width: 1.5; }
 .chart .hit { fill: transparent; }
 .chart .hit:hover + .bar, .chart .bar:hover { fill-opacity: 0.7; }
-.tip { position: absolute; top: 0; z-index: 1; padding: var(--s2) var(--s3); border: 1px solid var(--edge); border-radius: 4px; background: var(--surface); pointer-events: none; overflow-wrap: anywhere; }
+/* One line next to the cursor. It must not cover what it is about. */
+.tip { position: absolute; top: 0; z-index: 1; display: flex; gap: var(--s2); padding-inline: var(--s1); background: var(--surface); font-size: var(--label); line-height: 1.4; pointer-events: none; white-space: nowrap; }
+.tip[hidden] { display: none; }
 .tip strong { font-weight: 500; }
+.tip .failed { color: var(--danger); }
 .moment { color: var(--muted); }
-.reading { display: grid; grid-template-columns: 0.5rem 2.25rem 1fr; align-items: center; gap: var(--s2); }
-.reading i { width: 0.5rem; height: 0.5rem; background: var(--data); }
-.reading.failed i { background: var(--failed); }
-.reading.part { color: var(--muted); }
-.reading.part i { background: none; }
 figure p { margin-top: var(--s2); }
 details { margin-top: var(--s3); }
 summary { width: fit-content; color: var(--muted); cursor: pointer; }

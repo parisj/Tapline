@@ -30,7 +30,7 @@ function pointer(chart, tip, widthOf) {
       tip.replaceChildren(...content.map((part) => (part instanceof Node ? part : document.createTextNode(part))));
       tip.hidden = false;
       tip.style.maxWidth = `${widthOf()}px`;
-      const right = x + 14 + tip.offsetWidth <= widthOf() ? x + 14 : x - 14 - tip.offsetWidth;
+      const right = x + 6 + tip.offsetWidth <= widthOf() ? x + 6 : x - 6 - tip.offsetWidth;
       tip.style.left = `${Math.max(0, right)}px`;
     },
     hide() {
@@ -68,27 +68,33 @@ const chosen = new Map();
 
 /**
  * A chart over one shared x axis that can be read with the pointer and the arrow keys.
- * highest: the largest value (or lowest, if negative), marks: (x, y) -> shapes, readings: index -> [[value, name, look?]]
+ * highest: the largest value (or lowest, if negative), marks: (x, y) -> shapes, readings: index -> [[value, name?, look?]],
+ * dot: index -> value to mark on a line
  */
-function timeline({ label, x: positions, bounds, marks, readings, formatX, formatY }) {
+function timeline({ label, x: positions, bounds, marks, readings, dot, formatX, formatY }) {
   return responsive(label, (width, tip) => {
     const yTicks = ticks(...bounds, 4);
     const x = linear([positions[0], positions.at(-1)], span(width));
     const y = linear([yTicks[0], yTicks.at(-1)], rise);
     const cursor = svg("line", { class: "cursor", y1: MARGIN.top, y2: rise[0], visibility: "hidden" });
+    const at = svg("circle", { class: "at", r: 3.5, visibility: "hidden" });
     const nearest = (moment) =>
       positions.reduce((best, position, i) => (Math.abs(position - moment) < Math.abs(positions[best] - moment) ? i : best), 0);
 
     let index = chosen.has(label) ? nearest(chosen.get(label)) : positions.length - 1;
     const show = () => {
-      const at = x(positions[index]);
-      cursor.setAttribute("x1", at);
-      cursor.setAttribute("x2", at);
+      const place = x(positions[index]);
+      cursor.setAttribute("x1", place);
+      cursor.setAttribute("x2", place);
+      const value = dot?.(index) ?? null;
+      at.setAttribute("visibility", value === null ? "hidden" : "visible");
+      at.setAttribute("cx", place);
+      at.setAttribute("cy", value === null ? 0 : y(value));
       cursor.setAttribute("visibility", "visible");
       const rows = readings(index).map(([value, name, look]) =>
-        h("div", { class: `reading ${look ?? ""}` }, h("i"), h("strong", null, (formatY ?? number)(value)), h("span", null, name)),
+        h("span", { class: look }, h("strong", null, (formatY ?? number)(value)), name && ` ${name}`),
       );
-      tip.show(at, h("div", { class: "moment" }, formatX(positions[index])), ...rows);
+      tip.show(place, h("span", { class: "moment" }, formatX(positions[index])), ...rows);
     };
     const choose = (next) => {
       index = Math.min(positions.length - 1, Math.max(0, next));
@@ -97,6 +103,7 @@ function timeline({ label, x: positions, bounds, marks, readings, formatX, forma
     };
     const leave = () => {
       cursor.setAttribute("visibility", "hidden");
+      at.setAttribute("visibility", "hidden");
       tip.hide();
     };
     const step = (positions.length - 1) / (width - MARGIN.left - MARGIN.right);
@@ -117,7 +124,7 @@ function timeline({ label, x: positions, bounds, marks, readings, formatX, forma
           choose(index + move);
         },
       },
-      plot(width, frame(width, every(positions, width), yTicks, x, y, formatX, formatY), marks(x, y), cursor),
+      plot(width, frame(width, every(positions, width), yTicks, x, y, formatX, formatY), marks(x, y), cursor, at),
     );
   });
 }
@@ -141,7 +148,8 @@ export function line({ label, x: positions, xName, values, formatX }) {
     x: positions,
     bounds: extent([0, ...values]),
     marks: (x, y) => svg("path", { class: "line", d: path(x, y) }),
-    readings: (i) => [[values[i], "value"]],
+    readings: (i) => [[values[i]]],
+    dot: (i) => values[i],
     formatX,
   });
   return h("figure", null, chart, timeTable(label, positions, xName, formatX, [{ name: "value", values }]));
@@ -203,7 +211,8 @@ export function course({ label, steps, formatX, formatY }) {
     x: steps.map(({ time }) => time),
     bounds: extent(steps.flatMap(({ avg, min, max }) => (hasRange ? [min, max] : [avg]))),
     marks: (x, y) => [hasRange && svg("path", { class: "band", d: band(x, y) }), svg("path", { class: "line", d: mean(x, y) })],
-    readings: (i) => [[steps[i].avg, "mean"], ...(hasRange ? [[steps[i].max, "highest", "part"], [steps[i].min, "lowest", "part"]] : [])],
+    readings: (i) => [[steps[i].avg]],
+    dot: (i) => steps[i].avg,
     formatX,
     formatY,
   });
