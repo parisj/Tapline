@@ -87,7 +87,6 @@ export function addFolder({ clients, processors }, where = "") {
   return part(
     "New folder",
     [
-      h("p", null, "Every new file in it goes to the processor."),
       h("p", null, "Is the folder on another device? ", h("a", { class: "link", href: address("pipeline", { add: "client" }) }, "Add the device as a client"), " first."),
     ],
     form(
@@ -104,7 +103,7 @@ export function addFolder({ clients, processors }, where = "") {
       field("Where it is", place),
       h("div", { class: "field" }, h("label", { for: "path" }, "Folder"), path, hint),
       field("Processor", processor),
-      field("Reason", reason, "Optional. It is kept in the log together with your name."),
+      field("Reason", reason, "Optional"),
     ).element,
   );
 }
@@ -117,8 +116,7 @@ export function addClient() {
   return part(
     "New client",
     [
-      h("p", null, "A client is another device whose folders are watched. Tapline connects to it over SSH, reads new files and never changes anything there."),
-      h("p", null, "Nothing has to be installed on it, but SSH has to be switched on. On Linux that is the service sshd, on a Mac Remote Login, on Windows the OpenSSH Server."),
+      h("p", null, "SSH has to be switched on: sshd on Linux, Remote Login on a Mac, OpenSSH Server on Windows."),
     ],
     form(
       {
@@ -131,9 +129,9 @@ export function addClient() {
           announceChange();
         },
       },
-      field("IP address", at, "Or its name in the network."),
-      field("Name", name, "How you want to call it here. Small letters, digits and _."),
-      field("User", user, "Someone on that device who may read the folder."),
+      field("IP address", at, "Or its name in the network"),
+      field("Name", name, "Small letters, digits and _"),
+      field("User", user, "Has to be able to read the folder"),
       field("Port of SSH", port),
     ).element,
   );
@@ -153,7 +151,7 @@ export function client(found, folders, key, user) {
   return [
     part(
       "Connection",
-      [h("p", null, "The fingerprint is what the device showed when it was added. If it ever shows another one, Tapline does not connect.")],
+      null,
       h("dl", { class: "facts" }, fact("Address", port === 22 ? at : `${at}, port ${port}`), fact("User", login), fact("Fingerprint", fingerprint)),
     ),
     isDeveloper &&
@@ -165,11 +163,11 @@ export function client(found, folders, key, user) {
       ),
     part(
       "Folders",
-      h("p", null, "New files are copied and processed like all others. Their copies are below ", h("code", null, "input"), "."),
+      null,
       folders.length ? folderTable(folders, null) : h("p", { class: "muted" }, "None yet."),
       isDeveloper && h("p", null, h("a", { class: "button", href: address("pipeline", { add: "folder", client: name }) }, "Add a folder")),
     ),
-    isDeveloper && !folders.length && part("Remove", h("p", null, "The device itself is not touched."), h("p", null, h("button", { class: "button", type: "button", onclick: () => removeClient(name) }, `Remove ${name}`))),
+    isDeveloper && !folders.length && part("Remove", null, h("p", null, h("button", { class: "button", type: "button", onclick: () => removeClient(name) }, `Remove ${name}`))),
   ];
 }
 

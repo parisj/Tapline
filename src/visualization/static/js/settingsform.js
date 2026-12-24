@@ -64,7 +64,7 @@ export function settingsForm({ files, root, back, note, trial }) {
     },
     note && h("p", { class: "warning" }, note),
     files.map((one) => part(one, root, rows)),
-    h("div", { class: "field reason" }, h("label", { for: "reason" }, "Reason"), reason, h("p", { class: "muted aside" }, "Optional. It is kept in the log together with your name and the old values.")),
+    h("div", { class: "field reason" }, h("label", { for: "reason" }, "Reason"), reason, h("p", { class: "muted aside" }, "Optional")),
   );
   element.append(result);
 

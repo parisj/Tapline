@@ -1,6 +1,6 @@
 /** The building blocks shared by the pages. */
 
-import { h } from "./dom.js";
+import { h, svg } from "./dom.js";
 import { ago } from "./format.js";
 import { address } from "./router.js";
 
@@ -129,6 +129,9 @@ export function grouped(label, columns, groups, look = "") {
     ),
   );
 }
+
+/** Stands where there is no picture. */
+export const documentIcon = () => svg("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, svg("path", { d: "M6.5 3.5h7l4 4v13h-11zM13.5 3.5v4h4M9 11.5h6M9 14.5h6M9 17.500h4" }));
 
 export const INCOMPLETE = "The storage holds more files than are read here, so something is missing.";
 

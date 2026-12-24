@@ -19,7 +19,7 @@ dashboard.
 <p>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png">
-  <img src="docs/screenshots/overview.png" alt="The overview: figures of the last hour, and one line per folder with its processor, its files over time and its latest result" width="100%">
+  <img src="docs/screenshots/overview.png" alt="The overview: figures of the last hour, and one row per processor with its folder, its files over time and its latest result" width="100%">
 </picture>
 </p>
 
@@ -39,7 +39,7 @@ Everybody can look around. To change settings, sign in as `editor` with the pass
 <table>
 <tr>
 <td width="50%" valign="top"><img src="docs/screenshots/task.png" alt="A task with its image"><br><b>What did a file produce?</b> Every result, with pictures.</td>
-<td width="50%" valign="top"><img src="docs/screenshots/metric.png" alt="A metric with its distribution"><br><b>What was measured?</b> Mean, spread, distribution and course.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/metric.png" alt="All metrics: their latest value, mean and range, and how they changed"><br><b>What was measured?</b> Every metric with its range, over time.</td>
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="docs/screenshots/edit.png" alt="Settings of a processor, with a comparison of what they would measure"><br><b>What if?</b> Try other settings on your files before you save them.</td>

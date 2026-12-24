@@ -84,18 +84,17 @@ const adding = () => [
   heading("Add a processor", null, link("processors", {}, "Processors")),
   part(
     "With Claude",
-    h("p", null, "Say what you want to measure. Claude writes the processor, tries it on your files and shows you the result before it saves."),
-    h("p", null, "Connect Claude once, with an access key that may write processors."),
+    null,
     h("p", null, h("a", { class: "button main", href: address("account") }, "Connect Claude")),
   ),
   part(
     "On the command line",
-    h("p", null, "One command creates a processor that works, with its settings, and lets it watch a folder."),
+    null,
     copyable("pixi run new-processor part_size --folder input/parts"),
-    h("p", null, "Write your measurement in ", h("code", null, "src/algorithms/part_size.py"), ". Then check everything:"),
+    h("p", null, "Write the measurement in ", h("code", null, "src/algorithms/part_size.py"), ", then:"),
     copyable("pixi run check-setup"),
   ),
-  part("Then", h("p", null, "A new processor is used after a restart."), h("p", null, "Restart the pipeline and the dashboard, and put a file into the folder.")),
+  part("Then", null, h("p", null, "Restart the pipeline and the dashboard.")),
 ];
 
 function about(setup, name) {
@@ -159,7 +158,7 @@ function measured(result, name, range) {
       "Measurements",
       [
         { name: "Metric", cell: (metric) => link("metrics", open(metric), breakable(metric.metric_name)) },
-        { name: "Mean over time", wide: true, cell: (metric) => sparkline(metric.trend, `Course of ${metric.metric_name}`) },
+        { name: "Mean over time", wide: true, cell: (metric) => sparkline(metric.trend.map(({ avg }) => avg), `Course of ${metric.metric_name}`) },
         { name: "Values", num: true, cell: (metric) => count(metric.count) },
         { name: "Mean", num: true, cell: (metric) => number(metric.avg) },
         { name: "Min", num: true, wide: true, cell: (metric) => number(metric.min) },
@@ -185,7 +184,7 @@ const unused = (known) =>
   known.map(({ name, version, settings }) =>
     part(
       `Version ${version}`,
-      [h("p", null, "No folder uses this processor. These are its defaults."), h("p", null, "To use it:")],
+      h("p", null, "No folder uses it"),
       copyable(`pixi run watch-folder input/${name} --processor ${name}`),
       settings.length > 0 && settingsTable("Default settings", settings),
     ),
@@ -218,7 +217,7 @@ function editing(setup, user, name, key) {
     head,
     part(
       folder.path,
-      [h("p", null, "Try new values on the newest files before you save them."), h("p", null, "Saved values are used after the next restart of the pipeline.")],
+      null,
       settingsForm({ files: [folder], root, back, trial: { processor: name, folder: key }, note: others.length > 0 && `The same file is used by ${others.join(", ")}. The change applies there too.` }),
     ),
   ];
@@ -232,10 +231,7 @@ function source(result, user) {
   const { file, code, version, fingerprint } = result.data;
   return part(
     "Code",
-    [
-      h("dl", { class: "stack" }, fact("File", h("code", null, file)), fact("Version", version), fact("Fingerprint", h("code", null, fingerprint))),
-      h("p", null, "Change it in your editor or ", h("a", { class: "link", href: address("account") }, "with Claude"), "."),
-    ],
+    h("dl", { class: "stack" }, fact("File", h("code", null, file)), fact("Version", version), fact("Fingerprint", h("code", null, fingerprint))),
     h("pre", { class: "source", tabindex: "0", "aria-label": file }, code),
   );
 }

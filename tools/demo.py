@@ -178,6 +178,40 @@ def _picture(rng: np.random.Generator, objects: int) -> bytes:
     return png
 
 
+def _marked(png: bytes, processor: str) -> bytes:
+    """Show in the picture what a processor found, as the overlay of a real one does."""
+    image = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_COLOR)
+    if image is None:
+        raise ValueError
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    if processor == "edge_detection":
+        image = cv2.addWeighted(image, 0.35, np.full_like(image, 255), 0.65, 0)
+        image[cv2.dilate(cv2.Canny(gray, 60, 160), np.ones((2, 2), np.uint8)) > 0] = (60, 60, 200)
+    else:
+        found, _ = cv2.findContours((gray < 160).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        for outline in found:
+            (x, y), radius = cv2.minEnclosingCircle(outline)
+            cv2.circle(image, (round(x), round(y)), round(radius) + 4, (208, 120, 75), 2, cv2.LINE_AA)
+    marked: bytes = cv2.imencode(".png", image)[1].tobytes()
+    return marked
+
+
+def _report(processor: str, objects: int, rng: np.random.Generator) -> dict[str, Any]:
+    """Return what the processor would write about one file."""
+    reports: dict[str, dict[str, Any]] = {
+        "blob_detection": {"blob_count": objects, "avg_blob_size": round(float(rng.normal(22, 4)), 1), "passed": True},
+        "edge_detection": {"edge_density": round(float(rng.beta(2, 9)), 3), "dominant_direction": "horizontal"},
+        "image_quality": {
+            "sharpness": round(float(rng.gamma(9, 14)), 1),
+            "brightness": round(float(rng.normal(180, 12)), 1),
+            "in_focus": True,
+        },
+        "histogram_analysis": {"mean_intensity": round(float(rng.normal(128, 9)), 1), "peaks": 2},
+        "contour_analysis": {"contours": objects, "shape": str(rng.choice(["round", "oval", "open"]))},
+    }
+    return reports[processor]
+
+
 def _fill(storage: DemoStorage, now: float) -> None:
     rng = np.random.default_rng(7)
     for i in range(60):
@@ -186,13 +220,14 @@ def _fill(storage: DemoStorage, now: float) -> None:
         at = now - 40 - i * 95
         labels = {"task_id": task_id, "processor_name": processor, "processor_version": "1.0.0"}
         objects = int(rng.integers(3, 19))
-        report = {"source": f"frame_{i:04}.png", "objects": objects, "mean_area": 412.5}
+        source = _picture(rng, objects)
+        report = {"file": f"frame_{i:04}.png", **_report(processor, objects, rng)}
         storage.put(
             "artifacts", f"{i:02x}/a/{task_id}r", json.dumps(report).encode(), "application/json", at,
             name="report.json", **labels,
         )  # fmt: skip
         if processor in {"blob_detection", "edge_detection"}:
-            png = _picture(rng, objects)
+            png = _marked(source, processor)
             storage.put("artifacts", f"{i:02x}/b/{task_id}i", png, "image/png", at, name="overlay.png", **labels)
 
     metrics: tuple[tuple[str, str, int, Any], ...] = (

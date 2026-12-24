@@ -285,7 +285,10 @@ class TestDiscoverMetricsFromMinio:
 
     def _discover(self, *summaries: dict) -> dict:
         base = {"processor_name": "p", "processor_version": "1", "metric_name": "m"}
-        docs = {f"k{i}": {**base, "summary": summary} for i, summary in enumerate(summaries)}
+        docs = {
+            f"k{i}": {**base, "window_start_unix": i * 60, "window_end_unix": i * 60 + 60, "summary": summary}
+            for i, summary in enumerate(summaries)
+        }
         storage = _make_storage(objects_by_bucket={"aggregates": [{"key": key} for key in docs]}, docs_by_key=docs)
         [metric] = DiscoveryService(_make_runtime_config({}), {}, storage).discover_metrics_from_minio()
         return metric.summary
@@ -309,7 +312,10 @@ class TestDiscoverMetricsFromMinio:
         )
 
         assert [summary[key] for key in ("count", "avg", "min", "max")] == [4, 1.0, -1.0, 4.0]
-        assert summary["trend"] == [4.0, 0.0]
+        assert summary["trend"] == [
+            {"time": 60, "avg": 4.0, "min": 4.0, "max": 4.0},
+            {"time": 120, "avg": 0.0, "min": -1.0, "max": 1.0},
+        ]
 
     def test_document_that_is_not_an_object_is_skipped(self) -> None:
         storage = _make_storage(objects_by_bucket={"aggregates": [{"key": "k"}]}, docs_by_key={"k": []})

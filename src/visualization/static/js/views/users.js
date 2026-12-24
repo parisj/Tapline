@@ -31,9 +31,9 @@ export function render({ user, users: result }) {
     head,
     issued && passOn(issued),
     problem && h("p", { class: "notice danger", role: "alert" }, problem),
-    part("People", h("p", null, "A role counts at once. Nobody is deleted, because the log names them. Switch them off instead."), userTable(result.data.users, user)),
-    part("Add someone", h("p", null, "They get a first password from you, and choose their own when they sign in."), add()),
-    part("Roles", h("p", null, "Everybody can look at the dashboard, also without signing in."), roles()),
+    part("People", null, userTable(result.data.users, user)),
+    part("Add someone", null, add()),
+    part("Roles", null, roles()),
   ];
 }
 
@@ -59,7 +59,7 @@ const userTable = (rows, me) =>
   table(
     "Users",
     [
-      { name: "Name", cell: ({ name, is_active: isActive, must_change_password: isNew }) => h("span", { class: "person" }, name, h("div", { class: "muted aside" }, name === me.name ? "You" : !isActive ? "Switched off" : isNew ? "Has a first password" : "")) },
+      { name: "Name", cell: ({ name, is_active: isActive, must_change_password: isNew }) => h("span", { class: "person" }, name, h("span", { class: "muted" }, name === me.name ? " (you)" : !isActive ? ", switched off" : isNew ? ", has a first password" : "")) },
       {
         name: "Role",
         cell: ({ name, role }) =>
@@ -81,6 +81,7 @@ const userTable = (rows, me) =>
       },
     ],
     rows,
+    "people",
   );
 
 function add() {
@@ -116,4 +117,5 @@ const roles = () =>
       })),
     ],
     Object.entries(MAY),
+    "rights",
   );

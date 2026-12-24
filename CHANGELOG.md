@@ -47,7 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Dashboard
 
-- New design and logo, with a light and a dark theme that follow the system. The overview has one line per folder and processor: when files came, how many, what failed, how long each took and the latest result. Data has one colour, and failures are red. Pages for results, configuration and administration. Addresses of 0.1.0 still work
+- New design and logo, with a light and a dark theme that follow the system. The overview has one row per processor: when files came, how many, what failed, how long each took and the latest result. Metrics are drawn side by side: numbers with their range over time, positions as a map, categories with their shares. A task shows everything it produced at once. Data has one colour, and failures are red. Pages for results, configuration and administration. Addresses of 0.1.0 still work
 - Values that cannot be read are shown as unknown. Before, they were shown as 0, and every processor that had run showed 100 % success
 - The state of Kafka, MinIO, Prometheus and the pipeline comes from asking each of them
 - Task counts use counters the pipeline updates, include the first failure of a processor, and leave out history Prometheus did not see. The bars add up to the figures. The chart breaks where nothing was recorded

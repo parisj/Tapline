@@ -55,14 +55,14 @@ export const ago = orUnknown((time, now = Date.now()) => {
 export const clock = (seconds) =>
   new Date(seconds * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 
+/** Names the times of an axis: the hour within a day, and the day beyond. */
+export const timeAxis = (times) => (times.at(-1) - times[0] > 86_400 ? (seconds) => new Date(seconds * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : clock);
+
 /** Date and time, for a log that is read later. */
 export const moment = (seconds) =>
   new Date(seconds * 1000).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 
 export const date = (seconds) => new Date(seconds * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
-
-/** The start of a long id. The full id stays in the title of the element. */
-export const shortId = (id) => id.slice(0, 10);
 
 /** All files that were worked on, or null when one part is unknown. */
 export const worked = ({ completed, failed }) => (typeof completed === "number" && typeof failed === "number" ? completed + failed : null);

@@ -39,7 +39,7 @@ export function render({ session: answer, keys }, params) {
   if (user.must_change_password) {
     return [entry("Choose a password", `Welcome, ${user.name}. The password you were given is for this one time. Choose one that nobody else knows.`, newPassword(params))];
   }
-  return [heading("Account"), about(user), claude(user, keys, hasCode), part("Password", h("p", null, "All your other sessions end when you change it. Access keys stay."), newPassword({ next: address("account") }))];
+  return [heading("Account"), about(user), claude(user, keys, hasCode), part("Password", null, newPassword({ next: address("account") }))];
 }
 
 const first = () =>
@@ -98,7 +98,7 @@ function about({ name, role }) {
   const order = Object.keys(ROLES);
   return part(
     "You",
-    h("p", null, "What your role lets you do. An administrator can change it."),
+    null,
     h(
       "div",
       { class: "line-up" },
@@ -122,7 +122,7 @@ function newPassword(params) {
       ondone: () => goOn(params),
     },
     field("Current password", current.input, null, current.box),
-    field("New password", next.input, "At least 12 characters. A sentence is easy to remember.", next.box),
+    field("New password", next.input, "At least 12 characters", next.box),
     field("New password again", again.input, null, again.box),
   );
   return element;
@@ -132,11 +132,7 @@ function claude(user, keys, hasCode) {
   const canWrite = Object.keys(ROLES).indexOf(user.role) >= Object.keys(ROLES).indexOf("developer");
   return part(
     "Connect Claude",
-    [
-      h("p", null, "With an access key, Claude can look at the pipeline, try settings, and change them and processors for you, as far as the key allows."),
-      h("p", null, "What Claude does is in the log under your name."),
-      canWrite && !hasCode && h("p", null, "Writing code is switched off on this server. ", h("code", null, "DASHBOARD_ALLOW_CODE=true"), " switches it on."),
-    ],
+    canWrite && !hasCode && h("p", null, "Writing code is switched off on this server. ", h("code", null, "DASHBOARD_ALLOW_CODE=true"), " switches it on."),
     issued ? connect(issued) : newKey(user),
     keys.ok ? keys.data.keys.length > 0 && keyTable(keys.data.keys) : notice(failure(keys, "Your access keys are")),
   );
@@ -157,7 +153,7 @@ function newKey(user) {
         announceChange();
       },
     },
-    field("Name", name, "To recognise it in the log, such as Claude on my laptop."),
+    field("Name", name, null),
     field("What it may do", role),
     field("Valid for", days),
   ).element;
