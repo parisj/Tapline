@@ -1,8 +1,8 @@
-/** The log: who changed what, when and why. */
+/** The log as a table: one group per day, one line per change. */
 
 import { h } from "./dom.js";
-import { moment } from "./format.js";
-import { breakable, table } from "./parts.js";
+import { clock, date } from "./format.js";
+import { breakable, grouped } from "./parts.js";
 import { ROLES } from "./session.js";
 import { written } from "./setup.js";
 
@@ -18,6 +18,9 @@ const SENTENCES = {
   password_reset: ({ subject }) => `Gave ${subject} a new first password`,
   user_switched_off: ({ subject }) => `Switched ${subject} off`,
   user_switched_on: ({ subject }) => `Switched ${subject} on`,
+  key_created: ({ subject, after }) => `Created the access key ${subject} as ${ROLES[after]}`,
+  key_removed: ({ subject }) => `Removed the access key ${subject}`,
+  code_tried: ({ subject }) => `Tried other code for ${subject}. Nothing was saved`,
 };
 
 /** A text for every entry, also for a kind this page does not know. */
@@ -27,18 +30,48 @@ const isMissing = (value) => value === null || value === undefined;
 
 function setting({ subject: name, place: file, before, after }) {
   const change = isMissing(before) ? ["set to ", h("strong", null, written(after))] : isMissing(after) ? ["removed, was ", written(before)] : [written(before), " → ", h("strong", null, written(after))];
-  return [h("div", null, h("span", { class: "setting" }, breakable(name)), "  ", h("span", { class: "value" }, change)), h("div", { class: "muted aside" }, file)];
+  return [h("div", null, h("span", { class: "setting" }, breakable(name)), h("span", { class: "value" }, change)), h("div", { class: "muted aside" }, file)];
+}
+
+/** Code: the changed lines, when it was changed here. What was edited by hand has no lines to show. */
+function code({ place: file, before, after, detail, id }) {
+  const what = isMissing(before) ? "Added" : isMissing(after) ? "Removed" : "Changed";
+  const lines = (detail ?? "").split("\n").filter((line) => !/^(---|\+\+\+)/.test(line));
+  const number = (sign) => lines.filter((line) => line.startsWith(sign)).length;
+  return [
+    h("div", null, `${what} `, h("span", { class: "setting" }, breakable(file))),
+    detail &&
+      h(
+        "details",
+        { id: `code-${id}` },
+        h("summary", null, `${number("+")} lines added, ${number("-")} removed`),
+        h("pre", { class: "difference", tabindex: "0", "aria-label": `Changes of ${file}` }, lines.map((line) => h("span", { class: { "+": "added", "-": "removed" }[line[0]] ?? "muted" }, `${line}\n`))),
+      ),
+  ];
+}
+
+const SHOWN = { setting_changed: setting, code_changed: code };
+
+/** Entries of one day in a row. They come sorted by time. */
+export function byDay(entries, now = Date.now() / 1000) {
+  const days = [];
+  for (const entry of entries) {
+    const title = date(entry.at) === date(now) ? "Today" : date(entry.at);
+    if (days.at(-1)?.title !== title) days.push({ title, rows: [] });
+    days.at(-1).rows.push(entry);
+  }
+  return days;
 }
 
 export const logTable = (entries) =>
-  table(
+  grouped(
     "Log",
     [
-      { name: "When", style: "at", cell: ({ at }) => h("time", { class: "exact" }, moment(at)) },
-      { name: "Who", cell: ({ actor }) => actor },
-      { name: "What", cell: (entry) => [entry.action === "setting_changed" ? setting(entry) : sentence(entry), entry.reason && h("div", { class: "reason-given" }, entry.reason)] },
+      { name: "Time", style: "at", cell: ({ at }) => h("time", null, clock(at)) },
+      { name: "Who", style: "who", cell: ({ actor, via }) => [actor, via && h("div", { class: "muted aside" }, `via ${via}`)] },
+      { name: "What", cell: (entry) => [entry.reason && h("div", { class: "reason-given" }, entry.reason), SHOWN[entry.action]?.(entry) ?? sentence(entry)] },
       { name: "From", wide: true, cell: ({ address }) => address && h("span", { class: "mono muted" }, address) },
     ].filter(({ name }) => name !== "From" || entries.some(({ address }) => address)),
-    entries,
+    byDay(entries),
     "settings log",
   );

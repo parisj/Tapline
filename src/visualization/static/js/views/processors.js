@@ -1,26 +1,42 @@
-/** Which processor watches which folder, and one processor in detail: what it did and how it is set. */
+/** All processors, and one in detail: what it does and measures, how it is set, and its code. */
 
 import { activity, activityHeading, filesPerStep, highest } from "../activity.js";
 import { failure, get } from "../api.js";
-import { columns } from "../charts.js";
+import { columns, sparkline } from "../charts.js";
 import { h } from "../dom.js";
-import { clock, count, duration, percent, worked } from "../format.js";
-import { MISSING, block, breakable, choice, empty, figures, heading, link, loading, notice, processorLink, table } from "../parts.js";
+import { clock, count, duration, number, percent, worked } from "../format.js";
+import { MISSING, block, breakable, choice, copyable, empty, figures, heading, link, loading, notice, part, processorLink, table, tabs } from "../parts.js";
 import { address } from "../router.js";
-import { currentUser, editLink, mayEdit, needsEditor } from "../session.js";
+import { currentUser, denied, editLink, includes } from "../session.js";
 import { STATES, problems, settingsTable } from "../setup.js";
 import { settingsForm } from "../settingsform.js";
 
 const RANGES = [["1h", "1 hour"], ["6h", "6 hours"], ["24h", "24 hours"]];
+const MINUTES = { "1h": 60, "6h": 360, "24h": 1440 };
 
-export const title = ({ processor }) => processor ?? "Processors";
+export const title = ({ processor, add }) => processor ?? (add ? "Add a processor" : "Processors");
 
-export const load = ({ range = "24h", edit }) => (edit ? { setup: get("setup"), user: currentUser() } : { processors: get("overview", { range }), setup: get("setup"), user: currentUser() });
+export function load({ range = "24h", processor, tab, edit, add }) {
+  const user = currentUser();
+  if (add) return { user };
+  if (!processor) return { processors: get("overview", { range }) };
+  if (edit) return { setup: get("setup"), user };
+  if (tab === "settings") return { setup: get("setup"), user };
+  if (tab === "code") return { user, code: user.then((found) => (includes(found, "developer") ? get(`processors/${encodeURIComponent(processor)}/code`) : null)) };
+  return { processors: get("overview", { range }), setup: get("setup"), user, metrics: get("metrics", { refresh: "true", time_range: MINUTES[range] }) };
+}
 
-export function render({ processors: result, setup, user }, { range = "24h", processor, edit }) {
-  if (processor && edit) return editing(setup, user, processor, edit);
+export function render(parts, params) {
+  const { range = "24h", processor, tab, edit, add } = params;
+  if (add) return adding();
   const ranges = choice("Time range", RANGES, range, (value) => address("processors", { processor, range: value }));
-  return processor ? detail(result, setup, user, processor, ranges) : list(result, ranges);
+  if (!processor) return list(parts.processors, ranges);
+  if (edit) return editing(parts.setup, parts.user, processor, edit);
+  const views = [["", "Results"], ["settings", "Settings"], ...(includes(parts.user, "developer") || tab === "code" ? [["code", "Code"]] : [])];
+  const head = heading(breakable(processor), !tab && ranges, link("processors", {}, "Processors"), tabs("Parts of the processor", views, tab ?? "", (value) => address("processors", { processor, tab: value })));
+  if (tab === "settings") return [head, configuration(parts.setup, parts.user, processor)];
+  if (tab === "code") return [head, source(parts.code, parts.user)];
+  return [head, about(parts.setup, processor), results(parts.processors, processor), history(parts.processors, processor), measured(parts.metrics, processor, range)];
 }
 
 /** Files of one processor per step. Not being listed means it had none, provided the numbers could be read at all. */
@@ -30,11 +46,11 @@ function filesOf(name, { series, streams, failures, step }) {
 }
 
 function list(result, ranges) {
-  const head = heading("Processors", ranges);
+  const head = heading("Processors", [ranges, h("a", { class: "button", href: address("processors", { add: "1" }) }, "Add a processor")]);
   if (!result) return [head, loading()];
   if (!result.ok) return [head, notice(failure(result, "The processors are"))];
   const { data } = result;
-  if (!data.processors.length) return [head, empty(["No processor is configured. ", h("a", { class: "link", href: address("setup") }, "Setup says how to add one.")])];
+  if (!data.processors.length) return [head, empty("No processor is configured yet.")];
   const times = data.series.map((point) => point.time);
   const steps = new Map(data.processors.map(({ name }) => [name, filesOf(name, data)]));
   const top = highest([...steps.values()]);
@@ -46,8 +62,7 @@ function list(result, ranges) {
       table(
         "Processors",
         [
-          { name: "Processor", cell: ({ name, versions }) => [processorLink(name), h("div", { class: "muted under" }, versions.join(", "))] },
-          { name: "Watches", wide: true, cell: ({ directories }) => h("ul", null, directories.map(({ path }) => h("li", { class: "mono" }, path))) },
+          { name: "Processor", cell: ({ name, directories }) => [processorLink(name), h("ul", { class: "muted under" }, directories.map(({ path }) => h("li", { class: "mono" }, breakable(path))))] },
           {
             name: times.length ? activityHeading(times, data.step, top) : "Files over time",
             wide: true,
@@ -65,18 +80,33 @@ function list(result, ranges) {
   ];
 }
 
-function detail(result, setup, user, name, ranges) {
-  const parent = link("processors", {}, "Processors");
-  return [heading(breakable(name), ranges, parent), intro(setup, name), results(result, name), configuration(setup, user, name), history(result, name)];
-}
+const adding = () => [
+  heading("Add a processor", null, link("processors", {}, "Processors")),
+  part(
+    "With Claude",
+    h("p", null, "Say what you want to measure. Claude writes the processor, tries it on your files and shows you the result before it saves."),
+    h("p", null, "Connect Claude once, with an access key that may write processors."),
+    h("p", null, h("a", { class: "button main", href: address("account") }, "Connect Claude")),
+  ),
+  part(
+    "On the command line",
+    h("p", null, "One command creates a processor that works, with its settings, and lets it watch a folder."),
+    copyable("pixi run new-processor part_size --folder input/parts"),
+    h("p", null, "Write your measurement in ", h("code", null, "src/algorithms/part_size.py"), ". Then check everything:"),
+    copyable("pixi run check-setup"),
+  ),
+  part("Then", h("p", null, "A new processor is used after a restart."), h("p", null, "Restart the pipeline and the dashboard, and put a file into the folder.")),
+];
 
-function intro(setup, name) {
+function about(setup, name) {
   const known = setup?.data?.processors.filter((candidate) => candidate.name === name) ?? [];
+  if (!known.length) return null;
+  const folders = setup.data.folders.filter(({ processor }) => processor === name);
   return h(
     "section",
-    { class: "block line-up", "aria-label": "About" },
-    known.length > 0 && h("p", null, known[0].description),
-    h("span", { class: "line-up" }, h("a", { class: "button", href: address("tasks", { processor: name }) }, "Tasks"), h("a", { class: "button", href: address("metrics", { processor: name }) }, "Metrics")),
+    { class: "block", "aria-label": "About" },
+    h("p", null, known[0].description),
+    h("p", { class: "muted" }, folders.length ? ["Watches ", folders.map(({ path }, i) => [i > 0 && ", ", h("code", null, path)]), `. Version ${folders[0].version}.`] : "No folder uses it."),
   );
 }
 
@@ -96,64 +126,6 @@ function results(result, name) {
   ];
 }
 
-function configuration(setup, user, name) {
-  if (!setup) return block("Settings", loading());
-  if (!setup.ok) return block("Settings", notice(failure(setup, "The settings are")));
-  const { data } = setup;
-  const folders = data.folders.filter(({ processor }) => processor === name);
-  const isUpToDate = data.state === "applied";
-  return [
-    !isUpToDate && notice([STATES[data.state][1], problems(data)]),
-    folders.length ? folders.map((folder) => settled(folder, data.root, user)) : unused(data.processors.filter((candidate) => candidate.name === name)),
-  ];
-}
-
-const unused = (known) => [
-  block("Settings", h("p", { class: "muted" }, "No folder uses this processor. ", h("a", { class: "link", href: address("setup") }, "Setup says how to add one."))),
-  known.map(({ version, settings }) => settings.length > 0 && block(`Defaults of version ${version}`, settingsTable("Default settings", settings))),
-];
-
-const settled = ({ key, path, file, version, processor, settings }, root, user) =>
-  h(
-    "div",
-    { class: "settled" },
-    block(
-      ["Settings", settings.length > 0 && editLink(user, address("processors", { processor, edit: key }))],
-      settings.length ? settingsTable(`Settings for ${path}`, settings) : h("p", { class: "muted" }, "This processor has no settings."),
-    ),
-    block(
-      "Where it is set",
-      h(
-        "dl",
-        { class: "stack" },
-        fact("Folder", h("code", null, path)),
-        fact("Version", version),
-        fact("Settings file", h("code", null, `${root}/${file}`)),
-        fact("To use a change", "Restart the pipeline. It reads the file when it starts."),
-      ),
-    ),
-  );
-
-/** The form for the settings of one folder. Two folders can share a file, and then both change. */
-function editing(setup, user, name, key) {
-  const parent = processorLink(name);
-  const head = heading("Edit settings", null, parent);
-  if (!setup || user === undefined) return [head, loading()];
-  if (!setup.ok) return [head, notice(failure(setup, "The settings are"))];
-  const { folders, root } = setup.data;
-  const folder = folders.find((candidate) => candidate.key === key && candidate.processor === name);
-  if (!folder) return [head, empty("This folder does not use the processor any more.")];
-  const others = folders.filter(({ file, key: other }) => file === folder.file && other !== key).map(({ path }) => path);
-  return [
-    head,
-    mayEdit(user)
-      ? block(null, settingsForm({ files: [folder], root, back: address("processors", { processor: name }), note: others.length > 0 && `The same file is used by ${others.join(", ")}. The change applies there too.` }))
-      : needsEditor(user),
-  ];
-}
-
-const fact = (name, ...content) => h("div", null, h("dt", { class: "muted" }, name), h("dd", null, content));
-
 function history(result, name) {
   if (!result?.ok || !result.data.series.length) return null;
   const { series, step } = result.data;
@@ -161,7 +133,7 @@ function history(result, name) {
   const failed = steps.map((one) => one?.failed ?? null);
   const label = step === 60 ? "Files per minute" : `Files per ${step / 60} minutes`;
   return block(
-    label,
+    [label, h("a", { class: "button", href: address("tasks", { processor: name }) }, "See its results")],
     columns({
       label,
       x: series.map((point) => point.time),
@@ -172,5 +144,98 @@ function history(result, name) {
       ],
       formatX: clock,
     }),
+  );
+}
+
+function measured(result, name, range) {
+  if (!result) return block("Measurements", loading());
+  if (!result.ok) return block("Measurements", notice(failure(result, "The measurements are")));
+  const rows = result.data.metrics.filter((metric) => metric.processor_name === name);
+  if (!rows.length) return block("Measurements", h("p", { class: "muted" }, "Nothing was measured in this period."));
+  const open = (metric) => ({ metric: metric.metric_name, processor: name, version: metric.processor_version, range: String(MINUTES[range]) });
+  return block(
+    "Measurements",
+    table(
+      "Measurements",
+      [
+        { name: "Metric", cell: (metric) => link("metrics", open(metric), breakable(metric.metric_name)) },
+        { name: "Mean over time", wide: true, cell: (metric) => sparkline(metric.trend, `Course of ${metric.metric_name}`) },
+        { name: "Values", num: true, cell: (metric) => count(metric.count) },
+        { name: "Mean", num: true, cell: (metric) => number(metric.avg) },
+        { name: "Min", num: true, wide: true, cell: (metric) => number(metric.min) },
+        { name: "Max", num: true, wide: true, cell: (metric) => number(metric.max) },
+      ],
+      rows,
+    ),
+  );
+}
+
+function configuration(setup, user, name) {
+  if (!setup) return loading();
+  if (!setup.ok) return notice(failure(setup, "The settings are"));
+  const { data } = setup;
+  const folders = data.folders.filter(({ processor }) => processor === name);
+  return [
+    data.state !== "applied" && notice([STATES[data.state][1], problems(data)]),
+    folders.length ? folders.map((folder) => settled(folder, data.root, user)) : unused(data.processors.filter((candidate) => candidate.name === name)),
+  ];
+}
+
+const unused = (known) =>
+  known.map(({ name, version, settings }) =>
+    part(
+      `Version ${version}`,
+      [h("p", null, "No folder uses this processor. These are its defaults."), h("p", null, "To use it:")],
+      copyable(`pixi run watch-folder input/${name} --processor ${name}`),
+      settings.length > 0 && settingsTable("Default settings", settings),
+    ),
+  );
+
+const settled = ({ key, path, file, version, processor, settings }, root, user) =>
+  part(
+    path,
+    [
+      h("dl", { class: "stack" }, fact("Settings file", h("code", null, `${root}/${file}`)), fact("Version", version)),
+      settings.length > 0 && editLink(user, address("processors", { processor, tab: "settings", edit: key })),
+    ],
+    settings.length ? settingsTable(`Settings for ${path}`, settings) : h("p", { class: "muted" }, "This processor has no settings."),
+  );
+
+const fact = (name, ...content) => h("div", null, h("dt", { class: "muted" }, name), h("dd", null, content));
+
+/** The form for the settings of one folder. Two folders can share a file, and then both change. */
+function editing(setup, user, name, key) {
+  const back = address("processors", { processor: name, tab: "settings" });
+  const head = heading("Edit settings", null, h("a", { href: back }, breakable(name)));
+  if (!setup || user === undefined) return [head, loading()];
+  if (!setup.ok) return [head, notice(failure(setup, "The settings are"))];
+  if (!includes(user, "editor")) return [head, denied(user, "editor", "change settings")];
+  const { folders, root } = setup.data;
+  const folder = folders.find((candidate) => candidate.key === key && candidate.processor === name);
+  if (!folder) return [head, empty("This folder does not use the processor any more.")];
+  const others = folders.filter(({ file, key: other }) => file === folder.file && other !== key).map(({ path }) => path);
+  return [
+    head,
+    part(
+      folder.path,
+      [h("p", null, "Try new values on the newest files before you save them."), h("p", null, "Saved values are used after the next restart of the pipeline.")],
+      settingsForm({ files: [folder], root, back, trial: { processor: name, folder: key }, note: others.length > 0 && `The same file is used by ${others.join(", ")}. The change applies there too.` }),
+    ),
+  ];
+}
+
+function source(result, user) {
+  if (user === undefined) return loading();
+  if (!includes(user, "developer")) return denied(user, "developer", "read code");
+  if (!result) return loading();
+  if (!result.ok) return notice(failure(result, "The code is"));
+  const { file, code, version, fingerprint } = result.data;
+  return part(
+    "Code",
+    [
+      h("dl", { class: "stack" }, fact("File", h("code", null, file)), fact("Version", version), fact("Fingerprint", h("code", null, fingerprint))),
+      h("p", null, "Change it in your editor or ", h("a", { class: "link", href: address("account") }, "with Claude"), "."),
+    ],
+    h("pre", { class: "source", tabindex: "0", "aria-label": file }, code),
   );
 }

@@ -59,6 +59,8 @@ export const clock = (seconds) =>
 export const moment = (seconds) =>
   new Date(seconds * 1000).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 
+export const date = (seconds) => new Date(seconds * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+
 /** The start of a long id. The full id stays in the title of the element. */
 export const shortId = (id) => id.slice(0, 10);
 

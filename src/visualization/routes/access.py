@@ -15,7 +15,11 @@ from flask import Blueprint, Response, current_app, g, jsonify, request
 from src.access.accounts import SESSION_SECONDS, Accounts, RefusedError, Role, SignInRefusedError
 from src.access.journal import Journal
 from src.access.store import Store
+from src.setup.code import ProcessorCode
 from src.setup.edit import Change, EditRefusedError, SettingsEditor
+from src.setup.extend import RefusedError as CommandRefusedError
+from src.setup.folders import Folders
+from src.setup.trial import Trials
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -43,13 +47,23 @@ class AccessServices:
     accounts: Accounts
     journal: Journal
     editor: SettingsEditor
+    trials: Trials
+    code: ProcessorCode
+    folders: Folders
 
 
-def open_access(database: Path, config_root: Path) -> AccessServices:
-    """Open the database, creating it if needed."""
+def open_access(
+    database: Path, config_root: Path, *, allow_code: bool = False, allow_clients: bool = True
+) -> AccessServices:
+    """Open the database, creating it if needed. ``allow_code`` lets developers write processors."""
     store = Store(database)
     journal = Journal(store)
-    return AccessServices(Accounts(store), journal, SettingsEditor(config_root, journal))
+    editor = SettingsEditor(config_root, journal)
+    project = config_root.parent.parent
+    trials = Trials(project)
+    code = ProcessorCode(project, editor, trials, is_enabled=allow_code)
+    folders = Folders(project, editor, database.parent, allow_clients=allow_clients)
+    return AccessServices(Accounts(store), journal, editor, trials, code, folders)
 
 
 class _BadRequestError(ValueError):
@@ -68,7 +82,7 @@ def _user() -> User | None:
 def needs(role: Role) -> Callable[[Callable[P, FlaskResponse]], Callable[P, FlaskResponse]]:
     """Let only users with this role, or one that includes it, use an endpoint.
 
-    They are in ``g.user`` then, and the token of their session in ``g.session``.
+    They are in ``g.user`` then, the token of their session in ``g.session``, and both together in ``g.caller``.
     """
 
     def decorate(endpoint: Callable[P, FlaskResponse]) -> Callable[P, FlaskResponse]:
@@ -83,6 +97,7 @@ def needs(role: Role) -> Callable[[Callable[P, FlaskResponse]], Callable[P, Flas
                 return jsonify({"error": f"This needs the role {role.value}"}), 403
             g.user = user
             g.session = request.cookies[COOKIE]
+            g.caller = _services().accounts.caller(user, g.session)
             return endpoint(*args, **kwargs)
 
         return guarded
@@ -96,7 +111,8 @@ def _bad_request(error: _BadRequestError) -> FlaskResponse:
 
 
 @access_bp.errorhandler(RefusedError)
-def _refused(error: RefusedError) -> FlaskResponse:
+@access_bp.errorhandler(CommandRefusedError)
+def _refused(error: ValueError) -> FlaskResponse:
     return jsonify({"error": str(error)}), 409
 
 
@@ -146,7 +162,13 @@ def _shown(user: User) -> dict[str, Any]:
 def session() -> FlaskResponse:
     """Return who is signed in, and whether anybody could sign in at all."""
     user = _user()
-    return jsonify({"user": _shown(user) if user else None, "has_users": bool(_services().accounts.users())})
+    return jsonify(
+        {
+            "user": _shown(user) if user else None,
+            "has_users": bool(_services().accounts.users()),
+            "code_enabled": _services().code.is_enabled,
+        }
+    )
 
 
 @access_bp.post("/session")
@@ -213,15 +235,125 @@ def change_settings() -> FlaskResponse:
     if not all(isinstance(entry, dict) and {"before", "after"} <= entry.keys() for entry in entries):
         msg = "A change has a file, a name, before and after"
         raise _BadRequestError(msg)
+    reason = _reason(body)
+    changes = [Change(_text(entry, "file"), _text(entry, "name"), entry["before"], entry["after"]) for entry in entries]
+    _services().editor.apply(changes, g.caller, reason)
+    return jsonify({})
+
+
+@access_bp.post("/trial")
+@needs(Role.EDITOR)
+def try_settings() -> FlaskResponse:
+    """Run a processor on the newest files of a folder, with its settings and with others. Changes nothing."""
+    body = _body()
+    changes = body.get("changes")
+    if not isinstance(changes, dict):
+        msg = "changes must be an object"
+        raise _BadRequestError(msg)
+    return jsonify(
+        _services().trials.evaluate(_text(body, "processor"), folder=_text(body, "folder"), changes=changes, images=1)
+    )
+
+
+@access_bp.get("/processors/<name>/code")
+@needs(Role.DEVELOPER)
+def code(name: str) -> FlaskResponse:
+    """Return the code of a processor."""
+    return jsonify(asdict(_services().code.read(name)))
+
+
+# Folders and other devices
+
+
+def _reason(body: dict[str, Any]) -> str:
     reason = _text(body, "reason").strip()
     if len(reason) > _MAX_REASON:
         msg = f"The reason has at most {_MAX_REASON} characters"
         raise _BadRequestError(msg)
-    changes = [Change(_text(entry, "file"), _text(entry, "name"), entry["before"], entry["after"]) for entry in entries]
-    actor, session = g.user.name, g.session
-    _services().editor.apply(
-        changes, actor, reason, lambda database: Accounts.permit(database, actor, Role.EDITOR, session)
-    )
+    return reason
+
+
+@access_bp.post("/folders")
+@needs(Role.DEVELOPER)
+def add_folder() -> FlaskResponse:
+    """Let a processor watch one more folder, on this machine or on a client."""
+    body = _body()
+    client = _text(body, "client") or None
+    _services().folders.watch(_text(body, "path"), _text(body, "processor"), g.caller, _reason(body), client)
+    return jsonify({}), 201
+
+
+@access_bp.delete("/folders/<key>")
+@needs(Role.DEVELOPER)
+def stop_folder(key: str) -> FlaskResponse:
+    """Stop watching a folder. Files, settings and results stay."""
+    _services().folders.stop(key, g.caller, _reason(_body()))
+    return jsonify({})
+
+
+@access_bp.get("/clients")
+@needs(Role.DEVELOPER)
+def client_key() -> FlaskResponse:
+    """Return what has to be put on a device to let Tapline read there. The clients themselves are in /api/setup."""
+    return jsonify({"public_key": _services().folders.public_key()})
+
+
+@access_bp.post("/clients")
+@needs(Role.DEVELOPER)
+def create_client() -> FlaskResponse:
+    """Add another device."""
+    body = _body()
+    port = body.get("port")
+    if not isinstance(port, int) or isinstance(port, bool):
+        msg = "port must be a whole number"
+        raise _BadRequestError(msg)
+    name, address, user = (_text(body, key) for key in ("name", "address", "user"))
+    _services().folders.add_client(name.strip(), address, user, port, g.caller, _reason(body))
+    return jsonify({}), 201
+
+
+@access_bp.post("/clients/<name>/check")
+@needs(Role.DEVELOPER)
+def check_client(name: str) -> FlaskResponse:
+    """Connect to a device now."""
+    return jsonify(asdict(_services().folders.check(name)))
+
+
+@access_bp.delete("/clients/<name>")
+@needs(Role.DEVELOPER)
+def forget_client(name: str) -> FlaskResponse:
+    """Forget a device no folder uses."""
+    _services().folders.remove_client(name, g.caller, _reason(_body()))
+    return jsonify({})
+
+
+# Access keys
+
+
+@access_bp.get("/keys")
+@needs(Role.VIEWER)
+def keys() -> FlaskResponse:
+    """Return the access keys of whoever asks, without the keys themselves."""
+    return jsonify({"keys": [asdict(key) for key in _services().accounts.keys(g.user.name)]})
+
+
+@access_bp.post("/keys")
+@needs(Role.VIEWER)
+def create_key() -> FlaskResponse:
+    """Create an access key and return it. It is shown this once and stored nowhere."""
+    body = _body()
+    days = body.get("days")
+    if not isinstance(days, int) or isinstance(days, bool):
+        msg = "days must be a whole number"
+        raise _BadRequestError(msg)
+    return jsonify({"key": _services().accounts.create_key(g.session, _text(body, "name"), _role(body), days)}), 201
+
+
+@access_bp.delete("/keys/<int:key_id>")
+@needs(Role.VIEWER)
+def remove_key(key_id: int) -> FlaskResponse:
+    """Remove an access key of whoever asks."""
+    _services().accounts.remove_key(g.session, key_id)
     return jsonify({})
 
 
@@ -235,7 +367,9 @@ def log() -> FlaskResponse:
     before = request.args.get("before", type=int)
     before = None if before is None else max(0, min(before, 2**62))  # what the database can compare
     entries = _services().journal.entries(kinds, before=before, limit=_PAGE + 1)
-    shown = [{**asdict(entry), "at": entry.at} for entry in entries[:_PAGE]]
+    shown = [asdict(entry) for entry in entries[:_PAGE]]
+    if not g.user.role.includes(Role.DEVELOPER):  # The same as for the code itself.
+        shown = [{**entry, "detail": None} for entry in shown]
     return jsonify({"entries": shown, "more": len(entries) > _PAGE})
 
 

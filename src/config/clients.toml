@@ -1,0 +1,11 @@
+# Other devices whose folders are watched. Tapline reads them over SSH and never changes anything there.
+# "pixi run add-client" and the page Pipeline of the dashboard fill in this file.
+#
+# [client.line_pc]
+# address = "192.168.1.30"
+# user = "camera"
+# host_key = "ssh-ed25519 AAAA..."   what the device proves its identity with
+#
+# [folder.scans]                     the name of the folder in pipeline.toml that gets the copies
+# client = "line_pc"
+# path = "/home/camera/scans"

@@ -4,7 +4,7 @@ import { failure, get } from "../api.js";
 import { bars, heatmap, line, scatter, sparkline } from "../charts.js";
 import { h } from "../dom.js";
 import { UNKNOWN, axis, count, number, percent } from "../format.js";
-import { INCOMPLETE, block, breakable, choice, empty, figures, heading, link, loading, notice, processorLink, select, table } from "../parts.js";
+import { INCOMPLETE, block, breakable, choice, empty, figures, grouped, heading, link, loading, notice, processorLink, select } from "../parts.js";
 import { address } from "../router.js";
 
 const RANGES = [["60", "1 hour"], ["1440", "24 hours"], ["", "All"]];
@@ -50,18 +50,17 @@ function list(result, params) {
     rows.length
       ? block(
           null,
-          table(
+          grouped(
             "Metrics",
             [
               { name: "Metric", cell: (metric) => link("metrics", open(metric), breakable(metric.metric_name)) },
-              { name: "Processor", cell: (metric) => processorLink(metric.processor_name) },
               { name: "Mean over time", wide: true, cell: (metric) => sparkline(metric.trend, `Course of ${metric.metric_name}`) },
               { name: "Values", num: true, wide: true, cell: (metric) => count(metric.count) },
               { name: "Mean", num: true, cell: (metric) => number(metric.avg) },
               { name: "Min", num: true, wide: true, cell: (metric) => number(metric.min) },
               { name: "Max", num: true, wide: true, cell: (metric) => number(metric.max) },
             ],
-            rows,
+            [...new Set(rows.map((metric) => metric.processor_name))].map((name) => ({ title: processorLink(name), rows: rows.filter((metric) => metric.processor_name === name) })),
           ),
         )
       : empty("No metrics in this period."),

@@ -11,15 +11,18 @@ pytest.importorskip("playwright")
 
 from playwright.sync_api import Page, expect
 
+from tests.ui.test_dashboard import answer_with
 from tools.demo import PASSWORD
 
 BLOB = "#/processors?processor=blob_detection"
-EDIT = f"{BLOB}&edit=blob_detection"
+SETTINGS = f"{BLOB}&tab=settings"
+EDIT = f"{SETTINGS}&edit=blob_detection"
 
 
 def sign_in(page: Page, name: str, password: str = PASSWORD) -> None:
-    page.get_by_label("Name").fill(name)
-    page.get_by_label("Password", exact=True).fill(password)
+    form = page.locator(".entry form")  # other pages have fields for a name too
+    form.get_by_label("Name").fill(name)
+    form.get_by_role("textbox", name="Password", exact=True).fill(password)
     page.get_by_role("button", name="Sign in").click()
 
 
@@ -34,15 +37,15 @@ def signed_in(open_page):
     def open_as(name: str, address: str, **options: object) -> Page:
         page = open_page(f"#/account?next={quote(address, safe='')}", **options)
         sign_in(page, name)
-        expect(page.locator("#account")).to_have_text(name)
-        page.get_by_role("form", name="Sign in").wait_for(state="detached")  # it has a field for a name too
+        expect(page.locator("#account")).to_contain_text(name)
+        page.locator(".entry").wait_for(state="detached")
         return page
 
     return open_as
 
 
 def test_from_looking_to_a_change_in_the_log(open_page) -> None:
-    page = open_page(BLOB)
+    page = open_page(SETTINGS)
     page.get_by_role("link", name="Sign in to edit").click()
     sign_in(page, "editor")
 
@@ -59,8 +62,8 @@ def test_from_looking_to_a_change_in_the_log(open_page) -> None:
     expect(page.locator(".value.is-changed")).to_have_text(["250", "false"])
     expect(page.get_by_text("Restart the pipeline to use what is shown here")).to_be_visible()
 
-    go(page, "#/setup?view=log")
-    newest = page.locator(".log tbody tr").first
+    go(page, "#/log")
+    newest = page.locator(".log tbody tr:not(.group)").first
     expect(newest).to_contain_text("editor")
     expect(newest).to_contain_text(re.compile(r"detector\.filter_by_color\s*true → false"))
     expect(newest).to_contain_text("Dust was counted")
@@ -111,33 +114,33 @@ def test_a_refresh_does_not_empty_the_form(signed_in) -> None:
 
 
 def test_general_settings_can_be_changed_and_connections_cannot(signed_in) -> None:
-    page = signed_in("editor", "#/setup?edit=pipeline")
+    page = signed_in("editor", "#/pipeline?edit=1")
     page.get_by_label("workers.max_workers").fill("4")
     page.get_by_label("windows.tumbling_size_sec").fill("30")
     expect(page.get_by_label("broker.bootstrap_servers")).to_have_count(0)
 
     page.get_by_role("button", name="Save 2 changes").click()
 
-    general = page.get_by_role("region", name="Pipeline and connections")
+    general = page.locator(".scroll[aria-label=Behaviour]")
     expect(general.locator("tr").filter(has_text="max_workers").locator(".value")).to_have_text("4")
     expect(general.locator("tr").filter(has_text="tumbling_size_sec").locator(".value")).to_have_text("30")
 
 
 def test_a_viewer_reads_the_log_and_changes_nothing(signed_in) -> None:
-    page = signed_in("viewer", BLOB)
+    page = signed_in("viewer", SETTINGS)
     expect(page.locator(".settings")).to_be_visible()
     expect(page.get_by_role("link", name="Edit", exact=True)).to_have_count(0)
     go(page, EDIT)
-    expect(page.get_by_text("Your role is Viewer")).to_be_visible()
-    go(page, "#/setup?view=log")
+    expect(page.get_by_text("To change settings you need to be Editor or Developer or Administrator")).to_be_visible()
+    go(page, "#/log")
     expect(page.locator(".log")).to_contain_text("Blurred images passed")
-    expect(page.get_by_role("link", name="Users")).to_have_count(0)
-    go(page, "#/setup?view=users")
-    expect(page.get_by_text("Only administrators can manage users")).to_be_visible()
+    expect(page.get_by_role("link", name="Users")).to_be_hidden()
+    go(page, "#/users")
+    expect(page.get_by_text("To manage users you need to be Administrator")).to_be_visible()
 
 
 def test_an_administrator_adds_someone_who_chooses_a_password(signed_in) -> None:
-    page = signed_in("admin", "#/setup?view=users")
+    page = signed_in("admin", "#/users")
     page.get_by_label("Name").fill("eve")
     page.get_by_label("Role", exact=True).select_option("editor")
     page.get_by_role("button", name="Add", exact=True).click()
@@ -154,25 +157,26 @@ def test_an_administrator_adds_someone_who_chooses_a_password(signed_in) -> None
 
     expect(page.locator("h1")).to_have_text("Choose a password")
     page.get_by_label("Current password").fill(first)
-    page.get_by_label("New password", exact=True).fill("another long password")
+    page.get_by_role("textbox", name="New password", exact=True).fill("another long password")
     page.get_by_label("New password again").fill("something different")
     page.get_by_role("button", name="Save the password").click()
     expect(page.get_by_text("typed in two different ways")).to_be_visible()
     page.get_by_label("New password again").fill("another long password")
     page.get_by_role("button", name="Save the password").click()
-    expect(page.get_by_role("region", name="User")).to_contain_text("eve Editor")
+    expect(page.locator("h1")).to_have_text("Overview")
+    expect(page.locator("#account")).to_have_text("eveEditor")
 
 
 def test_a_new_password_for_someone_is_shown_once(signed_in) -> None:
-    page = signed_in("admin", "#/setup?view=users")
+    page = signed_in("admin", "#/users")
     page.on("dialog", lambda dialog: dialog.accept())
 
     page.get_by_role("button", name="New password for viewer").click()
 
     expect(page.get_by_role("status", name="First password")).to_contain_text("First password of viewer")
-    go(page, "#/setup?view=log&kind=users")
-    expect(page.locator(".log tbody tr").first).to_contain_text("Gave viewer a new first password")
-    go(page, "#/setup?view=users")
+    go(page, "#/log?kind=users")
+    expect(page.locator(".log tbody tr:not(.group)").first).to_contain_text("Gave viewer a new first password")
+    go(page, "#/users")
     expect(page.get_by_role("status", name="First password")).to_have_count(0)
 
 
@@ -181,7 +185,7 @@ def test_a_wrong_password_is_said_and_the_field_is_emptied(open_page) -> None:
     sign_in(page, "editor", "not the password")
 
     expect(page.get_by_text("The name or the password is wrong")).to_be_visible()
-    expect(page.get_by_label("Password", exact=True)).to_have_value("")
+    expect(page.get_by_role("textbox", name="Password", exact=True)).to_have_value("")
     expect(page.get_by_label("Name")).to_have_value("editor")
 
 
@@ -192,7 +196,16 @@ def test_signing_in_leads_only_to_a_page_of_the_dashboard(signed_in) -> None:
 @pytest.mark.parametrize("width", [320, 390])
 def test_the_new_pages_fit_on_a_phone(signed_in, width: int) -> None:
     page = signed_in("admin", "#/account", width=width)
-    for address in ("#/account", EDIT, "#/setup?view=log", "#/setup?view=log&kind=users", "#/setup?view=users"):
+    for address in (
+        "#/account",
+        EDIT,
+        SETTINGS,
+        "#/log",
+        "#/log?kind=users",
+        "#/users",
+        "#/pipeline",
+        "#/processors?add=1",
+    ):
         go(page, address)
         page.wait_for_timeout(400)
         assert page.evaluate("document.documentElement.scrollWidth") <= width, address
@@ -203,8 +216,202 @@ def test_the_new_pages_are_readable(signed_in, scheme: str) -> None:
     from tests.ui.test_dashboard import CONTRAST
 
     page = signed_in("admin", EDIT, scheme=scheme)
-    for address in (EDIT, "#/setup?view=log", "#/setup?view=users", "#/account"):
+    for address in (EDIT, "#/log", "#/users", "#/account"):
         go(page, address)
         page.wait_for_timeout(400)
         ratio, text = page.evaluate(CONTRAST)
         assert ratio >= 4.5, text
+
+
+def test_the_sign_in_page_stands_alone_and_shows_the_password_on_request(open_page) -> None:
+    page = open_page("#/account")
+
+    expect(page.locator(".side")).to_be_hidden()
+    secret = page.get_by_role("textbox", name="Password", exact=True)
+    secret.fill("abc")
+    page.get_by_role("button", name="Show").click()
+    expect(secret).to_have_attribute("type", "text")
+    page.get_by_role("button", name="Hide").click()
+    expect(secret).to_have_attribute("type", "password")
+    page.get_by_role("link", name="Look around without signing in").click()
+    expect(page.locator("h1")).to_have_text("Overview")
+    expect(page.locator(".side")).to_be_visible()
+    expect(page.get_by_role("link", name="Log", exact=True)).to_be_hidden()  # it needs a user
+
+
+def test_new_settings_can_be_tried_before_they_are_saved(signed_in) -> None:
+    page = signed_in("editor", EDIT)
+    attempt = page.get_by_role("button", name="Try it")
+    expect(attempt).to_be_disabled()
+    page.get_by_label("detector.min_area").fill("250")
+
+    attempt.click()
+
+    result = page.get_by_role("status", name="Result of the trial")
+    expect(result).to_contain_text("Tried on 5 files", timeout=20_000)
+    now, then = (
+        float(text.split()[0])
+        for text in result.locator("tr").filter(has_text="blob_count").locator("td.num").all_inner_texts()
+    )
+    assert then < now
+    expect(page.get_by_label("detector.min_area")).to_have_value("250")
+    go(page, SETTINGS)
+    expect(page.locator(".value.is-changed")).to_have_count(0)  # nothing was saved
+
+
+def test_a_trial_that_is_refused_says_why(signed_in) -> None:
+    page = signed_in("editor", EDIT)
+    page.get_by_label("detector.min_circularity").fill("7")
+
+    page.get_by_role("button", name="Try it").click()
+
+    expect(page.get_by_text("must be at most 1, not 7")).to_be_visible(timeout=20_000)
+
+
+def test_a_key_for_claude_is_shown_once_with_the_command(signed_in) -> None:
+    page = signed_in("editor", "#/account")
+    roles = page.get_by_label("What it may do").locator("option").all_inner_texts()
+    assert [role.split(":")[0] for role in roles] == ["Viewer", "Editor"]  # not more than one has
+    page.get_by_label("What it may do").select_option("editor")
+    page.get_by_role("button", name="Create a key").click()
+
+    command = page.get_by_role("status", name="New access key").locator("code").inner_text()
+    assert command.startswith("claude mcp add --transport http tapline http://127.0.0.1")
+    key = re.search(r"Bearer (tapline_[\w-]+)", command)[1]
+    answer = page.request.post(
+        page.url.split("#")[0] + "mcp",
+        headers={"Authorization": f"Bearer {key}"},
+        data={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+    )
+    assert "change_settings" in answer.text()
+
+    page.get_by_role("button", name="Done").click()
+    expect(page.get_by_text(key)).to_have_count(0)
+    page.get_by_role("button", name="Remove Claude").click()
+    expect(page.get_by_role("button", name="Remove Claude")).to_have_count(0)
+
+
+def test_a_developer_reads_code_and_an_editor_does_not(signed_in) -> None:
+    page = signed_in("developer", f"{BLOB}&tab=code")
+    expect(page.locator(".source")).to_contain_text("class BlobDetectionProcessor(Processor)")
+
+    page = signed_in("editor", BLOB)
+    expect(page.get_by_role("link", name="Results", exact=True)).to_be_visible()
+    expect(page.get_by_role("link", name="Code", exact=True)).to_have_count(0)
+
+
+def test_on_a_phone_the_navigation_is_behind_a_button(open_page) -> None:
+    page = open_page("#/overview", width=390)
+    metrics = page.locator(".pages").get_by_role("link", name="Metrics")
+    expect(metrics).to_be_hidden()
+
+    page.get_by_role("button", name="Menu").click()
+    metrics.click()
+
+    expect(page.locator("h1")).to_have_text("Metrics")
+    expect(metrics).to_be_hidden()
+
+
+def test_where_there_is_room_the_newest_task_is_open(open_page) -> None:
+    page = open_page("#/tasks")
+    expect(page.locator(".detail img")).to_be_visible()  # its picture comes first
+    assert "task=" in page.url
+
+    expect(open_page("#/tasks", width=390).locator(".detail")).to_have_count(0)
+
+
+def test_a_slow_answer_does_not_empty_the_sign_in_form(open_page) -> None:
+    page = open_page("#/account")
+    drawn = page.evaluate(
+        """async () => {
+             const form = document.querySelector("form");
+             await new Promise((resolve) => setTimeout(resolve, 800));
+             return form === document.querySelector("form");
+           }""",
+    )
+    assert drawn
+
+
+def test_a_folder_can_be_added_and_left_again(signed_in) -> None:
+    page = signed_in("developer", "#/pipeline")
+    page.on("dialog", lambda dialog: dialog.accept())
+    folders = page.locator(".scroll[aria-label=Folders] tbody tr")
+    expect(folders).to_have_count(5)
+    page.get_by_role("link", name="Add a folder").click()
+    page.get_by_label("Folder", exact=True).fill("/etc")
+    page.get_by_label("Processor", exact=True).select_option("edge_detection")
+    page.get_by_role("button", name="Add the folder").click()
+    expect(page.get_by_text("The folder has to be below input")).to_be_visible()
+    expect(page.get_by_label("Processor", exact=True)).to_have_value("edge_detection")  # nothing typed is lost
+
+    page.get_by_label("Folder", exact=True).fill("input/line2")
+    page.get_by_role("button", name="Add the folder").click()
+
+    expect(folders).to_have_count(6)
+    expect(folders.last).to_contain_text("edge_detection")
+    expect(page.get_by_text("Restart the pipeline to use what is shown here")).to_be_visible()
+    page.get_by_role("button", name="Stop watching input/line2").click()
+    expect(folders).to_have_count(5)
+    go(page, "#/log")
+    expect(page.locator(".log")).to_contain_text("route.line2.algorithm")
+
+
+def test_an_editor_sees_folders_and_clients_and_cannot_add_any(signed_in) -> None:
+    page = signed_in("editor", "#/pipeline")
+    expect(page.locator(".scroll[aria-label=Folders] tbody tr")).to_have_count(5)
+    expect(page.get_by_role("link", name="Add a folder")).to_have_count(0)
+    expect(page.get_by_role("button", name="Stop")).to_have_count(0)
+    go(page, "#/pipeline?add=client")
+    expect(page.get_by_text("To add folders and clients you need to be Developer or Administrator")).to_be_visible()
+
+
+def test_the_demo_says_that_it_connects_to_no_device(signed_in) -> None:
+    page = signed_in("developer", "#/pipeline?add=client")
+    page.get_by_label("IP address").fill("192.0.2.7")
+    page.get_by_label("Name", exact=True).fill("line_pc")
+    page.get_by_label("User").fill("camera")
+    page.get_by_role("button", name="Add the client").click()
+    expect(page.get_by_text("Other devices cannot be connected in the demo")).to_be_visible()
+    expect(page.get_by_label("IP address")).to_have_value("192.0.2.7")
+
+
+CLIENT = {
+    "name": "line_pc",
+    "address": "192.0.2.7",
+    "port": 22,
+    "user": "camera",
+    "fingerprint": "SHA256:abc",
+    "folders": ["line_pc_scans"],
+    "is_up": True,
+}
+
+
+@pytest.mark.parametrize("width", [390, 1280])
+def test_a_client_shows_how_to_let_tapline_in_and_whether_it_works(signed_in, width: int) -> None:
+    def add_client(page: Page) -> None:
+        def change(body: dict) -> None:
+            folder = {
+                **body["folders"][0],
+                "key": "line_pc_scans",
+                "client": "line_pc",
+                "remote_path": "/home/camera/scans",
+            }
+            body.update(clients=[CLIENT], folders=[*body["folders"], folder])
+
+        answer_with(page, "**/api/setup*", change)
+        page.route(
+            "**/api/clients?*", lambda route: route.fulfill(json={"public_key": "restrict ssh-ed25519 AAAA tapline"})
+        )
+        checked = {"is_connected": False, "message": "line_pc does not know the key of Tapline"}
+        page.route("**/api/clients/line_pc/check", lambda route: route.fulfill(json=checked))
+
+    page = signed_in("developer", "#/pipeline", prepare=add_client, width=width)
+    expect(page.locator(".scroll[aria-label=Clients]")).to_contain_text("Connected")
+    expect(page.locator(".scroll[aria-label=Folders]")).to_contain_text("/home/camera/scans")
+    page.locator(".scroll[aria-label=Clients]").get_by_role("link", name="line_pc").click()
+
+    expect(page.get_by_text("SHA256:abc")).to_be_visible()
+    expect(page.locator(".command").first).to_contain_text("restrict ssh-ed25519 AAAA tapline")
+    page.get_by_role("button", name="Check the connection").click()
+    expect(page.get_by_text("line_pc does not know the key of Tapline")).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth") <= width

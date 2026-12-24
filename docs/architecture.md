@@ -15,6 +15,8 @@ its own.
 
 ## The way of a file
 
+0. A file on another device is copied into a folder of its own first (`src/clients`), over SSH, once it stands still. The
+   steps after that do not know about it.
 1. **Ingest** (`src/ingest`) finds a file in a watched directory and waits until it has stopped growing. A file with
    the same path, size and date as one seen in the last hour is skipped. One that cannot be read, or whose task
    Kafka does not confirm, is tried again.
@@ -102,7 +104,13 @@ the page. The page loads nothing from other servers and allows no inline script.
 | `GET /api/buckets`, `GET /api/audit/verify` | Size of the storage, check of the event history |
 | `GET`, `POST`, `DELETE /api/session` | Who is signed in; sign in; sign out |
 | `POST /api/session/password` | Change the own password |
-| `POST /api/settings` | Change settings of one file (`editor`) |
+| `POST /api/settings` | Change settings (`editor`) |
+| `POST /api/trial` | Compare other settings on the newest files (`editor`) |
+| `GET /api/processors/<name>/code` | Code of a processor (`developer`) |
+| `POST /api/folders`, `DELETE /api/folders/<key>` | Watch a folder, stop watching it (`developer`) |
+| `GET`, `POST /api/clients`, `DELETE /api/clients/<name>`, `POST /api/clients/<name>/check` | Other devices (`developer`) |
+| `GET`, `POST /api/keys`, `DELETE /api/keys/<id>` | The own access keys |
+| `POST /mcp` | Model Context Protocol, with an access key |
 | `GET /api/log` | The log (`viewer`; users and sign-ins for `admin`) |
 | `GET`, `POST /api/users`, `PATCH /api/users/<name>`, `POST /api/users/<name>/password` | Manage users (`admin`) |
 | `GET /api/health` | Whether the server itself runs |
@@ -115,6 +123,10 @@ tokens as SHA-256. The session is a cookie no script can read and other websites
 something also needs a header only the own page can set. The role is read from the database for every request. A
 settings file is written aside and put in place at once, inside the transaction that adds the entry to the log
 (`src/setup/edit.py`).
+
+The interface for Claude (`src/visualization/routes/mcp.py`) keeps no state between requests and uses the same functions
+as the dashboard, so the same checks and the same log apply. `src/setup/trial.py` runs processors in a process of their
+own, and `src/setup/code.py` writes code, registry, routes and settings as one change.
 
 ## Why these parts
 

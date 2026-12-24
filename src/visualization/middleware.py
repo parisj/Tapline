@@ -120,7 +120,7 @@ def register_middleware(app: Flask) -> None:
     @app.before_request
     def check_rate_limit() -> FlaskResponse | None:
         """Apply rate limiting to API endpoints."""
-        if request.path.startswith("/api/"):
+        if request.path.startswith(("/api/", "/mcp")):
             client_ip = request.remote_addr or "unknown"
             if not rate_limiter.allow(client_ip):
                 logger.warning("Rate limit exceeded for client: %s", client_ip)
@@ -136,7 +136,7 @@ def register_middleware(app: Flask) -> None:
         Another website can make a browser send a request here, with the cookie. It cannot add a header of its own
         without asking first, and this server never allows it.
         """
-        if request.method in {"GET", "HEAD", "OPTIONS"}:
+        if request.method in {"GET", "HEAD", "OPTIONS"} or request.path == "/mcp":  # Programs bring a key instead.
             return None
         origin = request.headers.get("Sec-Fetch-Site", "same-origin")
         if request.headers.get("X-Requested-By") != "tapline" or origin != "same-origin" or not request.is_json:

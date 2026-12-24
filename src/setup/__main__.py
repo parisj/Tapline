@@ -11,7 +11,20 @@ import argparse
 import sys
 from pathlib import Path
 
-from src.setup.extend import CONFIG, RefusedError, new_processor, watch_folder
+from src.access.store import data_directory
+from src.clients.config import Client, ClientsError
+from src.clients.ssh import ConnectionFailedError, Identity, fingerprint, host_key_of
+from src.setup.extend import (
+    CONFIG,
+    Plan,
+    RefusedError,
+    add_client,
+    check_name,
+    example,
+    new_processor,
+    watch_folder,
+    write,
+)
 from src.setup.review import review
 
 
@@ -26,22 +39,42 @@ def main(argv: list[str] | None = None) -> int:
     watch = commands.add_parser("watch", help="let a processor watch one more folder")
     watch.add_argument("folder")
     watch.add_argument("--processor", required=True)
+    watch.add_argument("--client", help="the device the folder is on; without it, it is on this machine")
+    device = commands.add_parser("client", help="add another device, to watch folders there")
+    device.add_argument("name", help="small letters, digits and underscores")
+    device.add_argument("address", help="for example 192.168.1.30")
+    device.add_argument("--user", required=True, help="user on the device who may read the folder")
+    device.add_argument("--port", type=int, default=22)
     arguments = parser.parse_args(argv)
 
     if arguments.command == "check":
         return check()
     try:
         if arguments.command == "new":
-            written = new_processor(arguments.name, arguments.folder)
+            written = write(_new(arguments.name, arguments.folder))
             steps = [f"Write your measurement in src/algorithms/{arguments.name}.py", "pixi run check-setup"]
+        elif arguments.command == "client":
+            identity = Identity(data_directory())
+            host_key = host_key_of(arguments.address, arguments.port)
+            client = Client(arguments.name, arguments.address, arguments.user, host_key, arguments.port)
+            written = write(add_client(client))
+            _say(f"The device shows the key {fingerprint(host_key)}")
+            line = f'restrict,command="internal-sftp -R" {identity.public()}'
+            steps = [f"Add this line to ~/.ssh/authorized_keys of {arguments.user} on the device:\n     {line}"]
+            steps.append(f"pixi run watch-folder <folder on the device> --processor <name> --client {arguments.name}")
         else:
-            written = watch_folder(arguments.folder, arguments.processor)
+            written = write(watch_folder(arguments.folder, arguments.processor, client=arguments.client))
             steps = ["pixi run check-setup"]
-    except RefusedError as error:
+    except (RefusedError, ClientsError, ConnectionFailedError) as error:
         _complain(f"{error}. Nothing was changed.")
         return 1
     _report(written, [*steps, "Restart the pipeline and the dashboard"])
     return 0
+
+
+def _new(name: str, folder: str) -> Plan:
+    check_name(name)
+    return new_processor(name, folder, example(name))
 
 
 def check() -> int:
@@ -49,7 +82,8 @@ def check() -> int:
     found = review(CONFIG)
     for folder in found.folders:
         settings = f"{CONFIG}/{folder.file}" if folder.file else ""
-        missing = "" if Path(folder.path).is_dir() else "  (this folder does not exist yet)"
+        origin = f"  (from {folder.client}: {folder.remote_path})" if folder.client else ""
+        missing = origin if Path(folder.path).is_dir() else "  (this folder does not exist yet)"
         _say(f"{folder.path}  ->  {folder.processor or '?'} {folder.version or ''}  {settings}".rstrip() + missing)
     for note in found.notes:
         _say(f"Note: {note.message}")
@@ -62,7 +96,7 @@ def check() -> int:
     return 0
 
 
-def _report(written: list[Path], steps: list[str]) -> None:
+def _report(written: list[str], steps: list[str]) -> None:
     _say("Written:")
     for path in written:
         _say(f"  {path}")

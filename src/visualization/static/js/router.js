@@ -1,6 +1,6 @@
 /** Every page and its state has an address: #/tasks?processor=blob_detection */
 
-export const PAGES = ["overview", "tasks", "metrics", "processors", "setup", "system", "account"];
+export const PAGES = ["overview", "tasks", "metrics", "processors", "pipeline", "log", "users", "system", "account"];
 
 /** Addresses of version 0.1.0. */
 const MOVED = new Map([
@@ -10,6 +10,7 @@ const MOVED = new Map([
   ["artifacts-browser", "tasks"],
   ["health", "system"],
   ["storage", "system"],
+  ["setup", "pipeline"],
 ]);
 
 export function parse(hash) {

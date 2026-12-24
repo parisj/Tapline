@@ -7,17 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Folders and other devices
+
+- Folders can be added and left on the page *Pipeline*, not only on the command line
+- A folder can be on another device, a client: given by its IP address, a user and the path there. New files are copied over SSH and processed like all others. Nothing has to be installed on the device, and Tapline can only read there
+- `pixi run add-client`, `watch-folder --client`, `src/config/clients.toml`, and the metric `tapline_client_up`
+
+### Claude
+
+- Claude can look at the pipeline, try settings and code on files, change settings, add folders, and create and change processors, over the Model Context Protocol at `/mcp`
+- Access keys, created under *Account*. A key never allows more than its owner may do, ends by itself, and can be removed
+- New role `developer`. Writing code is off unless `DASHBOARD_ALLOW_CODE=true` is set where the dashboard runs
+
+### Layout
+
+- The sign-in is a page of its own. The navigation has three groups, with the processors below their page, and is behind a button on a phone
+- All pages with settings have the same structure: what it is on the left, the content on the right
+- A processor has the tabs *Results*, *Settings* and *Code*. *Try it* compares other settings on the newest files before they are saved
+- Metrics stand below their processor, the log is grouped by day and shows changed lines of code, and *Tasks* opens the newest result right away
+
 ### Editing, users and the log
 
 - Settings of processors and of the pipeline can be changed in the dashboard, with a sign-in. Comments in the files stay, wrong values are refused, and nobody overwrites someone else's change
-- Users with three roles: `viewer`, `editor` and `admin`. Administrators manage them in the dashboard; `pixi run user` creates the first one. There is no default password
+- Users with roles: `viewer`, `editor`, `developer` and `admin`. Administrators manage them in the dashboard; `pixi run user` creates the first one. There is no default password
 - A log of every change: who, when, old and new value, and why. Changes made directly in the files are noticed and logged, and so are users and sign-ins
 - New: `TAPLINE_DATA_DIR`, `DASHBOARD_BEHIND_PROXY`. **Back up the directory `data`**
 - Removed: `POST /api/cache/clear`, which anybody could call and the page did not use, and the benchmarks, which no longer ran
 
 ### Setup
 
-- The page *Setup* shows folders, processors, settings files and the settings of the pipeline, how to change each, and whether the running pipeline uses the files as they are now
+- The page *Pipeline* shows folders, processors and the settings of the pipeline, and whether the running pipeline uses the files as they are now
 - Every processor has a page with its results and its settings: value, default and meaning
 - Processors declare their settings (`src/algorithms/settings.py`). A misspelled name, a wrong type or a value outside of the limits stops the start of the pipeline, with the file and the setting. Before, it had no effect and nobody said so
 - `pixi run check-setup`, `pixi run watch-folder` and `pixi run new-processor`
@@ -28,7 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Dashboard
 
-- New design and logo, with a light and a dark theme that follow the system. The overview has one line per folder and processor: when files came, how many, what failed, how long each took and the latest result. Data has one colour, and failures are red. Six pages: Overview, Tasks, Metrics, Processors, Setup, System. Addresses of 0.1.0 still work
+- New design and logo, with a light and a dark theme that follow the system. The overview has one line per folder and processor: when files came, how many, what failed, how long each took and the latest result. Data has one colour, and failures are red. Pages for results, configuration and administration. Addresses of 0.1.0 still work
 - Values that cannot be read are shown as unknown. Before, they were shown as 0, and every processor that had run showed 100 % success
 - The state of Kafka, MinIO, Prometheus and the pipeline comes from asking each of them
 - Task counts use counters the pipeline updates, include the first failure of a processor, and leave out history Prometheus did not see. The bars add up to the figures. The chart breaks where nothing was recorded

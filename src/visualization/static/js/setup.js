@@ -1,7 +1,7 @@
 /** How the setup is shown: values with their defaults, and whether the running pipeline uses them. */
 
 import { h } from "./dom.js";
-import { breakable, processorLink, table } from "./parts.js";
+import { breakable, table } from "./parts.js";
 
 export const STATES = {
   applied: ["up", "The pipeline runs with these settings."],
@@ -35,22 +35,10 @@ export const settingsTable = (label, settings) =>
   table(
     label,
     [
-      { name: "Setting", cell: ({ name, meaning }) => [h("div", { class: "setting" }, breakable(name)), meaning && h("div", { class: "muted" }, meaning)] },
+      { name: "Setting", cell: ({ name, meaning }) => (meaning ? [h("div", null, meaning), h("div", { class: "setting muted" }, breakable(name))] : h("div", { class: "setting" }, breakable(name))) },
       { name: "Value", num: true, cell: ({ value, default: standard }) => h("span", { class: `value ${changed([{ value, default: standard }]).length ? "is-changed" : ""}` }, written(value)) },
       { name: "Default", num: true, cell: ({ default: standard }) => h("span", { class: "value muted" }, written(standard)) },
     ],
     settings,
     "settings",
-  );
-
-export const folderTable = (folders, root) =>
-  table(
-    "Folders",
-    [
-      { name: "Folder", cell: ({ path }) => h("span", { class: "mono" }, breakable(path)) },
-      { name: "Processor", cell: ({ processor, version }) => (processor ? [processorLink(processor), " ", h("span", { class: "muted" }, version)] : h("span", { class: "danger" }, "None")) },
-      { name: "Settings file", wide: true, cell: ({ file }) => file && h("code", null, `${root}/${file}`) },
-      { name: "Changed from default", num: true, wide: true, cell: ({ settings }) => (settings.length ? `${changed(settings).length} of ${settings.length}` : "–") },
-    ],
-    folders,
   );

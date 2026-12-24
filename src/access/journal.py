@@ -25,11 +25,13 @@ class Entry:
     kind: str
     action: str
     actor: str
+    via: str | None  # the access key, when a program did it for the actor
     subject: str | None
     place: str | None  # the file of a setting
     before: Any
     after: Any
     reason: str | None
+    detail: str | None  # the changed lines of code
     address: str | None
 
 
@@ -53,12 +55,27 @@ class Journal:
         after: object = None,
         reason: str | None = None,
         address: str | None = None,
+        via: str | None = None,
+        detail: str | None = None,
     ) -> None:
         """Add an entry inside of the change it describes, so that there is never one without the other."""
         database.execute(
-            "INSERT INTO log (at, kind, action, actor, subject, place, before, after, reason, address)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (self._now(), kind, action, actor, subject, place, _dump(before), _dump(after), reason or None, address),
+            "INSERT INTO log (at, kind, action, actor, via, subject, place, before, after, reason, detail, address)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                self._now(),
+                kind,
+                action,
+                actor,
+                via,
+                subject,
+                place,
+                _dump(before),
+                _dump(after),
+                reason or None,
+                detail,
+                address,
+            ),
         )
         # %r, so that a line break in a value cannot fake a line of the application log
         message = "Change log: %s by %r: %r %r (%r -> %r)"

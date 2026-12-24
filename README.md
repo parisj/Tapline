@@ -7,11 +7,11 @@
 
 [![CI](https://github.com/parisj/Tapline/actions/workflows/tests.yml/badge.svg)](https://github.com/parisj/Tapline/actions/workflows/tests.yml)
 
-[Try it](#try-it) · [Run it](#run-it) · [Set it up](#set-it-up) · [Write a processor](#write-a-processor) · [How it works](#how-it-works) · [Documentation](#documentation)
+[Try it](#try-it) · [Run it](#run-it) · [Set it up](#set-it-up) · [Write a processor](#write-a-processor) · [Work with Claude](#work-with-claude) · [How it works](#how-it-works) · [Documentation](#documentation)
 
-Tapline watches folders and runs a processor of yours on every new file: an image from a camera, a scan from a machine,
-an export from another system. It keeps what the processor produced and sums up its measurements minute by minute, so
-that you see at once when something drifts.
+Tapline watches folders, here and on other devices, and runs a processor of yours on every new file: an image from a
+camera, a scan from a machine, an export from another system. It keeps what the processor produced and sums up its
+measurements minute by minute, so that you see at once when something drifts.
 
 You write the processor, one Python class. Tapline brings the queue, the workers, the storage, the statistics and the
 dashboard.
@@ -33,8 +33,8 @@ cd Tapline
 pixi run demo          # http://localhost:5007
 ```
 
-Everybody can look around. To change settings, sign in as `editor` with the password `tapline-demo`; `viewer` and
-`admin` have the same one. Changes stay in the demo and are gone when it stops.
+Everybody can look around. To change settings, sign in as `editor` with the password `tapline-demo`; `viewer`,
+`developer` and `admin` have the same one. Changes stay in the demo and are gone when it stops.
 
 <table>
 <tr>
@@ -42,7 +42,7 @@ Everybody can look around. To change settings, sign in as `editor` with the pass
 <td width="50%" valign="top"><img src="docs/screenshots/metric.png" alt="A metric with its distribution"><br><b>What was measured?</b> Mean, spread, distribution and course.</td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="docs/screenshots/edit.png" alt="A form with the settings of a processor"><br><b>How is it set?</b> Every setting explained, checked and editable.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/edit.png" alt="Settings of a processor, with a comparison of what they would measure"><br><b>What if?</b> Try other settings on your files before you save them.</td>
 <td width="50%" valign="top"><img src="docs/screenshots/log.png" alt="The log of changes"><br><b>Who changed it?</b> Old value, new value, name, time and reason.</td>
 </tr>
 </table>
@@ -68,14 +68,18 @@ to others, and what to watch: [docs/operations.md](docs/operations.md).
 
 | You want to | In the dashboard | Or on the command line |
 |---|---|---|
-| Change a setting | Open the processor, *Edit* | Edit its file in [`src/config/algorithms`](src/config/algorithms) |
-| Watch another folder | | `pixi run watch-folder input/line2 --processor blob_detection` |
-| Add a processor | | `pixi run new-processor part_size --folder input/parts` |
-| Manage users | *Setup*, *Users* | `pixi run user add eve --role editor` |
-| Know whether everything is right | *Setup* | `pixi run check-setup` |
+| Change a setting | Open the processor, *Settings*, *Edit*. *Try it* shows first what would change | Edit its file in [`src/config/algorithms`](src/config/algorithms) |
+| Watch another folder | *Pipeline*, *Add a folder* | `pixi run watch-folder input/line2 --processor blob_detection` |
+| Watch a folder on another device | *Pipeline*, *Add a client*, then the folder | `pixi run add-client line_pc 192.168.1.30 --user camera` |
+| Add a processor | With Claude | `pixi run new-processor part_size --folder input/parts` |
+| Manage users | *Users* | `pixi run user add eve --role editor` |
+| Know whether everything is right | *Pipeline* | `pixi run check-setup` |
 
-**Restart the pipeline after a change.** It reads its settings when it starts. *Setup* says whether the running pipeline
+**Restart the pipeline after a change.** It reads its settings when it starts. *Pipeline* says whether the running one
 already uses what is shown.
+
+**Folders on other devices.** Give the address of the device and a user there. Tapline connects over SSH, copies new files
+and processes them like all others. Nothing has to be installed on the device, and nothing is changed there.
 
 **Nothing wrong gets in.** A processor declares its settings with their limits. The dashboard refuses a wrong value, and
 the pipeline does not start with one: `detector.min_aera is not a setting. Did you mean detector.min_area?`
@@ -87,7 +91,8 @@ deleted in the dashboard.
 |---|---|
 | Nobody signed in | Look at the dashboard |
 | Viewer | Also read who changed which setting |
-| Editor | Also change settings |
+| Editor | Also change settings, and try them |
+| Developer | Also write processors, and add folders and devices |
 | Administrator | Also manage users and read who signed in |
 
 The settings are text files in [`src/config`](src/config): [`pipeline.toml`](src/config/pipeline.toml) names the
@@ -161,6 +166,22 @@ summed up:
 Processors for blobs, edges, contours, brightness, image quality and YOLO segmentation are included. More:
 [docs/processors.md](docs/processors.md).
 
+## Work with Claude
+
+Claude can look at the pipeline, try settings on your files, change them, and write processors, with the rights of the
+person who connects it. In the dashboard, open *Account* and create an access key. It gives you the command:
+
+```bash
+claude mcp add --transport http tapline http://localhost:5007/mcp --header "Authorization: Bearer <key>"
+```
+
+Then ask for what you need: "Edges are found in empty images. Which setting would help?" Claude tries it on the newest
+files, shows both results, and saves only what its key allows. Every change is in the log, as "ada via Claude", with the
+reason. Nothing is used before you restart the pipeline.
+
+Writing processors means running code on your machine. It needs the role developer, and `DASHBOARD_ALLOW_CODE=true`
+where the dashboard runs. More: [docs/operations.md](docs/operations.md#claude).
+
 ## How it works
 
 <p>
@@ -198,7 +219,7 @@ at a time, and looking at the dashboard needs no sign-in. All of it: [Limits](do
 
 | Page | What it tells you |
 |---|---|
-| [Operations](docs/operations.md) | Settings, users, the log, security, monitoring, problems and limits |
+| [Operations](docs/operations.md) | Settings, users, the log, Claude, security, monitoring, problems and limits |
 | [Processors](docs/processors.md) | Write, declare and configure your own code |
 | [Architecture](docs/architecture.md) | The way of a file, events, storage, delivery, interface |
 | [Development](docs/development.md) | Set up, commands, structure, tests, contributing |

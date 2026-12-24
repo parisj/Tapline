@@ -11,21 +11,33 @@ const MAX = 200;
 
 export const title = ({ task }) => (task ? `Task ${shortId(task)}` : "Tasks");
 
+/** Where list and content fit side by side. The same width as in the style sheet. */
+const hasRoom = () => matchMedia("(min-width: 64rem)").matches;
+
 export function load({ processor, task, file, limit = PAGE }) {
   const parts = { tasks: get("tasks", { processor, limit }), processors: get("pipeline/processors") };
   if (task) {
     parts.artifacts = get(`tasks/${encodeURIComponent(task)}/artifacts`);
     parts.preview = parts.artifacts.then(async ({ data }) => {
       const files = data?.artifacts ?? [];
-      const chosen = files.find(({ key }) => key === file) ?? files[0];
+      const chosen = files.find(({ key }) => key === file) ?? files.find(({ mime }) => mime?.startsWith("image/")) ?? files[0];
       return { chosen, content: chosen ? await get(`artifacts/view/${artifactPath(chosen)}`) : null };
     });
   }
   return parts;
 }
 
+/** With room for both, the newest task is open right away. The address says which, so that it stays. */
+function openNewest(tasks, params) {
+  const newest = tasks?.data?.tasks[0];
+  if (params.task || !newest || !hasRoom()) return;
+  history.replaceState(null, "", address("tasks", { ...params, task: newest.task_id }));
+  dispatchEvent(new HashChangeEvent("hashchange"));
+}
+
 export function render({ tasks, processors, artifacts, preview }, params) {
   const { processor = "", task } = params;
+  queueMicrotask(() => openNewest(tasks, params));
   const names = (processors?.data?.processors ?? []).map(({ name }) => [name, name]);
   const filter = select("processor", "Processor", [["", "All processors"], ...names], processor, (value) => {
     location.hash = address("tasks", { processor: value });
@@ -53,8 +65,8 @@ function list(result, params) {
       h(
         "a",
         { href: address("tasks", { ...params, task: task.task_id, file: null }), "aria-current": task.task_id === params.task && "true" },
-        key(task.processor_name),
-        h("span", { class: "mono muted", title: task.task_id }, shortId(task.task_id)),
+        picture(task),
+        h("span", { class: "what" }, key(task.processor_name), h("span", { class: "mono muted", title: task.task_id }, shortId(task.task_id))),
         h("span", { class: "muted files" }, plural(task.artifacts.length, "file")),
         h("span", { class: "muted time" }, when(task.timestamp)),
       ),
@@ -66,6 +78,13 @@ function list(result, params) {
     more && h("a", { class: "button", href: address("tasks", { ...params, limit: Math.min(MAX, limit * 2) }) }, "Show more"),
     h("p", { class: "empty" }, "Only tasks that stored a file are listed. The overview counts failed tasks."),
   ];
+}
+
+function picture(task) {
+  const image = task.artifacts.find(({ mime }) => mime?.startsWith("image/"));
+  return image
+    ? h("img", { class: "thumb", src: `/api/thumbnail/${artifactPath(image)}`, alt: "", width: 54, height: 36, loading: "lazy" })
+    : h("span", { class: "thumb file", "aria-hidden": "true" }, task.artifacts[0]?.name.split(".").at(-1) ?? "");
 }
 
 function detail(artifacts, preview, params) {
@@ -80,7 +99,7 @@ function detail(artifacts, preview, params) {
   if (!artifacts.ok) return pane(notice(failure(artifacts, "The files are")));
   const files = artifacts.data.artifacts;
   if (!files.length) return pane(empty("This task has no stored files."));
-  if (!preview) return pane(loading());
+  if (!preview?.chosen) return pane(loading()); // The list of files can arrive again before the content does.
   const { chosen, content } = preview;
   return pane(
     h(

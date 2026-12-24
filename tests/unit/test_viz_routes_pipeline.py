@@ -115,3 +115,12 @@ def test_setup_is_passed_on(client, services: PipelineServices) -> None:
     services.setup.describe.return_value = {"state": "applied", "folders": []}
 
     assert client.get("/api/setup").get_json() == {"state": "applied", "folders": []}
+
+
+def test_a_folder_on_another_device_is_shown_as_such(client, services: PipelineServices) -> None:
+    services.stats.by_processor.return_value = {}
+    services.setup.folders.return_value = [Folder("a", "input/a", "blob", "1", client="pc", remote_path="/scans")]
+
+    [row] = client.get("/api/pipeline/processors").get_json()["processors"]
+
+    assert row["directories"] == [{"key": "a", "path": "pc:/scans"}]

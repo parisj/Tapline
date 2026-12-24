@@ -67,5 +67,7 @@ def open_page(browser: Browser, address_of_server: str, monkeypatch: pytest.Monk
 
     yield open_
     for context in contexts:
+        for page in context.pages:
+            page.unroute_all(behavior="ignoreErrors")  # A changed answer can still be on its way.
         context.close()
     assert problems == []

@@ -90,7 +90,8 @@ def _processors(stats: dict[str, ProcessorStats] | None) -> list[dict[str, Any]]
         row = rows.setdefault(name, {"name": name, "versions": [], "directories": [], **_figures(stats, name)})
         if folder.version not in row["versions"]:
             row["versions"].append(folder.version)
-        row["directories"].append({"key": folder.key, "path": folder.path})
+        path = f"{folder.client}:{folder.remote_path}" if folder.client else folder.path
+        row["directories"].append({"key": folder.key, "path": path})
     for name in sorted((stats or {}).keys() - rows.keys()):
         rows[name] = {"name": name, "versions": [], "directories": [], **_figures(stats, name)}
     return list(rows.values())

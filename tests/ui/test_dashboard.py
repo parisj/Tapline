@@ -16,7 +16,20 @@ BLOB_COUNT = "#/metrics?metric=blob_count&processor=blob_detection&version=1.0.0
 UNKNOWN = "\N{EN DASH}"
 TASK = f"#/tasks?task={hashlib.sha256(b'demo 0').hexdigest()}"
 BLOB = "#/processors?processor=blob_detection"
-PAGES = ["#/overview", "#/tasks", TASK, "#/metrics", BLOB_COUNT, "#/processors", BLOB, "#/setup", "#/system"]
+PAGES = [
+    "#/overview",
+    "#/tasks",
+    TASK,
+    "#/metrics",
+    BLOB_COUNT,
+    "#/processors",
+    "#/processors?add=1",
+    BLOB,
+    f"{BLOB}&tab=settings",
+    "#/pipeline",
+    "#/system",
+    "#/account",
+]
 
 
 def test_unreachable_services_show_unknown_figures(open_page) -> None:
@@ -257,12 +270,12 @@ def test_a_result_can_be_opened_with_the_keyboard(open_page) -> None:
     page.keyboard.press("Tab")
     page.keyboard.press("Enter")
 
-    page.locator(".detail pre").wait_for()
+    page.locator(".detail img").wait_for()
     assert "task=" in page.url
-    page.get_by_role("link", name="overlay.png").focus()
+    page.get_by_role("link", name="report.json").focus()
     page.keyboard.press("Enter")
-    expect(page.locator(".detail img")).to_be_visible()
-    expect(page.locator(":focus")).to_have_text("overlay.png")
+    expect(page.locator(".detail pre")).to_be_visible()
+    expect(page.locator(":focus")).to_have_text("report.json")
 
 
 def test_chart_values_can_be_read_with_the_keyboard(open_page) -> None:
@@ -507,7 +520,7 @@ def test_the_chart_still_says_what_each_processor_did(open_page) -> None:
 
 
 def test_a_processor_shows_its_settings_and_where_they_are(open_page) -> None:
-    page = open_page(BLOB)
+    page = open_page(f"{BLOB}&tab=settings")
 
     setting = page.locator(".settings tr").filter(has_text="detector.min_area")
     expect(setting).to_contain_text("Smallest blob, in square pixels")
@@ -515,32 +528,30 @@ def test_a_processor_shows_its_settings_and_where_they_are(open_page) -> None:
     expect(page.get_by_text("src/config/algorithms/blob_detection.toml")).to_be_visible()
 
     page.get_by_role("link", name="image_quality").click()
+    expect(page.locator("h1")).to_have_text("image_quality")
+    page.get_by_role("link", name="Settings", exact=True).click()
 
     expect(page.locator(".value.is-changed")).to_have_text(["0"])  # min_saturation, 0.1 by default
 
 
 def test_a_processor_without_a_folder_shows_its_defaults(open_page) -> None:
-    page = open_page("#/setup")
-    page.get_by_role("link", name="model_yolo_segmentation").click()
+    page = open_page("#/processors?processor=model_yolo_segmentation&tab=settings")
 
     expect(page.get_by_text("No folder uses this processor")).to_be_visible()
     expect(page.locator(".settings")).to_contain_text("model.confidence_threshold")
+    expect(page.locator(".command")).to_contain_text("watch-folder")
 
 
-def test_setup_names_folders_processors_and_commands(open_page) -> None:
-    page = open_page("#/setup")
+def test_the_pipeline_page_names_folders_settings_and_connections(open_page) -> None:
+    page = open_page("#/pipeline")
 
     expect(page.get_by_text("The pipeline runs with these settings.")).to_be_visible()
-    expect(page.get_by_role("region", name="Folders").locator("tbody tr")).to_have_count(5)
-    assert [text.split()[2] for text in page.locator(".command").all_inner_texts()] == [
-        "check-setup",
-        "watch-folder",
-        "new-processor",
-    ]
-    expect(page.get_by_role("region", name="Pipeline and connections")).to_contain_text("broker.bootstrap_servers")
+    expect(page.locator(".scroll[aria-label=Folders] tbody tr")).to_have_count(5)
+    expect(page.locator(".scroll[aria-label=Behaviour]")).to_contain_text("workers.max_workers")
+    expect(page.locator(".scroll[aria-label=Connections]")).to_contain_text("broker.bootstrap_servers")
 
 
-@pytest.mark.parametrize("address", ["#/setup", BLOB])
+@pytest.mark.parametrize("address", ["#/pipeline", f"{BLOB}&tab=settings"])
 def test_a_change_the_pipeline_does_not_use_yet_is_said(open_page, address: str) -> None:
     page = open_page(
         address,
@@ -554,7 +565,7 @@ def test_what_is_wrong_is_shown_with_its_file(open_page) -> None:
     problem = {"file": "routes.toml", "message": "[route.x]: there is no processor y 1.0.0"}
 
     page = open_page(
-        "#/setup",
+        "#/pipeline",
         prepare=lambda page: answer_with(
             page, "**/api/setup*", lambda body: body.update(state="invalid", problems=[problem])
         ),
@@ -563,3 +574,18 @@ def test_what_is_wrong_is_shown_with_its_file(open_page) -> None:
     expect(page.get_by_text("The pipeline does not start with these files.")).to_be_visible()
     expect(page.locator(".problems li")).to_contain_text("there is no processor y 1.0.0")
     expect(page.locator(".problems li")).to_contain_text("src/config/routes.toml")
+
+
+def test_files_that_could_not_be_listed_at_first_appear_with_the_next_refresh(open_page) -> None:
+    clock = Clock()
+
+    def fail_once(page: Page) -> None:
+        clock.install(page)
+        page.route("**/artifacts?*", lambda route: route.fulfill(status=503, json={}), times=1)
+
+    page = open_page(TASK, prepare=fail_once)
+    expect(page.get_by_text("The files are unknown")).to_be_visible()
+
+    clock.next_refresh()
+
+    expect(page.locator(".detail img")).to_be_visible()

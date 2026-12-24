@@ -199,6 +199,18 @@ FILES_READY = Counter(
     ["directory_key"],
 )
 
+CLIENT_UP = Gauge(
+    "tapline_client_up",
+    "Whether another device could be read at the last look (1=yes, 0=no)",
+    ["client"],
+)
+
+CLIENT_FILES = Counter(
+    "tapline_client_files_total",
+    "Files copied from other devices",
+    ["client", "directory_key"],
+)
+
 INGEST_QUEUE_SIZE = Gauge(
     "tapline_ingest_queue_size",
     "Current size of the ingest queue",
