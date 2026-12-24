@@ -18,6 +18,7 @@ import numpy as np
 
 from src.algorithms.base import Processor
 from src.algorithms.image import decode_image
+from src.algorithms.levels import contrast_at, count_levels
 from src.algorithms.settings import Setting
 from src.domain.evaluation import AggregationType
 from src.domain.results import Artifact, Measurement, ProcessorResult
@@ -111,10 +112,8 @@ class ContourAnalysisProcessor(Processor):
         level = float(self._threshold_value)
         if self._threshold_method != "simple":
             level, _ = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-            is_above = gray > level
             # This level divides every image, also the noise of an empty one.
-            is_even = is_above.all() or not is_above.any()
-            if is_even or gray[is_above].mean() - gray[~is_above].mean() < self._min_contrast:
+            if contrast_at(count_levels(gray), int(level)) < self._min_contrast:
                 return np.zeros_like(gray)
         is_light = self._are_objects_light(gray, level)
         mode = cv2.THRESH_BINARY if is_light else cv2.THRESH_BINARY_INV

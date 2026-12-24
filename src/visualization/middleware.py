@@ -1,4 +1,4 @@
-"""Middleware for rate limiting and security headers."""
+"""Middleware for rate limiting, compression and security headers."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from flask import Response, jsonify, request
 
 from src.utils.logging import get_logger
+from src.visualization.compression import compress
 from src.visualization.constants import (
     CLEANUP_CUTOFF_SECONDS,
     RATE_LIMIT_BUCKET_CAPACITY,
@@ -142,6 +143,8 @@ def register_middleware(app: Flask) -> None:
         if request.headers.get("X-Requested-By") != "tapline" or origin != "same-origin" or not request.is_json:
             return jsonify({"error": "This request did not come from the dashboard"}), 403
         return None
+
+    app.after_request(compress)
 
     @app.after_request
     def add_security_headers(response: Response) -> Response:

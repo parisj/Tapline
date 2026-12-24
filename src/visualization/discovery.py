@@ -19,7 +19,6 @@ from src.storage.metric_documents import (
     encode_part,
     facts_in,
     facts_of,
-    is_document_key,
     is_old_folder,
     place_in_time,
 )
@@ -27,9 +26,9 @@ from src.storage.migration import has_older_results
 from src.utils.logging import get_logger
 from src.visualization.constants import MINIO_MAX_OBJECTS, get_mime_from_extension
 from src.visualization.course import course
+from src.visualization.window_listing import WindowListing
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
     from pathlib import Path
 
     from src.config.loader import RuntimeConfig
@@ -46,6 +45,9 @@ _READERS = 8  # documents read at the same time
 _HOUR_SEC = 3600
 _DAY_SEC = 86_400
 _CACHED_FACTS = 100_000
+_CACHED_VALUES = 1_000_000  # single measurements in memory, up to about 100 MB
+_VALUES_KEPT = ("values", "aggregation_mask", "meta", "window_end_unix")
+_ARTIFACTS_SECONDS = 10.0  # The names of artifacts have no order, so finding the newest means listing all of them.
 
 
 @dataclass(frozen=True)
@@ -102,8 +104,12 @@ class DiscoveryService:
         self._artifact_cache: dict[str, dict[str, Any]] = {}
         self._artifact_lock = threading.Lock()
         self._complete: dict[str, bool] = {}
-        # Facts of documents whose storage does not list them, by key and ETag
+        # Facts of documents, by key and ETag
         self._facts_cache: dict[tuple[str, str | None], dict[str, Any]] = {}
+        self._windows = WindowListing(storage, clock=lambda: time_module.time())
+        self._values_cache: dict[tuple[str, str, str], dict[str, Any]] = {}  # by bucket, key and ETag
+        self._values_cached = 0
+        self._artifacts_listed_at = -math.inf
 
     def list_directories(self) -> list[DirectoryInfo]:
         """Return all configured directories from pipeline.toml."""
@@ -165,10 +171,12 @@ class DiscoveryService:
 
         bucket = self._storage.buckets["aggregates"]
         prefixes = self._metric_prefixes(bucket, processor_name, processor_version, metric_name)
-        listed = {
-            prefix: self._newest_objects(bucket, prefix, time_range_minutes, MAX_LISTED // len(prefixes))
-            for prefix in prefixes
-        }
+        with ThreadPoolExecutor(_READERS) as pool:
+            newest = pool.map(
+                lambda prefix: self._newest_objects(bucket, prefix, time_range_minutes, MAX_LISTED // len(prefixes)),
+                prefixes,
+            )
+            listed = dict(zip(prefixes, newest, strict=True))
         facts, all_read = self._facts(bucket, [obj for objects, _ in listed.values() for obj in objects])
 
         found: list[MetricInfo] = []
@@ -240,7 +248,7 @@ class DiscoveryService:
         found: list[dict[str, Any]] = []
         for longest in (_HOUR_SEC, _DAY_SEC):
             start = f"{prefix}{place_in_time(_cutoff(minutes) - longest)}"
-            found = list(self._documents(bucket, prefix, start))
+            found = self._windows.between(bucket, prefix, start)
             if found and self._length_of(bucket, found[-1]) <= longest:
                 break
         return found[-limit:], len(found) <= limit
@@ -262,17 +270,9 @@ class DiscoveryService:
         while end and len(found) <= limit:
             begin = max(0, end - step)
             until = f"{prefix}{days[end]}/" if end < len(days) else None
-            found = [*self._documents(bucket, prefix, f"{prefix}{days[begin]}/", until), *found]
+            found = [*self._windows.between(bucket, prefix, f"{prefix}{days[begin]}/", until), *found]
             end, step = begin, step * 2
         return found[-limit:], end == 0 and len(found) <= limit
-
-    def _documents(self, bucket: str, prefix: str, start: str, until: str | None = None) -> Iterator[dict[str, Any]]:
-        """List the documents of a metric from one key up to another."""
-        for obj in self._storage.iter_objects(bucket, prefix, start_after=start, with_metadata=True):
-            if until is not None and obj["key"] >= until:
-                return
-            if is_document_key(obj["key"]):
-                yield obj
 
     def _facts(self, bucket: str, objects: list[dict[str, Any]]) -> tuple[dict[str, dict[str, Any]], bool]:
         """Return the facts of documents by key, and whether all are known.
@@ -282,11 +282,14 @@ class DiscoveryService:
         facts: dict[str, dict[str, Any]] = {}
         unknown: list[dict[str, Any]] = []
         for obj in objects:
-            known = facts_in(obj["metadata"]) or self._facts_cache.get((obj["key"], obj.get("etag")))
+            place = (obj["key"], obj.get("etag"))
+            known = self._facts_cache.get(place) or facts_in(obj["metadata"])
             if known is None:
                 unknown.append(obj)
-            else:
-                facts[obj["key"]] = known
+                continue
+            facts[obj["key"]] = known
+            if place[1]:
+                self._facts_cache[place] = known
         chosen = sorted(unknown, key=lambda obj: obj["key"].rsplit("/", 2)[1:])[-MINIO_MAX_OBJECTS:]
         if len(self._facts_cache) + len(chosen) > _CACHED_FACTS:
             self._facts_cache.clear()
@@ -313,6 +316,27 @@ class DiscoveryService:
             return []
         with ThreadPoolExecutor(_READERS) as pool:
             return list(pool.map(read, keys))
+
+    def _documents_with_values(self, bucket: str, objects: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Return the documents in the order given. Each is read once, as long as it does not change."""
+        places = [(bucket, obj["key"], obj.get("etag") or "") for obj in objects]
+        known = {place: found for place in places if (found := self._values_cache.get(place)) is not None}
+        missing = [place for place in places if place not in known]
+        for place, document in zip(missing, self._read(bucket, [key for _, key, _ in missing]), strict=True):
+            if document is None:
+                continue
+            known[place] = {name: document[name] for name in _VALUES_KEPT if name in document}
+            if place[2]:  # Without a version nobody could tell that it was replaced.
+                self._remember_values(place, known[place])
+        return [known[place] for place in places if place in known]
+
+    def _remember_values(self, place: tuple[str, str, str], document: dict[str, Any]) -> None:
+        count = 1 + len(document.get("values") or [])
+        if self._values_cached + count > _CACHED_VALUES:
+            self._values_cache.clear()
+            self._values_cached = 0
+        self._values_cache[place] = document
+        self._values_cached += count
 
     def has_older_results(self) -> bool:
         """Tell whether there are results that are not shown before `migrate-storage` has run."""
@@ -365,9 +389,9 @@ class DiscoveryService:
                 time_range_minutes,
                 MINIO_MAX_OBJECTS,
             )
-            known = [(obj["key"], facts_in(obj["metadata"])) for obj in objects]
-            keys = [key for key, facts in known if facts is None or _is_recent(facts, time_range_minutes)]
-            found = [document for document in self._read(bucket, keys) if document is not None]
+            known = [(obj, facts_in(obj["metadata"])) for obj in objects]
+            wanted = [obj for obj, facts in known if facts is None or _is_recent(facts, time_range_minutes)]
+            found = self._documents_with_values(bucket, wanted)
             documents = [document for document in found if _is_recent(document, time_range_minutes)]
             values = [value for document in documents for value in document.get("values", [])]
             if values:
@@ -436,17 +460,26 @@ class DiscoveryService:
         """Describe every stored artifact that belongs to a task.
 
         MinIO lists the metadata too. For another storage each object costs one more request. An object never changes
-        under its key, so that request is made once per object.
+        under its key, so that request is made once per object. The answer is used again for a few seconds.
         """
         bucket = "artifacts"
         with self._artifact_lock:  # Requests that arrive together must not all read everything.
-            name = self._storage.buckets[bucket]
-            objects = list(self._storage.iter_objects(name, limit=MINIO_MAX_OBJECTS, with_metadata=True))
-            self._complete["artifacts"] = len(objects) < MINIO_MAX_OBJECTS
-            known = self._artifact_cache
-            self._artifact_cache = {
-                obj["key"]: known.get(obj["key"]) or self._describe_artifact(bucket, obj) for obj in objects
-            }
+            if not 0 <= time_module.time() - self._artifacts_listed_at < _ARTIFACTS_SECONDS:
+                name = self._storage.buckets[bucket]
+                objects = list(self._storage.iter_objects(name, limit=MINIO_MAX_OBJECTS, with_metadata=True))
+                known = self._artifact_cache
+                new = [obj for obj in objects if not known.get(obj["key"])]
+                with ThreadPoolExecutor(_READERS) as pool:
+                    described = dict(
+                        zip(
+                            (obj["key"] for obj in new),
+                            pool.map(lambda obj: self._describe_artifact(bucket, obj), new),
+                            strict=True,
+                        )
+                    )
+                self._artifact_cache = {obj["key"]: known.get(obj["key"]) or described[obj["key"]] for obj in objects}
+                self._complete["artifacts"] = len(objects) < MINIO_MAX_OBJECTS
+                self._artifacts_listed_at = time_module.time()
             return [artifact for artifact in self._artifact_cache.values() if artifact.get("task_id")]
 
     def is_complete(self, bucket: str) -> bool:

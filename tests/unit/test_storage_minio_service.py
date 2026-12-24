@@ -107,6 +107,26 @@ class TestInitAndBucketEnsure:
         created = {call.args[0] for call in client.make_bucket.call_args_list}
         assert created == {"artifacts", "inputs", "aggregates", "metric-values", "audit"}
 
+    def test_a_bucket_that_another_process_creates_at_the_same_time_is_no_error(self) -> None:
+        with patch("src.storage.minio_service.Minio") as minio_cls:
+            client = minio_cls.return_value
+            client.bucket_exists.side_effect = [False, True, *[True] * 4]
+            client.make_bucket.side_effect = _make_s3_error("BucketAlreadyOwnedByYou")
+
+            MinioStorageService(MockMinioConfig())
+
+        client.make_bucket.assert_called_once()
+
+    @pytest.mark.parametrize("code", ["AccessDenied", "BucketAlreadyExists"])
+    def test_a_bucket_that_cannot_be_created_is_an_error(self, code: str) -> None:
+        with patch("src.storage.minio_service.Minio") as minio_cls:
+            client = minio_cls.return_value
+            client.bucket_exists.return_value = False
+            client.make_bucket.side_effect = _make_s3_error(code)
+
+            with pytest.raises(S3Error, match=code):
+                MinioStorageService(MockMinioConfig())
+
     def test_buckets_property_returns_named_mapping(self) -> None:
         service, _ = _build_service()
 

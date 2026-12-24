@@ -142,9 +142,9 @@ class EdgeDetectionProcessor(Processor):
         Counted anticlockwise from a level edge, in steps of 5 degrees. Stronger edges count more.
         """
         is_edge = edges > 0
-        gray = _smooth(gray.astype(np.float64))
-        sobel_x = cv2.Sobel(gray, cv2.CV_64F, 1, 0, ksize=3)[is_edge]
-        sobel_y = cv2.Sobel(gray, cv2.CV_64F, 0, 1, ksize=3)[is_edge]
+        gray = _smooth(gray.astype(np.float32))  # Exact: the filters only make multiples of 1/256.
+        sobel_x = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)[is_edge].astype(np.float64)
+        sobel_y = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)[is_edge].astype(np.float64)
         strength = np.hypot(sobel_x, sobel_y)
         if not strength.any():
             return None

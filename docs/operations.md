@@ -398,6 +398,11 @@ only when it was asked to stop.
 - A task that runs while its partition moves to another *process* runs there again. Between the workers of one pipeline
   this does not happen, however long a task takes. A stop waits 12 seconds for running tasks; longer ones begin again
   after the next start.
+- A new file is found by its name, with every look into the folders. When a processed file gets another content under the
+  same name, this is noticed later the more files there are: after about 2 seconds with 20,000 files, half a minute at
+  most.
+- The dashboard shows a new result after up to 10 seconds. After a longer outage, measurements that arrive late for older
+  windows appear within 5 minutes.
 - The included processors read images with 8 bits per channel. 16 bits are scaled down, and transparency is ignored.
 - The list of metrics covers the newest 40,000 documents, shared by all metrics: 33 hours with 20 metrics.
   The page of a metric reads the values of its newest 10,000 documents, about a week. The list of tasks covers 10,000

@@ -269,6 +269,17 @@ class EventProducer:
             headers: Optional message headers
 
         """
+        self._publish(topic, event, event.to_json().encode("utf-8"), key=key, headers=headers)
+
+    def _publish(
+        self,
+        topic: str,
+        event: EventEnvelope,
+        value: bytes,
+        *,
+        key: str | None,
+        headers: dict[str, str] | None,
+    ) -> None:
         if self._closed:
             msg = "Producer is closed"
             raise RuntimeError(msg)
@@ -289,7 +300,6 @@ class EventProducer:
 
         try:
             partition_key = (key or event.source_id).encode("utf-8")
-            value = event.to_json().encode("utf-8")
 
             # Build headers with correlation ID
             kafka_headers: list[tuple[str, bytes]] = []
@@ -339,8 +349,10 @@ class EventProducer:
             headers: Optional message headers
 
         """
+        value = event.to_json().encode("utf-8")
+
         # Publish to operational topic
-        self.publish(topic, event, key=key, headers=headers)
+        self._publish(topic, event, value, key=key, headers=headers)
 
         # Dual-write to audit log
         audit_headers = {
@@ -359,7 +371,7 @@ class EventProducer:
         self._produce(
             topic=self._config.topic_audit_log,
             partition=0,  # Only one has an order. A topic Kafka created by itself can have more.
-            value=event.to_json().encode("utf-8"),
+            value=value,
             headers=[(k, v.encode("utf-8")) for k, v in audit_headers.items()],
         )
 

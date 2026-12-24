@@ -18,6 +18,7 @@ import numpy as np
 
 from src.algorithms.base import Processor
 from src.algorithms.image import decode_image
+from src.algorithms.levels import count_levels, deviation, mean_level
 from src.algorithms.settings import Setting
 from src.domain.evaluation import AggregationType
 from src.domain.results import Artifact, Measurement, ProcessorResult
@@ -95,16 +96,16 @@ class ImageQualityProcessor(Processor):
 
         Higher values indicate sharper images; low values indicate blur.
         """
-        laplacian = cv2.Laplacian(gray, cv2.CV_64F)
-        return float(laplacian.var())
+        _, spread = cv2.meanStdDev(cv2.Laplacian(gray, cv2.CV_16S))  # whole numbers up to 1020
+        return float(spread[0, 0] ** 2)
 
     def _compute_brightness(self, gray: np.ndarray) -> float:
         """Compute mean brightness (0-255 scale)."""
-        return float(np.mean(gray))
+        return mean_level(count_levels(gray))
 
     def _compute_contrast(self, gray: np.ndarray) -> float:
         """Compute contrast as standard deviation of intensities."""
-        return float(np.std(gray))
+        return deviation(count_levels(gray))
 
     def _compute_noise_estimate(self, gray: np.ndarray) -> float | None:
         """Estimate the standard deviation of the noise, as a share of 255. Images below 3 x 3 pixels have none.
@@ -114,9 +115,11 @@ class ImageQualityProcessor(Processor):
         """
         if min(gray.shape) < 3:
             return None
-        filtered = cv2.filter2D(gray, cv2.CV_64F, _NOISE_FILTER)[1:-1, 1:-1]  # At the rim there are no neighbours.
-        deviation = np.sqrt(np.pi / 2) * np.abs(filtered).mean() / np.sqrt((_NOISE_FILTER**2).sum())
-        return float(min(1.0, deviation / 255.0))
+        # Whole numbers up to 2040. At the rim there are no neighbours.
+        filtered = cv2.filter2D(gray, cv2.CV_16S, _NOISE_FILTER)[1:-1, 1:-1]
+        size = cv2.norm(filtered, cv2.NORM_L1) / filtered.size
+        noise = np.sqrt(np.pi / 2) * size / np.sqrt((_NOISE_FILTER**2).sum())
+        return float(min(1.0, noise / 255.0))
 
     def _compute_saturation(self, img: np.ndarray) -> float:
         """Compute mean saturation from HSV color space.
@@ -127,8 +130,7 @@ class ImageQualityProcessor(Processor):
             return 0.0
 
         hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
-        saturation_channel = hsv[:, :, 1]
-        return float(np.mean(saturation_channel.astype(np.float64)) / 255.0)
+        return float(cv2.mean(hsv)[1] / 255.0)
 
     def run(self, image_bytes: bytes, settings: Mapping[str, Any]) -> ProcessorResult:  # noqa: ARG002
         """Compute image quality metrics."""

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, wait
+from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from contextvars import copy_context
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -134,6 +134,14 @@ class KafkaWorkerPool:
                 thread_name_prefix="IOWorker",
             )
 
+        # For all workers together, because starting threads for every task takes longer than a small upload
+        self._upload_executor: ThreadPoolExecutor | None = None
+        if self._artifact_upload_workers > 0:
+            self._upload_executor = ThreadPoolExecutor(
+                max_workers=max_workers * self._artifact_upload_workers,
+                thread_name_prefix="ArtifactUpload",
+            )
+
         # Per-worker consumers (created on start)
         self._consumers: list[EventConsumer] = []
 
@@ -206,6 +214,8 @@ class KafkaWorkerPool:
         self._task_executor.shutdown(wait=not is_running, cancel_futures=True)
         if self._io_executor is not None:
             self._io_executor.shutdown(wait=not busy)
+        if self._upload_executor is not None:
+            self._upload_executor.shutdown(wait=not is_running)
 
         # At the same time, because each one can wait for a broker that is away. The consumer of a busy worker stays
         # open: it is in use, and its task must not be committed.
@@ -564,11 +574,16 @@ class KafkaWorkerPool:
                 },
             )
 
-        if self._artifact_upload_workers == 0:
+        if self._upload_executor is None or len(to_store) == 1:
             stored = [upload(item) for item in to_store]
         else:
-            with ThreadPoolExecutor(max_workers=self._artifact_upload_workers) as executor:
-                stored = list(executor.map(upload, to_store))
+            uploads = [self._upload_executor.submit(upload, item) for item in to_store]
+            # When one fails, those that wait are left out and those that run end first: nothing of a task goes on after
+            # it was reported as failed.
+            running = wait(uploads, return_when=FIRST_EXCEPTION).not_done
+            wait([one for one in running if not one.cancel()])
+            failed = next((one for one in uploads if not one.cancelled() and one.exception()), None)
+            stored = [one.result() for one in ([failed] if failed else uploads)]
 
         for (artifact, _), obj_ref in zip(to_store, stored, strict=True):
             self._producer.publish_artifact_stored(

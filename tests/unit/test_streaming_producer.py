@@ -248,6 +248,18 @@ class TestPublishWithAudit:
         assert "tapline.tasks" in topics_called
         assert "tapline.audit" in topics_called
 
+    def test_both_topics_get_the_same_bytes_and_the_event_is_written_once(self) -> None:
+        producer, client = _build_producer()
+        event = MagicMock(wraps=EventEnvelope.create(EventType.TASK_CREATED, "src-1", {"task_id": "t-1"}))
+        event.source_id = "src-1"
+
+        producer.publish_with_audit("tapline.tasks", event)
+
+        values = [call.kwargs["value"] for call in client.produce.call_args_list]
+        assert len(values) == 2
+        assert values[0] == values[1]
+        event.to_json.assert_called_once()
+
     def test_audit_has_source_topic_header(self) -> None:
         producer, client = _build_producer()
         event = EventEnvelope.create(
