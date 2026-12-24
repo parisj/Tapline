@@ -1,6 +1,7 @@
 # Kafka configuration for Tapline streaming architecture
 
 [broker]
+# Override with the KAFKA_BOOTSTRAP_SERVERS env var
 bootstrap_servers = "localhost:9092"
 client_id = "tapline"
 
@@ -66,5 +67,4 @@ protocol = "PLAINTEXT"
 # SASL settings (for SASL_PLAINTEXT and SASL_SSL protocols)
 # sasl_mechanism options: PLAIN, SCRAM-SHA-256, SCRAM-SHA-512, GSSAPI, OAUTHBEARER
 # sasl_mechanism = "PLAIN"
-# sasl_username = ""
-# sasl_password = ""
+# Set the credentials via the KAFKA_SASL_USERNAME and KAFKA_SASL_PASSWORD env vars

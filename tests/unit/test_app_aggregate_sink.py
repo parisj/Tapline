@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import signal
 import threading
+import time
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 import src.app.aggregate_sink as sink_mod
 
@@ -33,6 +37,9 @@ class _StoppedThread:
 
     def join(self, timeout: float | None = None) -> None:
         self.joined_with = timeout
+
+    def is_alive(self) -> bool:
+        return False
 
 
 class TestMain:
@@ -69,7 +76,7 @@ class TestMain:
             patch.object(sink_mod, "MinioStorageService"),
             patch.object(sink_mod.threading, "Event", side_effect=event_factory),
             patch.object(sink_mod.threading, "Thread", side_effect=fake_thread_cls),
-            patch.object(sink_mod.signal, "signal") as mock_signal,
+            patch.object(signal, "signal") as mock_signal,
         ):
             sink_mod.os.environ.pop("TAPLINE_USE_FLINK_SQL", None)
             sink_mod.main()
@@ -88,9 +95,11 @@ class TestMain:
         assert thread.name == "metric-values-collector"
         assert thread.daemon is True
         assert thread.started is True
-        assert thread.joined_with == 5.0
-        # The target is run_metric_values_collector
-        assert thread.target is sink_mod.run_metric_values_collector
+        assert thread.joined_with == 25.0
+        # The thread runs the collector
+        with patch.object(sink_mod, "run_metric_values_collector") as mock_collector:
+            thread.target(*thread.args)
+        mock_collector.assert_called_once()
 
     def test_flink_sql_mode_invokes_aggregate_consumer(self) -> None:
         """With TAPLINE_USE_FLINK_SQL=true, runs the aggregate consumer."""
@@ -115,7 +124,7 @@ class TestMain:
             patch.object(sink_mod, "atexit"),
             patch.object(sink_mod, "MinioStorageService") as mock_storage_cls,
             patch.object(sink_mod.threading, "Thread", side_effect=fake_thread_cls),
-            patch.object(sink_mod.signal, "signal"),
+            patch.object(signal, "signal"),
             patch.dict(
                 "sys.modules",
                 {"src.app.aggregate_consumer": mock_consumer_module},
@@ -155,7 +164,7 @@ class TestMain:
             patch.object(sink_mod, "atexit"),
             patch.object(sink_mod, "MinioStorageService"),
             patch.object(sink_mod.threading, "Thread", side_effect=fake_thread_cls),
-            patch.object(sink_mod.signal, "signal"),
+            patch.object(signal, "signal"),
             patch.dict(
                 "sys.modules",
                 {"src.app.aggregate_consumer": mock_consumer_module},
@@ -198,7 +207,7 @@ class TestMain:
             patch.object(sink_mod, "MinioStorageService"),
             patch.object(sink_mod.threading, "Event", side_effect=event_factory),
             patch.object(sink_mod.threading, "Thread", side_effect=fake_thread_cls),
-            patch.object(sink_mod.signal, "signal"),
+            patch.object(signal, "signal"),
             patch.dict(
                 "sys.modules",
                 {"src.app.aggregate_consumer": mock_consumer_module},
@@ -231,7 +240,7 @@ class TestMain:
             patch.object(sink_mod, "MinioStorageService"),
             patch.object(sink_mod.threading, "Event", side_effect=event_factory),
             patch.object(sink_mod.threading, "Thread", side_effect=_StoppedThread),
-            patch.object(sink_mod.signal, "signal"),
+            patch.object(signal, "signal"),
         ):
             sink_mod.os.environ.pop("TAPLINE_USE_FLINK_SQL", None)
             sink_mod.main()
@@ -270,7 +279,7 @@ class TestMain:
             patch.object(sink_mod, "MinioStorageService"),
             patch.object(sink_mod.threading, "Event", side_effect=event_factory),
             patch.object(sink_mod.threading, "Thread", side_effect=_StoppedThread),
-            patch.object(sink_mod.signal, "signal", side_effect=capture_signal),
+            patch.object(signal, "signal", side_effect=capture_signal),
         ):
             sink_mod.os.environ.pop("TAPLINE_USE_FLINK_SQL", None)
             sink_mod.main()
@@ -284,3 +293,81 @@ class TestMain:
 
         captured[signal.SIGINT](signal.SIGINT, None)  # type: ignore[operator]
         assert event.is_set() is True
+
+
+class TestCollectorThread:
+    """main() with a real collector thread."""
+
+    @pytest.fixture(autouse=True)
+    def _surroundings(self) -> Iterator[None]:
+        names = (
+            "load_dotenv",
+            "load_observability_config",
+            "load_flink_config",
+            "load_kafka_config",
+            "load_minio_config",
+            "configure_logging",
+            "configure_tracing",
+            "atexit",
+            "MinioStorageService",
+        )
+        with patch.multiple(sink_mod, **{name: MagicMock() for name in names}), patch.object(signal, "signal"):
+            yield
+
+    def _exit_code(self, collector: Callable[..., None]) -> int | str | None:
+        """Run main() and return the exit code of the process."""
+        with patch.object(sink_mod, "run_metric_values_collector", collector):
+            try:
+                sink_mod.main()
+            except SystemExit as error:
+                return error.code
+        return 0
+
+    @pytest.mark.parametrize("use_flink_sql", ["false", "true"])
+    def test_process_exits_with_an_error_when_the_collector_dies(
+        self,
+        use_flink_sql: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setenv("TAPLINE_USE_FLINK_SQL", use_flink_sql)
+        monkeypatch.setattr(
+            "src.app.aggregate_consumer.run_aggregate_consumer",
+            lambda _flink, _kafka, _storage, stop_event: stop_event.wait(10),
+        )
+
+        def dying_collector(*_args: object) -> None:
+            msg = "broker rejected the login"
+            raise RuntimeError(msg)
+
+        started = time.monotonic()
+
+        assert self._exit_code(dying_collector) == 1
+        assert time.monotonic() - started < 2.0
+
+    def test_process_exits_with_an_error_when_the_collector_returns_early(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setenv("TAPLINE_USE_FLINK_SQL", "false")
+
+        assert self._exit_code(lambda *_args: None) == 1
+
+    def test_requested_stop_is_no_error(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("TAPLINE_USE_FLINK_SQL", "false")
+
+        # The collector sets the stop event itself, in place of the signal handler
+        assert self._exit_code(lambda _flink, _kafka, _storage, stop_event: stop_event.set()) == 0
+
+    def test_collector_that_does_not_stop_in_time_is_an_error(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("TAPLINE_USE_FLINK_SQL", "false")
+        monkeypatch.setattr(sink_mod, "_COLLECTOR_STOP_TIMEOUT_SEC", 0.05)
+        release = threading.Event()
+
+        def hanging_collector(_flink: object, _kafka: object, _storage: object, stop_event: threading.Event) -> None:
+            stop_event.set()
+            release.wait(5)
+
+        try:
+            assert self._exit_code(hanging_collector) == 1
+        finally:
+            release.set()

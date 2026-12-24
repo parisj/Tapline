@@ -21,6 +21,7 @@ from datetime import datetime
 from unittest.mock import MagicMock, patch
 
 import pytest
+import urllib3
 from minio.error import S3Error
 
 from src.storage.minio_service import MinioStorageService
@@ -33,7 +34,7 @@ class MockMinioConfig:
 
     endpoint: str = "localhost:9000"
     access_key: str = "minioadmin"
-    secret_key: str = "minioadmin"  # noqa: S105 - test fixture not a real secret
+    secret_key: str = "minioadmin"
     secure: bool = False
     region: str = "us-east-1"
     bucket_artifacts: str = "artifacts"
@@ -440,6 +441,73 @@ class TestRetryBehaviour:
             service.store(b"data", "artifacts")
 
         assert client.put_object.call_count == 3  # default max_retries
+
+    def test_put_succeeds_after_a_network_error(self) -> None:
+        service, client = _build_service()
+        client.put_object.side_effect = [
+            urllib3.exceptions.MaxRetryError(MagicMock(), "/bucket/key", "connection refused"),
+            urllib3.exceptions.ProtocolError("connection reset"),
+            None,
+        ]
+
+        service.store_with_key(b"data", bucket="aggregates", key="k")
+
+        assert client.put_object.call_count == 3
+
+    def test_store_survives_an_outage_of_two_attempts(self) -> None:
+        """The outage also hits the question whether the object exists already."""
+        service, client = _build_service()
+        refused = urllib3.exceptions.MaxRetryError(MagicMock(), "/bucket/key", "connection refused")
+        client.stat_object.side_effect = [refused, refused, _make_s3_error("NoSuchKey")]
+
+        ref = service.store(b"data", "artifacts")
+
+        assert ref.bucket == "artifacts"
+        assert client.put_object.call_count == 1
+
+    def test_storage_that_stays_silent_is_not_waited_for_again_and_again(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Each attempt lasts until the read timeout. Together they must stay well below max.poll.interval.ms."""
+        service, client = _build_service()
+        now = [0.0]
+
+        def silent(*_: object, **__: object) -> None:
+            now[0] += 60
+            raise urllib3.exceptions.ReadTimeoutError(MagicMock(), "/bucket/key", "silent")
+
+        monkeypatch.setattr("src.storage.minio_service.time.monotonic", lambda: now[0])
+        client.stat_object.side_effect = silent
+
+        with pytest.raises(RuntimeError, match="Failed to store object after 1 attempt"):
+            service.store(b"data", "artifacts")
+
+        assert client.stat_object.call_count == 1
+
+    def test_store_does_not_repeat_a_refused_existence_check(self) -> None:
+        service, client = _build_service()
+        client.stat_object.side_effect = _make_s3_error("AccessDenied")
+
+        with pytest.raises(S3Error, match="AccessDenied"):
+            service.store(b"data", "artifacts")
+
+        assert client.stat_object.call_count == 1
+        client.put_object.assert_not_called()
+
+    @pytest.mark.parametrize("code", ["AccessDenied", "InvalidAccessKeyId", "NoSuchBucket", "SignatureDoesNotMatch"])
+    def test_put_does_not_repeat_a_permanent_error(self, code: str) -> None:
+        service, client = _build_service()
+        client.put_object.side_effect = _make_s3_error(code)
+
+        with pytest.raises(S3Error, match=code):
+            service.store_with_key(b"data", bucket="aggregates", key="k")
+
+        assert client.put_object.call_count == 1
+
+    def test_unreachable_storage_still_fails_after_max_retries(self) -> None:
+        service, client = _build_service()
+        client.put_object.side_effect = urllib3.exceptions.ProtocolError("connection reset")
+
+        with pytest.raises(RuntimeError, match="Failed to store object after 3 attempts"):
+            service.store_with_key(b"data", bucket="aggregates", key="k")
 
 
 class TestStoreWithKey:

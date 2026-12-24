@@ -13,10 +13,10 @@ from __future__ import annotations
 
 import atexit
 import os
-import select
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -27,21 +27,34 @@ from src.utils.logging import configure_logging, get_logger
 
 logger = get_logger("pipeline.runner")
 
+# Time for the children to end after SIGTERM. Each one gives up by itself before that (`src/app/signals.py`).
+_STOP_GRACE_SEC = 35
+
+_READER_PREFIX = "output-"
+
 # Track child processes for cleanup
 _child_processes: list[subprocess.Popen] = []
 
 
 def cleanup_children() -> None:
-    """Terminate all child processes."""
-    for proc in _child_processes:
-        if proc.poll() is None:  # Still running
-            logger.info("Terminating child process %d", proc.pid)
-            proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                logger.warning("Force killing process %d", proc.pid)
-                proc.kill()
+    """Terminate all child processes, all at the same time."""
+    running = [proc for proc in _child_processes if proc.poll() is None]
+    for proc in running:
+        logger.info("Terminating child process %d", proc.pid)
+        proc.terminate()
+
+    deadline = time.monotonic() + _STOP_GRACE_SEC
+    for proc in running:
+        try:
+            proc.wait(timeout=max(0.0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            logger.warning("Force killing process %d", proc.pid)
+            proc.kill()
+
+    # The last lines often say why something stopped
+    for thread in threading.enumerate():
+        if thread.name.startswith(_READER_PREFIX):
+            thread.join(timeout=1.0)
 
 
 def start_process(name: str, cmd: list[str]) -> subprocess.Popen:
@@ -61,23 +74,21 @@ def start_process(name: str, cmd: list[str]) -> subprocess.Popen:
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        errors="replace",
         bufsize=1,
     )
     _child_processes.append(proc)
+    # In a thread, so that a child never blocks on a full pipe, whatever this process waits for
+    threading.Thread(target=forward_output, args=(proc, name), name=f"{_READER_PREFIX}{name}", daemon=True).start()
     logger.info("%s started with PID %d", name, proc.pid)
     return proc
 
 
 def forward_output(proc: subprocess.Popen, prefix: str) -> None:
-    """Forward process output to logger (non-blocking check)."""
+    """Copy what a process prints to stderr until it ends."""
     if proc.stdout is None:
         return
-
-    # Non-blocking read using module-level import
-    while select.select([proc.stdout], [], [], 0)[0]:
-        line = proc.stdout.readline()
-        if not line:
-            break
+    for line in proc.stdout:
         # Use sys.stderr.write for subprocess output forwarding
         sys.stderr.write(f"[{prefix}] {line.rstrip()}\n")
 
@@ -186,12 +197,6 @@ def main() -> None:
                     "aggregate-sink",
                     [python_exe, "-m", "src.app.aggregate_sink"],
                 )
-
-            # Forward output from processes
-            forward_output(main_proc, "main")
-            if not use_flink_sql:
-                forward_output(agg_proc, "agg")
-            forward_output(sink_proc, "sink")
 
             time.sleep(0.5)
 

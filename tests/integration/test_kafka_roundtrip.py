@@ -8,9 +8,9 @@ from src.domain.events import EventType
 class TestKafkaRoundtripIntegration:
     """Integration tests for Kafka event streaming."""
 
-    def test_publish_task_created(self, kafka_producer) -> None:
+    def test_publish_job_created(self, kafka_producer) -> None:
         """Test publishing a TASK_CREATED event."""
-        event = kafka_producer.publish_task_created(
+        event = kafka_producer.publish_job_created(
             source_id="test-source",
             task_id="test-task-123",
             directory_key="path0",
@@ -33,7 +33,7 @@ class TestKafkaRoundtripIntegration:
         task_id = "lifecycle-task-123"
 
         # Create
-        created = kafka_producer.publish_task_created(
+        created = kafka_producer.publish_job_created(
             source_id=source_id,
             task_id=task_id,
             directory_key="path0",
@@ -42,7 +42,7 @@ class TestKafkaRoundtripIntegration:
         )
 
         # Start
-        started = kafka_producer.publish_task_started(
+        started = kafka_producer.publish_job_started(
             source_id=source_id,
             task_id=task_id,
             processor_name="analysis_probe",
@@ -50,7 +50,7 @@ class TestKafkaRoundtripIntegration:
         )
 
         # Complete
-        completed = kafka_producer.publish_task_completed(
+        completed = kafka_producer.publish_job_completed(
             source_id=source_id,
             task_id=task_id,
             processor_name="analysis_probe",
@@ -89,7 +89,7 @@ class TestKafkaRoundtripIntegration:
         """Test that delivery statistics are tracked."""
         initial_delivered, _initial_failed = kafka_producer.delivery_stats
 
-        kafka_producer.publish_task_created(
+        kafka_producer.publish_job_created(
             source_id="stats-test",
             task_id="stats-task-123",
             directory_key="path0",

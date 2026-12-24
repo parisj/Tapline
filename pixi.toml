@@ -48,24 +48,44 @@ run-flink-job = "python src/flink/jobs/submit_job.py"
 pipeline = "python -m src.app.pipeline_runner"
 run-flink-agg = "python -m src.app.flink_aggregation"
 
-test = "pytest -q --cov=src --cov-report=term-missing"
+test = "pytest -q --ignore=tests/ui --cov=src --cov-report=term-missing"
+test-unit = "pytest tests/unit -q"
 test-e2e = "pytest tests/e2e -v --timeout=300"
 test-all = "pytest tests/ -v"
-test-cov = "pytest -q --cov=src --cov-report=xml"
+test-cov = "pytest -q --ignore=tests/ui --cov=src --cov-report=xml"
 
 lint = "ruff check ."
 format = "ruff format ."
-typecheck = "mypy src --ignore-missing-imports"
+typecheck = "mypy src tools --ignore-missing-imports"
 
 bandit-check = "bandit -r src -ll -q"
+format-check = "ruff format --check ."
+
+check = { depends-on = ["lint", "format-check", "typecheck", "test-unit", "bandit-check"] }
 
 precommit-install = "pre-commit install"
 precommit-run = "pre-commit run --all-files"
 
-benchmark = "python -m benchmarks.load_generator"
-benchmark-kafka = "python -m benchmarks.kafka_benchmark"
-
 dashboard = "python -m src.visualization.api_server"
+demo = "python -m tools.demo"
+
+check-setup = "python -m src.setup check"
+new-processor = "python -m src.setup new"
+watch-folder = "python -m src.setup watch"
+user = "python -m src.access"
+
+[feature.ui]
+platforms = ["linux-64"]
+
+[feature.ui.dependencies]
+nodejs = ">=22,<23"
+
+[feature.ui.pypi-dependencies]
+playwright = ">=1.50"
+
+[feature.ui.tasks]
+test-js = "node --test tests/js/*.test.js"
+test-ui = "pytest tests/ui -q"
 
 [feature.gpu]
 platforms = ["linux-64"]
@@ -92,6 +112,7 @@ test-yolo = "python -c \"from ultralytics import YOLO; print('YOLO available')\"
 
 [environments]
 default = { features = [], solve-group = "default" }
+ui = { features = ["ui"], solve-group = "default" }
 gpu = { features = ["gpu"], solve-group = "default" }
 ml = { features = ["ml"], solve-group = "default" }
 gpu-ml = { features = ["gpu", "ml"], solve-group = "default" }

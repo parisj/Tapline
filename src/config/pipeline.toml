@@ -43,16 +43,11 @@ fallback_to_cpu = true
 # Memory limit per worker in MB (0 = no limit)
 memory_limit_mb = 0
 
-# REAL filesystem paths
-# This is the single source of truth for directory_key → path
-# Paths are relative to project root
+# The watched folders: a name of your choice and the path, relative to the project.
+# Every folder needs a processor in routes.toml. "pixi run watch-folder" adds both.
 [directories]
-path0 = "./paths_test/path0"
-path1 = "./paths_test/path1"
-path2 = "./paths_test/path2"
-path3 = "./paths_test/path3"
-path4 = "./paths_test/path4"
-path5 = "./paths_test/path5"
-path6 = "./paths_test/path6"
-path7 = "./paths_test/path7"
-#pathXX = "./input/pathXX"
+blob_detection = "input/blob_detection"
+edge_detection = "input/edge_detection"
+image_quality = "input/image_quality"
+histogram_analysis = "input/histogram_analysis"
+contour_analysis = "input/contour_analysis"

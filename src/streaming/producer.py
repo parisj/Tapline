@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import threading
 import time
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, Self
 
 from confluent_kafka import Producer
@@ -21,6 +22,8 @@ from src.domain.events import EventEnvelope, EventType
 from src.utils.logging import get_logger
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from src.streaming.config import KafkaConfig
 
 from src.streaming.config import build_security_config
@@ -39,6 +42,49 @@ if _OBSERVABILITY_AVAILABLE:
         KAFKA_PRODUCE_ERRORS,
         KAFKA_PRODUCE_LATENCY,
     )
+
+
+# Room for the client to hand over its queue while the broker is slow
+_QUEUE_FULL_TIMEOUT_SEC = 60.0
+_POLL_SLICE_SEC = 0.01
+# How long close() waits for Kafka to take what is left. It only takes longer when Kafka is away.
+_CLOSE_TIMEOUT_SEC = 5.0
+
+
+class DeliveryError(Exception):
+    """Kafka gave up on a message: it is not in the topic and will not be."""
+
+
+class DeliveryBatch:
+    """Counts the messages of one unit of work until Kafka has answered for each of them."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._unanswered = 0
+        self._errors: list[str] = []
+
+    def sent(self) -> None:
+        with self._lock:
+            self._unanswered += 1
+
+    def answered(self, err: Any) -> None:
+        with self._lock:
+            self._unanswered -= 1
+            if err is not None:
+                self._errors.append(str(err))
+
+    @property
+    def complete(self) -> bool:
+        """True when every message is delivered.
+
+        Raises:
+            DeliveryError: At least one message was not delivered
+
+        """
+        with self._lock:
+            if self._errors:
+                raise DeliveryError("; ".join(self._errors))
+            return self._unanswered == 0
 
 
 class DeliveryReport:
@@ -142,6 +188,7 @@ class EventProducer:
         producer_config.update(security_config)
 
         self._producer = Producer(producer_config)  # type: ignore[arg-type]
+        self._tracking = threading.local()  # the batch each thread is publishing for
         self._closed = False
 
         # Get tracer if available
@@ -151,6 +198,62 @@ class EventProducer:
             "EventProducer initialized: bootstrap_servers=%s",
             config.bootstrap_servers,
         )
+
+    @contextmanager
+    def track_deliveries(self) -> Iterator[DeliveryBatch]:
+        """Collect everything this thread publishes inside the block, to pass it to ``wait_delivered``."""
+        batch = DeliveryBatch()
+        self._tracking.batch = batch
+        try:
+            yield batch
+        finally:
+            self._tracking.batch = None
+
+    def wait_delivered(self, batch: DeliveryBatch, timeout: float) -> bool:
+        """Wait until Kafka has acknowledged every message of the batch.
+
+        Args:
+            batch: What ``track_deliveries`` returned
+            timeout: Maximum time to wait in seconds
+
+        Returns:
+            True if all are delivered, False if some are still on their way
+
+        Raises:
+            DeliveryError: At least one message was not delivered
+
+        """
+        deadline = time.monotonic() + timeout
+        while not batch.complete:
+            if time.monotonic() >= deadline:
+                return False
+            # Short, because another thread may handle the answer this one is waiting for
+            self._producer.poll(_POLL_SLICE_SEC)
+        return True
+
+    def _produce(self, **message: Any) -> None:
+        """Hand a message to the client, waiting for room while its queue is full."""
+        batch: DeliveryBatch | None = getattr(self._tracking, "batch", None)
+        callback = self._delivery_report.on_delivery
+        if batch is not None:
+            report = callback
+
+            def callback(err: Any, msg: Any) -> None:
+                batch.answered(err)
+                report(err, msg)
+
+        deadline = time.monotonic() + _QUEUE_FULL_TIMEOUT_SEC
+        while True:
+            try:
+                self._producer.produce(callback=callback, **message)
+                break
+            except BufferError:
+                if time.monotonic() >= deadline:
+                    raise
+                self._producer.poll(_POLL_SLICE_SEC)
+
+        if batch is not None:
+            batch.sent()
 
     def publish(
         self,
@@ -205,12 +308,11 @@ class EventProducer:
             # Track send time for latency metrics
             self._delivery_report.track_send(key or event.source_id)
 
-            self._producer.produce(
+            self._produce(
                 topic=topic,
                 key=partition_key,
                 value=value,
-                headers=kafka_headers if kafka_headers else None,  # type: ignore[arg-type]
-                callback=self._delivery_report.on_delivery,
+                headers=kafka_headers if kafka_headers else None,
             )
 
             # Update chain tracker after successful enqueue
@@ -260,11 +362,10 @@ class EventProducer:
             if cid:
                 audit_headers["x-correlation-id"] = cid
 
-        self._producer.produce(
+        self._produce(
             topic=self._config.topic_audit_log,
             value=event.to_json().encode("utf-8"),
             headers=[(k, v.encode("utf-8")) for k, v in audit_headers.items()],
-            callback=self._delivery_report.on_delivery,
         )
 
     def create_event(
@@ -534,7 +635,7 @@ class EventProducer:
             return
 
         self._closed = True
-        remaining = self.flush(timeout=30.0)
+        remaining = self.flush(timeout=_CLOSE_TIMEOUT_SEC)
 
         if remaining > 0:
             logger.error(

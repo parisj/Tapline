@@ -9,11 +9,24 @@ from __future__ import annotations
 
 import threading
 from pathlib import Path
+from threading import Timer
 from unittest.mock import MagicMock, patch
 
 import pytest
+from prometheus_client import REGISTRY
 
 import src.app.main as main_mod
+from src.ingest.kafka_observer import ObserverDiedError
+from src.setup.review import SetupError, fingerprint
+from src.workers.kafka_pool import KafkaWorkerPool, WorkerDiedError
+from tests.unit.kafka_doubles import (
+    FakeConsumerClient,
+    FakeMessage,
+    FakeProducerClient,
+    event_producer,
+    kafka_config,
+    task_created,
+)
 
 
 def _make_runtime_config(**overrides: object) -> MagicMock:
@@ -262,8 +275,91 @@ class TestRun:
         mock_worker_pool.stop.assert_called_once()
         mock_producer.close.assert_called_once()
 
+    def test_a_dead_worker_shuts_everything_down_and_ends_the_process_with_an_error(self) -> None:
+        kafka = FakeProducerClient()
+        kafka.failing_topics = {"tapline.tasks"}
+        message = FakeMessage(task_created("t-1").to_json().encode(), topic="tapline.tasks")
+        pool = KafkaWorkerPool(
+            kafka_config=kafka_config(),
+            dispatcher=MagicMock(),
+            storage=MagicMock(),
+            producer=event_producer(kafka),
+            max_workers=1,
+        )
+        observer, producer = MagicMock(), MagicMock()
+        stop_events: list[threading.Event] = []
+        nobody_noticed = Timer(5, lambda: stop_events[0].set())
+        nobody_noticed.start()
+
+        with (
+            patch("src.streaming.consumer.Consumer", return_value=FakeConsumerClient([message])),
+            patch.object(main_mod, "build_app", return_value=(observer, pool, producer, MagicMock())),
+            patch.object(main_mod, "install_signal_handlers", side_effect=stop_events.append),
+            patch.object(main_mod, "PIPELINE_UP") as pipeline_up,
+            patch.object(main_mod, "WORKER_POOL_SIZE"),
+            patch.object(main_mod, "limit_stop_time") as limit_stop_time,
+            pytest.raises(WorkerDiedError),
+        ):
+            main_mod.run(_make_runtime_config(), _make_obs_config())
+
+        nobody_noticed.cancel()
+        limit_stop_time.assert_called_once()  # no signal has done it
+        assert not stop_events[0].is_set()
+        assert pipeline_up.set.call_args.args == (0,)
+        observer.stop.assert_called_once()
+        producer.close.assert_called_once()
+        assert not [t for t in threading.enumerate() if t.name.startswith("KafkaWorker")]
+
+    def test_a_dead_watcher_ends_the_process_with_an_error(self) -> None:
+        """Without it no file is ever found, while everything else looks healthy."""
+        observer, pool = MagicMock(), MagicMock()
+        observer.raise_if_died.side_effect = ObserverDiedError("died")
+
+        with (
+            patch.object(main_mod, "build_app", return_value=(observer, pool, MagicMock(), MagicMock())),
+            patch.object(main_mod, "install_signal_handlers"),
+            patch.object(main_mod, "limit_stop_time"),
+            patch.object(main_mod.time, "sleep"),
+            pytest.raises(ObserverDiedError),
+        ):
+            main_mod.run(_make_runtime_config(), _make_obs_config())
+
+        pool.stop.assert_called_once()
+
+    def test_a_worker_that_dies_during_the_stop_ends_the_process_with_an_error(self) -> None:
+        pool, producer = MagicMock(), MagicMock()
+        pool.raise_if_worker_died.side_effect = WorkerDiedError("Worker 0 died")
+
+        with (
+            patch.object(main_mod, "build_app", return_value=(MagicMock(), pool, producer, MagicMock())),
+            patch.object(main_mod, "install_signal_handlers", side_effect=lambda stop: stop.set()),
+            patch.object(main_mod, "PIPELINE_UP"),
+            patch.object(main_mod, "WORKER_POOL_SIZE"),
+            patch.object(main_mod.time, "sleep"),
+            pytest.raises(WorkerDiedError),
+        ):
+            main_mod.run(_make_runtime_config(), _make_obs_config())
+
+        pool.stop.assert_called_once()
+        producer.close.assert_called_once()
+
 
 class TestMain:
+    def test_main_does_not_swallow_a_dead_worker(self) -> None:
+        with (
+            patch.object(main_mod, "load_dotenv"),
+            patch.object(main_mod, "load_observability_config"),
+            patch.object(main_mod, "configure_logging"),
+            patch.object(main_mod, "configure_tracing"),
+            patch.object(main_mod, "atexit"),
+            patch.object(main_mod, "configure_metrics"),
+            patch.object(main_mod, "set_build_info"),
+            patch.object(main_mod, "load_runtime_config"),
+            patch.object(main_mod, "run", side_effect=WorkerDiedError("Worker 0 died")),
+            pytest.raises(WorkerDiedError),
+        ):
+            main_mod.main()
+
     def test_main_wires_config_loaders_and_invokes_run(self) -> None:
         runtime_cfg = _make_runtime_config()
         obs_cfg = _make_obs_config()
@@ -310,6 +406,41 @@ class TestMain:
             main_mod.main()
 
         mock_run.assert_called_once_with(runtime_cfg, obs_cfg)
+
+    def test_a_wrong_setup_ends_the_start_with_the_reason(self) -> None:
+        with (
+            patch.object(main_mod, "load_dotenv"),
+            patch.object(main_mod, "load_observability_config", return_value=_make_obs_config()),
+            patch.object(main_mod, "configure_logging"),
+            patch.object(main_mod, "configure_tracing"),
+            patch.object(main_mod, "atexit"),
+            patch.object(main_mod, "configure_metrics"),
+            patch.object(main_mod, "set_build_info"),
+            patch.object(main_mod, "require_valid", side_effect=SetupError("routes.toml: wrong")),
+            patch.object(main_mod, "logger") as logger,
+            patch.object(main_mod, "run") as mock_run,
+            pytest.raises(SystemExit) as ended,
+        ):
+            main_mod.main()
+
+        assert ended.value.code == 1
+        assert "routes.toml: wrong" in str(logger.error.call_args.args[1])
+        mock_run.assert_not_called()
+
+    def test_the_settings_it_started_with_are_published(self) -> None:
+        with (
+            patch.object(main_mod, "load_dotenv"),
+            patch.object(main_mod, "load_observability_config", return_value=_make_obs_config()),
+            patch.object(main_mod, "configure_logging"),
+            patch.object(main_mod, "configure_tracing"),
+            patch.object(main_mod, "atexit"),
+            patch.object(main_mod, "configure_metrics"),
+            patch.object(main_mod, "run"),
+        ):
+            main_mod.main()
+
+        labels = {"fingerprint": fingerprint(Path("src/config"))}
+        assert REGISTRY.get_sample_value("tapline_config_info", labels) == 1.0
 
 
 class TestVersion:

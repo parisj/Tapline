@@ -34,13 +34,13 @@ class ExecutionContext:
 
 @dataclass
 class ExecutionResult:
-    """Result of job execution."""
+    """Result of job execution. ``error`` keeps the exception itself, because its message can be empty."""
 
     task_id: str
     processor_name: str
     processor_version: str
     result: AlgoResult | None
-    error: str | None
+    error: BaseException | None
     duration_ms: float
 
     @property
@@ -70,16 +70,23 @@ class LocalWorkerStrategy:
     def execute(self, context: ExecutionContext) -> ExecutionResult:
         """Execute job locally."""
         start_time = time.perf_counter()
-        error = None
-        result = None
+        error: BaseException | None = None
+        result: AlgoResult | None = None
 
         try:
             result = context.algo.run(
                 image_bytes=context.image_bytes,
                 settings=context.settings,
             )
-        except Exception as e:
-            error = str(e)
+            if result is None:
+                msg = f"{context.algo.name} returned None instead of a result"
+                raise TypeError(msg)
+        except KeyboardInterrupt:
+            raise
+        # Whatever else a processor raises fails its own task and not the worker: sys.exit() and
+        # asyncio.CancelledError are no Exception
+        except BaseException as e:
+            error = e
             logger.exception(
                 "Local execution failed: job=%s, algo=%s",
                 context.job.task_id,

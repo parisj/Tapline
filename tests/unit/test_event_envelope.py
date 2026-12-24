@@ -153,6 +153,28 @@ class TestEventEnvelope:
         with pytest.raises(AttributeError):
             event.source_id = "new-source"
 
+    @pytest.mark.parametrize(
+        ("legacy_name", "expected"),
+        [
+            ("JOB_CREATED", EventType.TASK_CREATED),
+            ("JOB_STARTED", EventType.TASK_STARTED),
+            ("JOB_COMPLETED", EventType.TASK_COMPLETED),
+            ("JOB_FAILED", EventType.TASK_FAILED),
+        ],
+    )
+    def test_from_dict_reads_the_names_used_before_the_rename(self, legacy_name: str, expected: EventType) -> None:
+        data = EventEnvelope.create(EventType.TASK_CREATED, "inbox", {"task_id": "t-1"}).to_dict()
+
+        restored = EventEnvelope.from_dict({**data, "event_type": legacy_name})
+
+        assert restored.event_type is expected
+
+    def test_from_dict_rejects_an_unknown_event_type(self) -> None:
+        data = EventEnvelope.create(EventType.TASK_CREATED, "inbox", {"task_id": "t-1"}).to_dict()
+
+        with pytest.raises(ValueError, match="TASK_EXPLODED"):
+            EventEnvelope.from_dict({**data, "event_type": "TASK_EXPLODED"})
+
 
 class TestPayloadFactories:
     def test_task_created_payload(self) -> None:

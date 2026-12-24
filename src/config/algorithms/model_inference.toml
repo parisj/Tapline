@@ -1,0 +1,4 @@
+# Settings of model_inference 0.1.0
+
+# File of the model
+model_path = "model.onnx"

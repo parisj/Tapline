@@ -56,6 +56,7 @@ class TestMinioConfig:
             read_timeout=30.0,
         )
 
+        assert "secret_key" not in repr(config)
         assert config.endpoint == "localhost:9000"
         assert config.access_key == test_key
         assert config.secret_key == test_key
@@ -131,7 +132,7 @@ class TestLoadMinioConfig:
         # Env vars should override config file
         assert config.endpoint == "env-endpoint:9000"
         assert config.access_key == "env-access"
-        env_secret = "env-secret"  # noqa: S105
+        env_secret = "env-secret"
         assert config.secret_key == env_secret
 
     def test_load_config_with_config_file_credentials(self, tmp_path: Path) -> None:
@@ -154,7 +155,7 @@ class TestLoadMinioConfig:
 
         assert config.endpoint == "config-endpoint:9000"
         assert config.access_key == "config-access"
-        config_secret = "config-secret"  # noqa: S105
+        config_secret = "config-secret"
         assert config.secret_key == config_secret
 
     def test_load_config_requires_credentials(self, tmp_path: Path) -> None:
@@ -388,5 +389,5 @@ class TestLoadMinioConfig:
 
         assert config.endpoint == "env-endpoint:9000"
         assert config.access_key == "config-access"
-        config_secret = "config-secret"  # noqa: S105
+        config_secret = "config-secret"
         assert config.secret_key == config_secret

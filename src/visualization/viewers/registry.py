@@ -1,7 +1,7 @@
 """Registry for artifact viewers with priority-based lookup.
 
 Viewers are registered with priorities and matched against artifacts
-based on MIME type and aggregation mask.
+based on MIME type.
 """
 
 from __future__ import annotations
@@ -37,20 +37,18 @@ class ViewerRegistry:
         self,
         *,
         mime: str,
-        aggregation_mask: int,
     ) -> Any:
         """Find a viewer that can handle the given artifact.
 
         Args:
             mime: MIME type of the artifact
-            aggregation_mask: Bitmask of AggregationType values
 
         Returns:
             First matching Viewer, or None if no match
 
         """
         for _, viewer in self._viewers:
-            if viewer.can_view(mime=mime, aggregation_mask=aggregation_mask):
+            if viewer.can_view(mime=mime):
                 return viewer
         return None
 
@@ -59,7 +57,6 @@ class ViewerRegistry:
         *,
         data: bytes,
         mime: str,
-        aggregation_mask: int,
         metadata: dict[str, Any],
     ) -> ViewerResult:
         """Find a viewer and render the artifact.
@@ -67,25 +64,23 @@ class ViewerRegistry:
         Args:
             data: Raw artifact bytes
             mime: MIME type of the artifact
-            aggregation_mask: Bitmask of AggregationType values
             metadata: Additional metadata from storage
 
         Returns:
             ViewerResult from the matched viewer, or error result
 
         """
-        viewer = self.find_viewer(mime=mime, aggregation_mask=aggregation_mask)
+        viewer = self.find_viewer(mime=mime)
         if viewer is None:
             return ViewerResult(
                 viewer_type="unknown",
                 render_type="error",
                 data=None,
-                error=f"No viewer found for mime={mime}, mask={aggregation_mask}",
+                error=f"No viewer found for mime={mime}",
             )
         result: ViewerResult = viewer.view(
             data=data,
             mime=mime,
-            aggregation_mask=aggregation_mask,
             metadata=metadata,
         )
         return result
@@ -94,30 +89,6 @@ class ViewerRegistry:
     def viewer_types(self) -> list[str]:
         """Get list of all registered viewer types."""
         return [v.viewer_type for _, v in self._viewers]
-
-
-def _lazy_histogram_viewer() -> Any:
-    from src.visualization.viewers.histogram_viewer import HistogramViewer
-
-    return HistogramViewer()
-
-
-def _lazy_stats_viewer() -> Any:
-    from src.visualization.viewers.stats_viewer import StatsViewer
-
-    return StatsViewer()
-
-
-def _lazy_scatter_viewer() -> Any:
-    from src.visualization.viewers.scatter_viewer import ScatterViewer
-
-    return ScatterViewer()
-
-
-def _lazy_contour_viewer() -> Any:
-    from src.visualization.viewers.contour_viewer import ContourViewer
-
-    return ContourViewer()
 
 
 def _lazy_json_viewer() -> Any:
@@ -141,14 +112,8 @@ def build_default_registry() -> ViewerRegistry:
     """
     registry = ViewerRegistry()
 
-    # Register viewers in priority order (lower = higher priority)
-    # Specialized viewers first, then generic fallbacks
-    registry.register(_lazy_histogram_viewer(), priority=10)
-    registry.register(_lazy_stats_viewer(), priority=20)
-    registry.register(_lazy_scatter_viewer(), priority=30)
-    registry.register(_lazy_contour_viewer(), priority=40)
     registry.register(_lazy_image_viewer(), priority=50)
-    registry.register(_lazy_json_viewer(), priority=90)  # Generic JSON last
+    registry.register(_lazy_json_viewer(), priority=90)
 
     return registry
 

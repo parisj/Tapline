@@ -1,202 +1,54 @@
-# Development Setup
+# Development
 
-## Prerequisites
-
-| Tool | Version | Purpose |
-|------|---------|---------|
-| Python | 3.12 | Runtime (pinned for PyFlink compatibility) |
-| Pixi | Latest | Package management |
-| Docker | 20+ | Infrastructure services |
-| Git | 2.0+ | Version control |
-
-## Quick Start
+Linux, Git and [pixi](https://pixi.sh) are enough. Pixi installs Python 3.12 and every package in the locked version.
 
 ```bash
-# Clone the repository
-git clone https://github.com/yourusername/Tapline.git
+git clone https://github.com/parisj/Tapline.git
 cd Tapline
-
-# Install dependencies
-pixi install
-
-# Copy environment file
-cp .env.example .env
-# Edit .env with your values
-
-# Start infrastructure
-docker-compose up -d
-
-# Install pre-commit hooks
-pixi run precommit-install
-
-# Run tests to verify setup
-pixi run test
+pixi run check
 ```
 
-## Environment Configuration
+## Commands
 
-Copy `.env.example` to `.env` and configure:
+| Command | Does |
+|---|---|
+| `pixi run demo` | The dashboard with made-up data. `--state empty` and `--state down` show the other cases |
+| `pixi run check` | Lint, format, types, unit tests and security check, as in CI |
+| `pixi run test-unit` | Unit tests only, no services needed |
+| `pixi run -e ui test-js` | Logic of the page |
+| `pixi run -e ui test-ui` | The page in a browser. Once before: `pixi run -e ui playwright install chromium-headless-shell` |
+| `pixi run check-setup` | Whether the settings are right |
+| `pixi run format` | Format the code |
+| `pixi run precommit-install` | Run the checks before every commit |
 
-```bash
-KAFKA_BOOTSTRAP_SERVERS=localhost:9092
-MINIO_ENDPOINT=localhost:9000
-MINIO_ACCESS_KEY=your-access-key
-MINIO_SECRET_KEY=your-secret-key
-LOG_LEVEL=INFO
-```
+The tests in `tests/integration` and `tests/e2e` need Kafka and MinIO. They are skipped when these do not run.
 
-## Running the Pipeline
+## Where things are
 
-```bash
-# Full pipeline (recommended)
-pixi run pipeline
+| Directory | Holds |
+|---|---|
+| `src/domain` | Tasks, events, measurements. Imports nothing from the others |
+| `src/ingest`, `src/dispatch` | From a file to a task with a processor |
+| `src/streaming`, `src/workers` | Kafka, and the pool that runs the processors |
+| `src/algorithms` | The processors |
+| `src/app` | The processes, aggregation and collector |
+| `src/setup` | Checks and changes the settings, and the commands that add folders and processors |
+| `src/access` | Users, sessions and the log |
+| `src/storage`, `src/config`, `src/observability` | MinIO, settings, metrics, traces and logs |
+| `src/visualization` | Server of the dashboard, with the page in `static/` |
+| `tools` | The demo |
+| `tests` | Same layout, plus `js` and `ui` for the page |
 
-# Individual components
-pixi run run              # Main pipeline
-pixi run run-flink-agg    # Aggregation
-pixi run aggregate-sink   # Metric collector
+## Tests
 
-# Dashboard
-pixi run dashboard        # http://localhost:5007
-```
+A change comes with a test that fails without it. Test behaviour through public functions, with expected values worked
+out by hand. Replace only what crosses the process: Kafka, MinIO, HTTP and the clock. `tests/unit/kafka_doubles.py` has
+stand-ins for Kafka, and `tools/demo.py` for the services behind the dashboard.
 
-## Development Workflow
+## Contributing
 
-### Before Coding
+Fixes, tests for edge cases and new processors are welcome. For anything larger, open an issue first. Branch from
+`master`, run `pixi run check` and, after a change of the page, the interface tests. In the pull request, say what is
+different for the user and how you checked it. New dependencies need a reason. Never commit passwords or keys.
 
-1. Pull latest changes: `git pull`
-2. Create feature branch: `git checkout -b feature/my-feature`
-3. Ensure tests pass: `pixi run test`
-
-### While Coding
-
-1. Run linter frequently: `pixi run lint`
-2. Format code: `pixi run format`
-3. Check types: `pixi run typecheck`
-
-### Before Committing
-
-```bash
-# Run all checks
-pixi run precommit-run
-
-# Or individually
-pixi run lint
-pixi run typecheck
-pixi run test
-```
-
-## Common Tasks
-
-### Add a New Processor
-
-1. Implement the `Processor` interface in `src/algorithms/`.
-2. Register it in `src/algorithms/registry.py`.
-3. Add a route in `src/config/routes.toml`.
-4. Drop matching settings under `src/config/algorithms/`.
-
-### Add a New Test
-
-```bash
-# Run specific test file
-pixi run pytest tests/unit/test_my_module.py -v
-
-# Run with coverage
-pixi run test
-```
-
-### Debug a Failing Test
-
-```bash
-# Run with verbose output
-pixi run pytest tests/unit/test_my_module.py -v -s
-
-# Run single test
-pixi run pytest tests/unit/test_my_module.py::test_specific_function -v
-```
-
-### Check Security
-
-```bash
-pixi run bandit-check    # Code analysis
-```
-
-## Infrastructure Services
-
-### Start/Stop
-
-```bash
-docker-compose up -d      # Start all
-docker-compose down       # Stop all
-docker-compose restart    # Restart all
-```
-
-### View Logs
-
-```bash
-docker-compose logs -f kafka
-docker-compose logs -f minio
-```
-
-### Service URLs
-
-| Service | URL |
-|---------|-----|
-| MinIO Console | http://localhost:9001 |
-| Flink UI | http://localhost:8081 |
-| Grafana | http://localhost:3000 |
-| Prometheus | http://localhost:9091 |
-| Jaeger | http://localhost:16686 |
-| Dashboard | http://localhost:5007 |
-
-## IDE Configuration
-
-### VSCode
-
-Settings are in `.vscode/settings.json`:
-- Python interpreter: pixi environment
-- Testing: pytest
-- Formatting: ruff
-
-### PyCharm
-
-1. Set interpreter to pixi environment
-2. Configure pytest as test runner
-3. Enable ruff external tool
-
-## Troubleshooting
-
-### Pixi Issues
-
-```bash
-# Clear cache and reinstall
-pixi clean
-pixi install
-```
-
-### Docker Issues
-
-```bash
-# Reset containers
-docker-compose down -v
-docker-compose up -d
-```
-
-### Test Failures
-
-```bash
-# Check infrastructure is running
-docker-compose ps
-
-# Run with debug output
-pixi run pytest -v -s --tb=long
-```
-
-### Import Errors
-
-Ensure you're in the pixi environment:
-
-```bash
-pixi shell
-python -c "import src.app.main"
-```
+Found a security problem? Do not open a public issue with details. Open one that only asks for a private contact.

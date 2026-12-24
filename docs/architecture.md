@@ -1,216 +1,124 @@
 # Architecture
 
-## System Overview
+Tapline turns files into results and measurements. Three processes and a dashboard share the work. They talk through
+Kafka and MinIO, never directly, so each can stop and start without the others.
 
-Tapline is a configuration-driven evaluation pipeline built on event sourcing principles.
+| Process | Module | Does |
+|---|---|---|
+| Pipeline | `src.app.main` | Watches the directories and runs the processors |
+| Aggregation | `src.app.flink_aggregation` | Sums up measurements per metric and minute |
+| Collector | `src.app.aggregate_sink` | Stores the raw values of the measurements |
+| Dashboard | `src.visualization.api_server` | Shows what MinIO and Prometheus hold |
 
-```
-┌─────────────────────────────────────────────────────────────────────────┐
-│                              Tapline                                     │
-│                                                                         │
-│  ┌─────────┐    ┌─────────┐    ┌──────────┐    ┌─────────┐    ┌──────┐ │
-│  │ Ingest  │───►│  Kafka  │───►│ Workers  │───►│  MinIO  │───►│ API  │ │
-│  │         │    │         │    │          │    │         │    │      │ │
-│  │ Files   │    │ Events  │    │ Procs    │    │ Storage │    │ REST │ │
-│  └─────────┘    └─────────┘    └──────────┘    └─────────┘    └──────┘ │
-│       │              │              │              │              │     │
-│       └──────────────┴──────────────┴──────────────┴──────────────┘     │
-│                              Observability                              │
-│                     (Prometheus, Jaeger, Logging)                       │
-└─────────────────────────────────────────────────────────────────────────┘
-```
+`pixi run pipeline` starts the first three through a runner (`src.app.pipeline_runner`). The dashboard is started on
+its own.
 
-## Core Components
+## The way of a file
 
-### Ingest Layer (`src/ingest/`)
+1. **Ingest** (`src/ingest`) finds a file in a watched directory and waits until it has stopped growing. A file with
+   the same path, size and date as one seen in the last hour is skipped. One that cannot be read, or whose task
+   Kafka does not confirm, is tried again.
+2. It publishes `TASK_CREATED` to Kafka. `src/config/routes.toml` says which processor and which settings belong to the
+   directory.
+3. A **worker** (`src/workers`) takes the task, reads the file and runs the processor.
+4. It stores the files the processor returned in MinIO, and publishes the result, one event per measurement, and
+   `TASK_COMPLETED`. If anything fails on the way, it publishes `TASK_FAILED` with the original error instead.
+5. Once Kafka has confirmed all events of the task, the worker marks the task as done.
+6. The **aggregation** collects the measurements of a minute and stores one summary per metric. The **collector**
+   stores the raw values of the same minute.
 
-Watches directories for new files, ensures stability, deduplicates, and publishes tasks.
+## Events
 
-- **KafkaObserver** - Directory watcher that publishes to Kafka
-- **DedupCache** - Content-hash based deduplication
-- **ReadinessChecker** - File stability detection
+Every event has an id, a type, a source, a time and a payload (`src/domain/events.py`).
 
-### Event Backbone (`src/streaming/`)
+| Topic | Events |
+|---|---|
+| `tapline.tasks` | `TASK_CREATED`, `TASK_STARTED`, `TASK_COMPLETED`, `TASK_FAILED` |
+| `tapline.results` | `RESULT_PRODUCED`, `ARTIFACT_STORED` |
+| `tapline.metrics` | `METRIC_EMITTED` |
+| `tapline.aggregates` | `AGGREGATE_COMPUTED` |
+| `tapline.audit` | A copy of the task and result events, linked by hashes |
 
-Kafka-based event streaming with ordered, durable event delivery.
+Events of one source are linked: each carries the hash of the one before. This helps to find gaps and accidental
+changes. It is not proof against tampering, because the hash covers the payload only and nothing signs it.
 
-**Topics:**
-| Topic | Purpose |
-|-------|---------|
-| `tapline.tasks` | Task lifecycle events |
-| `tapline.results` | Processor results |
-| `tapline.metrics` | Metric emissions |
-| `tapline.audit-log` | Immutable audit trail |
+## Storage
 
-### Worker Pool (`src/workers/`)
+| Bucket | Holds | Key |
+|---|---|---|
+| `artifacts` | Files the processors returned | SHA-256 of the content, as `ab/cd/<hash>` |
+| `aggregates` | One JSON summary per metric and minute, with its values | SHA-256 of the content |
+| `metric-values` | Raw values per metric and minute | SHA-256 of processor, metric, window and first message |
 
-Parallel task execution with processor lifecycle management.
+The same content is stored once. A file that two tasks produced identically belongs to the task that came first.
 
-- **KafkaWorkerPool** - Consumes tasks, executes processors
-- **Lifecycle** - Processor initialization and teardown
-- **Offload** - Strategy pattern for compute offloading
+## Delivery
 
-### Processors (`src/processors/`)
+**At least once.** After a crash, work may run again. It is not skipped.
 
-Pluggable processor implementations with registry-based discovery.
+- A worker commits its position in Kafka only for tasks whose events Kafka has confirmed, after 10 tasks or 5 seconds.
+- The aggregation and the collector commit a window only after it is stored.
+- A window that cannot be stored stays in memory and is tried again every 5 seconds. When 100,000 measurements wait,
+  reading pauses and the rest stays in Kafka.
+- When Kafka moves partitions to another process, stored windows are committed and the rest is dropped from memory, so
+  that the next owner reads it again.
+- A message that cannot be decoded is skipped, logged with its position, and counted.
 
-- **Processor** - Base class defining the contract
-- **Registry** - (name, version) -> factory mapping
-- **ProcessorResult** - Metrics + artifacts output
+A measurement can be counted twice when a process ends between storing a window and committing it.
 
-### Storage (`src/storage/`)
+## Statistics
 
-Content-addressed object storage on MinIO.
+Percentiles and standard deviation are those of NumPy (`percentile`, `std(ddof=1)`). NaN and infinite values are left
+out and counted in `summary.non_finite_count`. A window is a full minute of the clock at the time a measurement is
+*read*, not when it was taken.
 
-- **MinIOService** - CRUD operations
-- **ArtifactRef** - Hash-based path generation
-- Path format: `bucket/ab/cd/{full_hash}`
+## Stopping
 
-### Aggregation (`src/app/flink_aggregation.py`)
+The runner asks all processes to stop at the same time and passes on their output until they end. Each finishes and
+commits what it can, and ends after 28 seconds at the latest, with an error if something is unfinished. What is left
+after 35 seconds is killed. A process whose worker or search for files died stops with an error instead of running on
+without it.
 
-Time-windowed metric aggregation.
+## Dashboard
 
-- 1-minute tumbling windows
-- Preserves raw values for all types
-- Writes directly to MinIO
+A Flask application with a JSON interface and a page of plain ES modules, without a build step. Figures about tasks
+come from Prometheus, stored results from MinIO. A value that cannot be read is `null` in the interface and a dash on
+the page. The page loads nothing from other servers and allows no inline script.
 
-### Visualization (`src/visualization/`)
+| Endpoint | Returns |
+|---|---|
+| `GET /api/status` | State of the pipeline, Kafka, MinIO and Prometheus, each asked directly |
+| `GET /api/overview?range=1h` | Figures and time series, in total and per processor (`1h`, `6h`, `24h`) |
+| `GET /api/pipeline/processors?range=24h` | Processors with their directories and results |
+| `GET /api/setup` | Folders, processors and settings as the files have them, what is wrong with them, and whether the pipeline uses them |
+| `GET /api/tasks?processor=&limit=` | Recent tasks that stored a file |
+| `GET /api/tasks/latest` | The most recent task of every processor |
+| `GET /api/tasks/<id>/artifacts` | Files of a task |
+| `GET /api/artifacts/view/<bucket>/<key>` | Content of a file, prepared for the page |
+| `GET /api/artifact/<bucket>/<key>?raw=true` | The file itself, always as a download |
+| `GET /api/thumbnail/<bucket>/<key>` | A small preview of a PNG or JPEG |
+| `GET /api/metrics?time_range=60` | Metrics with their summary, for the last minutes |
+| `GET /api/metrics/<name>/data` | Values, distribution and statistics of one metric |
+| `GET /api/buckets`, `GET /api/audit/verify` | Size of the storage, check of the event history |
+| `GET`, `POST`, `DELETE /api/session` | Who is signed in; sign in; sign out |
+| `POST /api/session/password` | Change the own password |
+| `POST /api/settings` | Change settings of one file (`editor`) |
+| `GET /api/log` | The log (`viewer`; users and sign-ins for `admin`) |
+| `GET`, `POST /api/users`, `PATCH /api/users/<name>`, `POST /api/users/<name>/password` | Manage users (`admin`) |
+| `GET /api/health` | Whether the server itself runs |
 
-Flask-based REST API and dashboard.
+The setup is read from the files for every request (`src/setup/review.py`). At its start the pipeline publishes a
+fingerprint of its settings as the metric `tapline_config_info`; the dashboard compares it with the files.
 
-- Auto-discovers metrics from MinIO
-- On-demand artifact computation
-- Prometheus integration
+Users, sessions and the log are in one SQLite file (`src/access`). Passwords are stored as scrypt hashes and session
+tokens as SHA-256. The session is a cookie no script can read and other websites do not send. A request that changes
+something also needs a header only the own page can set. The role is read from the database for every request. A
+settings file is written aside and put in place at once, inside the transaction that adds the entry to the log
+(`src/setup/edit.py`).
 
-## Data Flow
+## Why these parts
 
-### Task Lifecycle
-
-```
-1. File detected in watched directory
-2. Readiness check (file stable)
-3. Deduplication check (not seen before)
-4. TASK_CREATED event published to Kafka
-5. Worker consumes task
-6. Processor executes
-7. TASK_COMPLETED/FAILED event published
-8. Metrics aggregated in time window
-9. Aggregates stored to MinIO
-```
-
-### Event Types
-
-| Event | Description |
-|-------|-------------|
-| `TASK_CREATED` | New task queued |
-| `TASK_STARTED` | Worker picked up task |
-| `TASK_COMPLETED` | Processor finished successfully |
-| `TASK_FAILED` | Processor failed |
-| `METRIC_EMITTED` | Metric value produced |
-
-## Key Abstractions
-
-### Task
-
-Unit of work with lifecycle state machine:
-
-```
-created -> started -> completed
-                   -> failed
-```
-
-### Measurement
-
-Processor output with analysis hints:
-
-```python
-Measurement(
-    value=0.87,
-    analysis=AggregationType.STATS | AggregationType.HISTOGRAM,
-    meta={"range": [0.0, 1.0]}
-)
-```
-
-### AggregationType
-
-Bitmask declaring post-processing recipes:
-
-| Flag | Purpose |
-|------|---------|
-| STATS | Mean, median, std, etc. |
-| HISTOGRAM | Histogram |
-| OUTLIERS | Z-score outlier detection |
-| TALLY | Boolean counting |
-| RATE | Boolean rate with CI |
-| SCATTER_ELLIPSE | 2D covariance ellipse |
-| DENSITY_MAP | 2D density contours |
-| RAW | Informational (no aggregation) |
-
-### EventEnvelope
-
-Immutable event with hash chain for audit:
-
-```python
-EventEnvelope(
-    event_id: UUID,
-    event_type: EventType,
-    source_id: str,
-    timestamp: datetime,
-    payload: dict,
-    content_hash: str,
-    prev_hash: str | None,
-)
-```
-
-## Design Decisions
-
-### Why Kafka?
-
-- Ordered, durable event delivery
-- Consumer groups for scaling
-- Replay capability for debugging
-- Natural fit for event sourcing
-
-### Why MinIO?
-
-- S3-compatible API
-- Content-addressed storage
-- Self-hosted, no cloud dependency
-- Kubernetes-native
-
-### Why Python Aggregation (Default)?
-
-- Preserves all value types (not just numeric)
-- No Flink cluster required
-- Simpler deployment
-- Sufficient for most workloads
-
-### Why Separate Processes?
-
-- GIL bypass for CPU-bound work
-- Independent failure domains
-- Easier scaling
-- Process isolation for I/O
-
-## Observability
-
-### Tracing
-
-OpenTelemetry spans for:
-- Task processing
-- Kafka produce/consume
-- MinIO operations
-
-### Metrics
-
-Prometheus metrics for:
-- Task counts and durations
-- Kafka message rates
-- Storage latencies
-
-### Logging
-
-Structured JSON logs with:
-- Trace context injection
-- Correlation IDs
-- Request tracking
+**Kafka** keeps tasks and measurements until someone has worked on them, and shares them between workers. **MinIO**
+stores files of any size, speaks the S3 protocol and runs anywhere. **A small Python aggregation** handles every type
+of measurement and needs no cluster; Flink SQL can replace it for numbers only (`TAPLINE_USE_FLINK_SQL=true`,
+experimental).

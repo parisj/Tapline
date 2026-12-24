@@ -18,6 +18,8 @@ from src.visualization.constants import (
     get_mime_from_extension,
     validate_task_id,
 )
+from src.visualization.routes.errors import failure_response
+from src.visualization.services.thumbnails import thumbnail
 
 if TYPE_CHECKING:
     from src.storage.minio_service import MinioStorageService
@@ -82,7 +84,7 @@ def get_artifact(bucket: str, key: str) -> FlaskResponse:
         # Get object info for mime type
         obj_ref = ObjectRef.from_hash(
             content_hash=key.split("/")[-1],
-            bucket=bucket,
+            bucket=_storage.buckets[bucket],
             size=0,
         )
         obj_info = _storage.get_object_info(obj_ref)
@@ -90,17 +92,18 @@ def get_artifact(bucket: str, key: str) -> FlaskResponse:
         metadata = obj_info.get("metadata", {}) if obj_info else {}
 
         # Get object data
-        data = _storage.retrieve_by_key(bucket, key)
+        data = _storage.retrieve_by_key(_storage.buckets[bucket], key)
         if data is None:
             return jsonify({"error": "Artifact not found"}), 404
 
         # Check if raw binary response requested
         if request.args.get("raw") == "true":
-            return Response(
-                data,
-                mimetype=content_type or "application/octet-stream",
-                headers={"Content-Disposition": f"inline; filename={key.split('/')[-1]}"},
-            )
+            # Stored content is not trusted: never open it as a page of this site.
+            response = Response(data, mimetype=content_type or "application/octet-stream")
+            name = metadata.get("x-amz-meta-name") or key.split("/")[-1]
+            response.headers.set("Content-Disposition", "attachment", filename=name)
+            response.headers["Content-Security-Policy"] = "sandbox"
+            return response
 
         # Handle based on content type
         content = _process_artifact_content(data, content_type)
@@ -114,8 +117,28 @@ def get_artifact(bucket: str, key: str) -> FlaskResponse:
             },
         )
     except Exception as e:
-        logger.exception("Failed to get artifact")
-        return jsonify({"error": str(e)}), 500
+        return failure_response(e, "get artifact")
+
+
+@artifacts_bp.route("/thumbnail/<bucket>/<path:key>", methods=["GET"])
+def get_thumbnail(bucket: str, key: str) -> FlaskResponse:
+    """Return a small preview of a stored image."""
+    if _storage is None:
+        return jsonify({"error": "Storage service not initialized"}), 503
+    if bucket not in ALLOWED_BUCKETS or ".." in key or key.startswith("/"):
+        return jsonify({"error": "Invalid bucket or key"}), 400
+    try:
+        small = thumbnail(_storage.retrieve_by_key(_storage.buckets[bucket], key))
+    except FileNotFoundError:
+        return jsonify({"error": "Artifact not found"}), 404
+    except Exception as e:
+        return failure_response(e, "make a thumbnail")
+    if small is None:
+        return jsonify({"error": "Not an image"}), 415
+    response = Response(small, mimetype="image/webp")
+    # The key is the hash of the content, so a preview never changes.
+    response.headers["Cache-Control"] = "private, max-age=86400, immutable"
+    return response
 
 
 @artifacts_bp.route("/tasks", methods=["GET"])
@@ -157,11 +180,22 @@ def list_tasks() -> FlaskResponse:
             {
                 "tasks": tasks,
                 "count": len(tasks),
+                "complete": _discovery.is_complete("artifacts"),
             },
         )
     except Exception as e:
-        logger.exception("Failed to list tasks")
-        return jsonify({"error": str(e)}), 500
+        return failure_response(e, "list tasks")
+
+
+@artifacts_bp.route("/tasks/latest", methods=["GET"])
+def list_latest_tasks() -> FlaskResponse:
+    """Return the most recent task of every processor."""
+    if _discovery is None:
+        return jsonify({"error": "Discovery service not initialized"}), 503
+    try:
+        return jsonify({"tasks": _discovery.list_latest_tasks(), "complete": _discovery.is_complete("artifacts")})
+    except Exception as e:
+        return failure_response(e, "list the latest tasks")
 
 
 @artifacts_bp.route("/tasks/<task_id>/artifacts", methods=["GET"])
@@ -185,19 +219,15 @@ def list_task_artifacts(task_id: str) -> FlaskResponse:
             },
         )
     except Exception as e:
-        logger.exception("Failed to list task artifacts")
-        return jsonify({"error": str(e)}), 500
+        return failure_response(e, "list task artifacts")
 
 
 @artifacts_bp.route("/artifacts/view/<bucket>/<path:key>", methods=["GET"])
 def view_artifact(bucket: str, key: str) -> FlaskResponse:
     """View an artifact using the appropriate viewer.
 
-    Returns viewer-ready data (Plotly config, base64 image, JSON, etc.)
-    based on the artifact type and aggregation mask.
-
-    Query parameters:
-        aggregation_mask: Optional aggregation mask for specialized viewing
+    Returns an image as base64 or parsed JSON. Other types are not opened: a packed file can be small and still
+    unpack to gigabytes.
     """
     if _storage is None or _viewer_registry is None:
         return jsonify({"error": "Services not initialized"}), 503
@@ -212,7 +242,7 @@ def view_artifact(bucket: str, key: str) -> FlaskResponse:
 
     try:
         # Get artifact data
-        data = _storage.retrieve_by_key(bucket, key)
+        data = _storage.retrieve_by_key(_storage.buckets[bucket], key)
         if data is None:
             return jsonify({"error": "Artifact not found"}), 404
 
@@ -226,17 +256,10 @@ def view_artifact(bucket: str, key: str) -> FlaskResponse:
             name_for_mime = metadata.get("artifact_name", key)
             mime = get_mime_from_extension(name_for_mime)
 
-        # Get aggregation mask from query param
-        try:
-            aggregation_mask = int(request.args.get("aggregation_mask", 0))
-        except ValueError:
-            aggregation_mask = 0
-
         # Use viewer registry to render the artifact
         result = _viewer_registry.view(
             data=data,
             mime=mime,
-            aggregation_mask=aggregation_mask,
             metadata=metadata,
         )
 
@@ -250,8 +273,7 @@ def view_artifact(bucket: str, key: str) -> FlaskResponse:
             },
         )
     except Exception as e:
-        logger.exception("Failed to view artifact")
-        return jsonify({"error": str(e)}), 500
+        return failure_response(e, "view artifact")
 
 
 @artifacts_bp.route("/processors", methods=["GET"])
@@ -288,8 +310,7 @@ def list_processors() -> FlaskResponse:
             },
         )
     except Exception as e:
-        logger.exception("Failed to list processors")
-        return jsonify({"error": str(e)}), 500
+        return failure_response(e, "list processors")
 
 
 def _process_artifact_content(data: bytes, content_type: str | None) -> dict[str, Any]:
@@ -346,7 +367,7 @@ def _get_artifact_metadata_for_view(bucket: str, key: str) -> tuple[dict[str, An
         return metadata, stored_mime
 
     try:
-        stat = _storage._client.stat_object(bucket, key)
+        stat = _storage._client.stat_object(_storage.buckets[bucket], key)
         obj_metadata = stat.metadata or {}
         metadata["task_id"] = obj_metadata.get("x-amz-meta-task_id", "")
         metadata["artifact_name"] = obj_metadata.get("x-amz-meta-name", key.split("/")[-1])

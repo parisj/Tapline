@@ -438,12 +438,13 @@ class TestDashboardAPI:
 
     def test_api_input_validation(self, skip_without_dashboard) -> None:
         """Test that API validates input parameters."""
-        # Try invalid metric name (with special characters)
-        # Note: May get rate limited (429) if previous tests ran quickly
-        response = _http_get("http://localhost:5007/api/metrics/../../etc/passwd/data")
+        response = _http_get("http://localhost:5007/api/metrics/%00/data")
+        assert response["status_code"] in (400, 429)  # 429 when the tests before used up the rate limit
 
-        # Should return 400 Bad Request, 404 Not Found, or 429 Rate Limit
-        assert response["status_code"] in (400, 404, 429)
+        # A name may contain slashes. It is compared with stored names and never opens a file.
+        response = _http_get("http://localhost:5007/api/metrics/../../etc/passwd/data")
+        assert response["status_code"] in (200, 404, 429)
+        assert "root:" not in response["body"]
 
     def test_security_headers_present(self, skip_without_dashboard) -> None:
         """Test that security headers are present in responses."""

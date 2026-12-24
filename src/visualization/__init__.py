@@ -10,12 +10,10 @@ from src.visualization.discovery import (
     DiscoveryService,
     MetricInfo,
 )
-from src.visualization.readers import MinioArtifactReader
 
 __all__ = [
     "AlgorithmInfo",
     "DirectoryInfo",
     "DiscoveryService",
     "MetricInfo",
-    "MinioArtifactReader",
 ]

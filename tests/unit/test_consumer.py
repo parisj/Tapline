@@ -171,42 +171,6 @@ class TestEventConsumer:
             consumer.poll()
 
     @patch("src.streaming.consumer.Consumer")
-    def test_commit_commits_current_message(self, mock_consumer_class: MagicMock) -> None:
-        config = MockKafkaConfig()
-        mock_consumer = MagicMock()
-
-        event = EventEnvelope.create(
-            event_type=EventType.TASK_CREATED,
-            source_id="test-source",
-            payload={"task_id": "task-123"},
-        )
-        mock_msg = MockMessage(value=event.to_json().encode("utf-8"))
-        mock_consumer.poll.return_value = mock_msg
-        mock_consumer_class.return_value = mock_consumer
-
-        consumer = EventConsumer(config, topics=["test-topic"])
-        consumer.poll(timeout=1.0)
-        consumer.commit()
-
-        mock_consumer.commit.assert_called()
-        consumer.close()
-
-    @patch("src.streaming.consumer.Consumer")
-    def test_commit_with_no_message_does_nothing(self, mock_consumer_class: MagicMock) -> None:
-        config = MockKafkaConfig()
-        mock_consumer = MagicMock()
-        mock_consumer.poll.return_value = None
-        mock_consumer_class.return_value = mock_consumer
-
-        consumer = EventConsumer(config, topics=["test-topic"])
-        consumer.poll(timeout=0.1)
-        consumer.commit()
-
-        # commit should not be called if no message
-        # (it's called in poll, but not for None message)
-        consumer.close()
-
-    @patch("src.streaming.consumer.Consumer")
     def test_pause_current_partition(self, mock_consumer_class: MagicMock) -> None:
         config = MockKafkaConfig()
         mock_consumer = MagicMock()

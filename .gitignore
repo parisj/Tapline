@@ -45,6 +45,10 @@ docker-compose.yml
 
 #Test Paths
 paths_test/
+/input/
+
+# Users, sessions and log of the dashboard
+/data/
 
 #Kgen
 kgen.*
@@ -68,7 +72,8 @@ cover/
 *.mo
 *.pot
 
-#claude
+# Tools of single developers
+AGENTS.md
 CLAUDE.md
 .claude/
 .omc/

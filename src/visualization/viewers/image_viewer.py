@@ -33,7 +33,7 @@ class ImageViewer:
     def viewer_type(self) -> str:
         return "image"
 
-    def can_view(self, *, mime: str, aggregation_mask: int) -> bool:
+    def can_view(self, *, mime: str) -> bool:
         """Check if this is an image artifact."""
         return mime in self.SUPPORTED_MIMES
 
@@ -42,7 +42,6 @@ class ImageViewer:
         *,
         data: bytes,
         mime: str,
-        aggregation_mask: int,
         metadata: dict[str, Any],
     ) -> ViewerResult:
         """Encode image as base64 for display."""

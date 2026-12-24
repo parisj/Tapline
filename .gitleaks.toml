@@ -3,5 +3,4 @@ description = "Tapline allowlist"
 paths = [
   '''\.env\.example$''',
   '''tests/.*''',
-  '''benchmarks/.*''',
 ]

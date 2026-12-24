@@ -8,12 +8,16 @@ the internal _scan_dir method directly to avoid threading.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
+from confluent_kafka import KafkaException
 
 from src.ingest import kafka_observer as kafka_observer_module
-from src.ingest.kafka_observer import KafkaDirectoryObserver
+from src.ingest.dedup import DedupCache
+from src.ingest.kafka_observer import KafkaDirectoryObserver, ObserverDiedError
+from src.observability.metrics import TASKS_CREATED
+from src.streaming.producer import DeliveryError
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -96,6 +100,20 @@ class TestKafkaDirectoryObserverScanDir:
         producer.publish_job_created.assert_not_called()
         assert observer.stats["jobs_published"] == 0
 
+    def test_a_missing_directory_is_reported_once_each_time_it_vanishes(self, tmp_path: Path) -> None:
+        folder = tmp_path / "missing"
+        observer, _, _ = _make_observer({"inbox": folder})
+
+        with patch.object(kafka_observer_module, "logger") as logger:
+            for _ in range(3):
+                observer._scan_dir("inbox", folder)
+            assert logger.error.call_count == 1
+            folder.mkdir()
+            observer._scan_dir("inbox", folder)
+            folder.rmdir()
+            observer._scan_dir("inbox", folder)
+            assert logger.error.call_count == 2
+
     def test_publishes_for_new_file_with_allowed_ext(self, tmp_path: Path) -> None:
         file = tmp_path / "image.png"
         file.write_bytes(b"some image data")
@@ -118,6 +136,30 @@ class TestKafkaDirectoryObserverScanDir:
         assert observer.stats["jobs_published"] == 1
         assert observer.stats["files_skipped"] == 0
         dedup.seen_recently.assert_called_once()
+
+    def test_counts_every_published_task_by_directory(self, tmp_path: Path) -> None:
+        def created() -> float:
+            return TASKS_CREATED.labels(directory_key="counted-inbox")._value.get()
+
+        for name in ("a.png", "b.png", "c.txt"):
+            (tmp_path / name).write_bytes(name.encode())
+        observer, _, _ = _make_observer({"counted-inbox": tmp_path})
+        before = created()
+
+        observer._scan_dir("counted-inbox", tmp_path)
+        observer._scan_dir("counted-inbox", tmp_path)
+
+        assert created() - before == 2
+
+    def test_does_not_count_a_task_that_was_not_published(self, tmp_path: Path) -> None:
+        (tmp_path / "a.png").write_bytes(b"a")
+        observer, producer, _ = _make_observer({"failing-inbox": tmp_path})
+        producer.publish_job_created.side_effect = RuntimeError("queue full")
+
+        with pytest.raises(RuntimeError, match="queue full"):
+            observer._scan_dir("failing-inbox", tmp_path)
+
+        assert TASKS_CREATED.labels(directory_key="failing-inbox")._value.get() == 0
 
     def test_skips_files_with_disallowed_extension(self, tmp_path: Path) -> None:
         (tmp_path / "doc.txt").write_text("not an image")
@@ -343,6 +385,88 @@ class TestKafkaDirectoryObserverLifecycle:
 
         assert producer.publish_job_created.call_count == 1
         producer.flush.assert_called_once()
+
+
+class TestFailures:
+    """One file, or one publish, that goes wrong must not end the watching of all directories."""
+
+    @pytest.mark.parametrize("error", [FileNotFoundError, PermissionError])
+    @pytest.mark.parametrize("step", ["compute_fingerprint", "_compute_file_hash"])
+    def test_a_file_that_cannot_be_read_is_left_out_and_tried_again(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str, error: type[OSError]
+    ) -> None:
+        for name in ("a.png", "b.png"):
+            (tmp_path / name).write_bytes(name.encode())
+        observer, producer, _ = _make_observer({"inbox": tmp_path}, dedup=DedupCache())
+        owner = kafka_observer_module if step == "compute_fingerprint" else observer
+        real = getattr(owner, step)
+
+        def fail_for_a(path: Path) -> str:
+            if path.name == "a.png":
+                raise error
+            return real(path)
+
+        with monkeypatch.context() as broken:
+            broken.setattr(owner, step, fail_for_a)
+            observer._scan_dir("inbox", tmp_path)
+        assert _published(producer) == ["b.png"]
+
+        observer._scan_dir("inbox", tmp_path)
+        assert _published(producer) == ["b.png", "a.png"]
+
+    @pytest.mark.parametrize("error", [DeliveryError("gone"), KafkaException("queue"), BufferError()])
+    @pytest.mark.parametrize("step", ["publish_job_created", "wait_delivered"])
+    def test_a_file_kafka_did_not_take_is_published_again(self, tmp_path: Path, step: str, error: Exception) -> None:
+        (tmp_path / "a.png").write_bytes(b"data")
+        observer, producer, _ = _make_observer({"inbox": tmp_path}, dedup=DedupCache())
+        created = TASKS_CREATED.labels(directory_key="inbox")
+        before = created._value.get()
+        getattr(producer, step).side_effect = [error, True]
+
+        observer._scan_dir("inbox", tmp_path)
+        assert created._value.get() == before
+        observer._scan_dir("inbox", tmp_path)
+        observer._scan_dir("inbox", tmp_path)
+
+        assert _published(producer) == ["a.png", "a.png"]
+        assert created._value.get() == before + 1
+
+    def test_a_stop_does_not_wait_for_a_broker_that_is_away(self, tmp_path: Path) -> None:
+        (tmp_path / "a.png").write_bytes(b"data")
+        observer, producer, _ = _make_observer({"inbox": tmp_path})
+
+        def away(*_: object, **__: object) -> bool:
+            observer.stop()
+            return False
+
+        producer.wait_delivered.side_effect = away
+
+        observer._scan_dir("inbox", tmp_path)
+
+        assert observer.stats["jobs_published"] == 0
+
+    def test_a_directory_that_vanishes_during_the_scan_does_not_end_the_watching(self, tmp_path: Path) -> None:
+        root = MagicMock()
+        root.exists.return_value = True
+        root.rglob.side_effect = FileNotFoundError
+        observer, _, _ = _make_observer({"inbox": tmp_path})
+
+        observer._scan_dir("inbox", root)
+
+    def test_a_watcher_that_died_is_reported(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        observer, _, _ = _make_observer({"inbox": tmp_path})
+        observer.raise_if_died()
+        monkeypatch.setattr(observer, "_scan_dir", MagicMock(side_effect=ZeroDivisionError))
+
+        observer._run()
+
+        with pytest.raises(ObserverDiedError) as died:
+            observer.raise_if_died()
+        assert isinstance(died.value.__cause__, ZeroDivisionError)
+
+
+def _published(producer: MagicMock) -> list[str]:
+    return [call.kwargs["path"].rsplit("/", 1)[-1] for call in producer.publish_job_created.call_args_list]
 
 
 class TestStatsProperty:

@@ -130,7 +130,7 @@ class EventEnvelope:
             "JOB_COMPLETED": EventType.TASK_COMPLETED,
             "JOB_FAILED": EventType.TASK_FAILED,
         }
-        event_type = event_type_map.get(event_type_value, EventType(event_type_value))
+        event_type = event_type_map.get(event_type_value) or EventType(event_type_value)
 
         return cls(
             event_id=data["event_id"],

@@ -1,0 +1,111 @@
+# Processors
+
+A processor is a Python class that gets the bytes of one file and returns measurements and files. The
+[README](../README.md#write-a-processor) shows a complete one.
+
+## The contract
+
+```python
+class Processor:
+    name: str
+    version: str
+    description: str               # one sentence for the dashboard
+    settings: tuple[Setting, ...]  # what its settings file may contain
+
+    def initialize(self, settings) -> None: ...            # once per directory, before the first file
+    def run(self, image_bytes, settings) -> ProcessorResult: ...
+```
+
+- `initialize` loads models and prepares what every file needs.
+- `run` computes. It does not write files, open connections or start threads. Several workers may call it at the same
+  time on the same instance, so it must not change the instance.
+- An exception fails the task and is shown with its type. Raise one when the input cannot be used.
+- `self.values(settings)` gives every declared setting by its name, with the default for those the file leaves out.
+- Name and version identify results. Raise the version when the results change.
+
+## Add one
+
+```bash
+pixi run new-processor part_size --folder input/parts
+```
+
+This writes a processor that works and measures the size of a file. Change it into yours, run `pixi run check-setup`,
+and restart the pipeline and the dashboard. The command does what you can also do by hand:
+
+| File | What belongs there |
+|---|---|
+| `src/algorithms/part_size.py` | The class |
+| `src/algorithms/registry.py` | A line in `PROCESSORS`: name, version, and where the class is |
+| `src/config/algorithms/part_size.toml` | Its settings |
+| `src/config/pipeline.toml` | The folder, under `[directories]` |
+| `src/config/routes.toml` | `[route.<folder>]`: which processor and settings file the folder uses |
+
+To use a processor for one more folder:
+
+```bash
+pixi run watch-folder input/line2 --processor blob_detection
+```
+
+The folder gets a copy of the settings, so both can be changed on their own. Each has its own instance of the processor.
+
+## Settings
+
+```python
+settings = (
+    Setting("detector.min_area", 100.0, "Smallest blob, in square pixels", low=0),
+    Setting("detector.method", "otsu", "How dark and light are separated", choices=("otsu", "simple")),
+)
+```
+
+A setting has a name, a default, a meaning, and limits if there are any. A dot stands for a section of the file:
+`detector.min_area` is `min_area` below `[detector]`. The type of the default is the type of the setting. Write 100.0
+when fractions make sense. Mark a file or an address your code opens with `only_in_file=True`, so that it cannot be
+changed in the dashboard.
+
+The declaration is used everywhere: the dashboard shows it and lets editors change the values, and the pipeline does not
+start when a file contains a name that does not exist, a wrong type or a value outside of the limits. A processor that
+declares nothing gets its file as it is, and nothing is checked.
+
+Settings are read when the pipeline starts. The page of the processor and the *Setup* page say when a file was changed
+since.
+
+## Measurements
+
+```python
+Measurement(0.87, AggregationType.STATS | AggregationType.HISTOGRAM, meta={"unit": "mm"})
+```
+
+| Flag | Value | Result |
+|---|---|---|
+| `STATS` | Number | Count, mean, median, standard deviation, min, max, 95th percentile |
+| `HISTOGRAM` | Number | Distribution |
+| `RATE` | `bool` | Share, with a 95 % confidence interval (Wilson) |
+| `TALLY` | Text or `bool` | Count per value |
+| `SCATTER_ELLIPSE` | `{"x": number, "y": number}` | Points, with an outline at two standard deviations |
+| `DENSITY_MAP` | `{"x": number, "y": number}` | Heat map |
+| `RAW` | Anything | Stored, not summed up |
+
+`OUTLIERS` can be set but has no effect yet. Leave a measurement out when it does not exist, for example a position
+when nothing was found. A 0 would be counted as a measured 0.
+
+## Files
+
+```python
+Artifact("overlay.png", "image/png", png_bytes)
+```
+
+The dashboard shows images and JSON and offers everything else as a download. If a file cannot be stored, the task
+fails.
+
+## Included
+
+| Processor | Measures |
+|---|---|
+| `blob_detection` | Number, size and position of blobs |
+| `edge_detection` | Density and direction of edges |
+| `contour_analysis` | Number and shape of contours |
+| `histogram_analysis` | Brightness distribution |
+| `image_quality` | Sharpness, brightness, contrast |
+| `analysis_probe` | Basic facts of an image |
+| `model_yolo_segmentation` | Objects, with YOLO; needs the pixi environment `ml` |
+| `model_inference` | A placeholder for a model of your own. Its score means nothing |

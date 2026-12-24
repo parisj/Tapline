@@ -9,13 +9,13 @@ from __future__ import annotations
 import os
 import struct
 import zlib
-from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from dataclasses import dataclass, replace
+from pathlib import Path
 
 import pytest
 
-if TYPE_CHECKING:
-    from pathlib import Path
+from src.storage.config import MinioConfig, load_minio_config
+from src.streaming.config import KafkaConfig, load_kafka_config
 
 
 @dataclass
@@ -124,79 +124,22 @@ def test_image_file(tmp_path: Path, test_image_bytes: bytes) -> Path:
 
 
 @pytest.fixture
-def kafka_config(e2e_config: E2ETestConfig):
-    """Create KafkaConfig for E2E tests."""
-    from src.streaming.config import KafkaConfig
-
-    return KafkaConfig(
+def kafka_config(e2e_config: E2ETestConfig) -> KafkaConfig:
+    """The configuration of the pipeline, for the broker of the tests."""
+    return replace(
+        load_kafka_config(Path("src/config/kafka.toml")),
         bootstrap_servers=e2e_config.kafka_bootstrap_servers,
         client_id="e2e-test-client",
-        producer_acks="all",
-        producer_retries=3,
-        producer_retry_backoff_ms=100,
-        producer_linger_ms=5,
-        producer_batch_size=16384,
-        producer_compression_type="none",
-        producer_enable_idempotence=True,
         consumer_group_id="e2e-test-group",
-        consumer_auto_offset_reset="earliest",
-        consumer_enable_auto_commit=False,
-        consumer_session_timeout_ms=30000,
-        consumer_heartbeat_interval_ms=10000,
-        consumer_max_poll_interval_ms=300000,
-        consumer_partition_assignment_strategy="cooperative-sticky",
-        topic_jobs="tapline.tasks",
-        topic_results="tapline.results",
-        topic_metrics="tapline.metrics",
-        topic_audit_log="tapline.audit",
-        topic_aggregates="tapline.aggregates",
-        jobs_partitions=32,
-        results_partitions=32,
-        metrics_partitions=32,
-        audit_log_partitions=1,
-        aggregates_partitions=16,
-        schema_registry_url="http://localhost:8085",
-        # Security settings (PLAINTEXT for local testing)
-        security_protocol="PLAINTEXT",
-        ssl_ca_location=None,
-        ssl_certificate_location=None,
-        ssl_key_location=None,
-        ssl_key_password=None,
-        sasl_mechanism=None,
-        sasl_username=None,
-        sasl_password=None,
-        # Connection timeouts
-        socket_timeout_ms=30000,
-        socket_connection_setup_timeout_ms=10000,
     )
 
 
 @pytest.fixture
-def minio_config(e2e_config: E2ETestConfig):
-    """Create MinioConfig for E2E tests."""
-    from src.storage.config import MinioConfig
-
-    return MinioConfig(
-        endpoint=e2e_config.minio_endpoint,
-        access_key=e2e_config.minio_access_key,
-        secret_key=e2e_config.minio_secret_key,
-        secure=False,
-        region="us-east-1",
-        bucket_artifacts="artifacts",
-        bucket_inputs="inputs",
-        bucket_aggregates="aggregates",
-        bucket_metric_values="metric-values",
-        path_prefix_length=4,
-        max_object_size=104857600,
-        max_retries=3,
-        retry_delay_sec=0.5,
-        artifacts_retention_days=0,
-        inputs_retention_days=30,
-        aggregates_retention_days=90,
-        # Connection timeouts
-        connect_timeout=10.0,
-        read_timeout=30.0,
-    )
+def minio_config(e2e_config: E2ETestConfig, monkeypatch: pytest.MonkeyPatch) -> MinioConfig:
+    """The configuration of the pipeline, for the storage of the tests."""
+    monkeypatch.setenv("MINIO_ACCESS_KEY", e2e_config.minio_access_key)
+    monkeypatch.setenv("MINIO_SECRET_KEY", e2e_config.minio_secret_key)
+    return replace(load_minio_config(Path("src/config/minio.toml")), endpoint=e2e_config.minio_endpoint, secure=False)
 
 
 @pytest.fixture

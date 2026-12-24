@@ -384,6 +384,14 @@ class TestFlushPollClose:
         # Flush should be invoked at most once during close (idempotent).
         assert client.flush.call_count == 1
 
+    def test_close_does_not_wait_long_for_a_broker_that_is_away(self) -> None:
+        producer, client = _build_producer()
+        client.flush.return_value = 0
+
+        producer.close()
+
+        client.flush.assert_called_once_with(timeout=5.0)
+
     def test_close_logs_remaining_warning(self) -> None:
         producer, client = _build_producer()
         client.flush.return_value = 5  # simulate unsent messages

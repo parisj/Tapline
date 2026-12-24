@@ -1,14 +1,16 @@
 """Unit tests for src/app/pipeline_runner.py.
 
-Characterization tests: mocks subprocess.Popen, signal.signal, atexit,
-time.sleep, and select.select so the orchestration logic can be exercised
-without actually spawning processes.
+Characterization tests: mocks subprocess.Popen, signal.signal, atexit and
+time.sleep, so the orchestration logic can be exercised
+without actually spawning processes. `TestStoppingRealChildren` starts real ones.
 """
 
 from __future__ import annotations
 
 import signal
 import subprocess
+import sys
+import time
 from pathlib import Path
 from unittest.mock import MagicMock, call, patch
 
@@ -43,7 +45,7 @@ class TestCleanupChildren:
         runner.cleanup_children()
 
         proc.terminate.assert_called_once()
-        proc.wait.assert_called_once_with(timeout=5)
+        assert proc.wait.call_args.kwargs["timeout"] == pytest.approx(35, abs=1)
         proc.kill.assert_not_called()
 
     def test_skips_already_exited_processes(self) -> None:
@@ -56,7 +58,7 @@ class TestCleanupChildren:
 
     def test_force_kills_on_wait_timeout(self) -> None:
         proc = _make_proc(pid=222, poll_result=None)
-        proc.wait.side_effect = subprocess.TimeoutExpired(cmd="x", timeout=5)
+        proc.wait.side_effect = subprocess.TimeoutExpired(cmd="x", timeout=35)
         runner._child_processes.append(proc)
 
         runner.cleanup_children()
@@ -91,6 +93,7 @@ class TestStartProcess:
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
+            errors="replace",
             bufsize=1,
         )
 
@@ -112,49 +115,61 @@ class TestForwardOutput:
         # Should not raise
         runner.forward_output(proc, "x")
 
-    def test_forward_output_drains_available_lines(self) -> None:
+    def test_forward_output_copies_every_line_with_its_prefix(self, capsys: pytest.CaptureFixture[str]) -> None:
         proc = _make_proc()
-        proc.stdout.readline.side_effect = ["hello\n", "world\n"]
+        proc.stdout = iter(["hello\n", "world\n"])
 
-        # select.select returns ready twice, then empty
-        select_results = [
-            ([proc.stdout], [], []),
-            ([proc.stdout], [], []),
-            ([], [], []),
-        ]
-        with (
-            patch.object(runner.select, "select", side_effect=select_results),
-            patch.object(runner.sys, "stderr") as mock_stderr,
-        ):
-            runner.forward_output(proc, "PREFIX")
+        runner.forward_output(proc, "PREFIX")
 
-        # Two writes, prefixed correctly
-        assert mock_stderr.write.call_count == 2
-        assert "[PREFIX] hello" in mock_stderr.write.call_args_list[0].args[0]
+        assert capsys.readouterr().err == "[PREFIX] hello\n[PREFIX] world\n"
 
-    def test_forward_output_breaks_on_empty_readline(self) -> None:
-        proc = _make_proc()
-        proc.stdout.readline.return_value = ""  # EOF
 
-        with (
-            patch.object(runner.select, "select", return_value=([proc.stdout], [], [])),
-            patch.object(runner.sys, "stderr") as mock_stderr,
-        ):
-            runner.forward_output(proc, "p")
+# Prints this many lines when asked to stop, waits, and ends with code 0
+_CHILD = """
+import signal, sys, time
+def stop(*_):
+    for i in range({lines}):
+        print("last line" if i == {lines} - 1 else "x" * 200)
+    sys.stdout.flush()
+    time.sleep({seconds})
+    sys.exit(0)
+signal.signal(signal.SIGTERM, stop)
+print("ready", flush=True)
+while True:
+    time.sleep(0.05)
+"""
 
-        mock_stderr.write.assert_not_called()
 
-    def test_forward_output_no_data_ready(self) -> None:
-        proc = _make_proc()
+class TestStoppingRealChildren:
+    def _start(self, name: str, lines: int, seconds: float) -> subprocess.Popen:
+        return runner.start_process(name, [sys.executable, "-c", _CHILD.format(lines=lines, seconds=seconds)])
 
-        with (
-            patch.object(runner.select, "select", return_value=([], [], [])),
-            patch.object(runner.sys, "stderr") as mock_stderr,
-        ):
-            runner.forward_output(proc, "p")
+    def _wait_until_ready(self, capsys: pytest.CaptureFixture[str], count: int) -> None:
+        output = ""
+        deadline = time.monotonic() + 10
+        while output.count("ready") < count:
+            assert time.monotonic() < deadline
+            output += capsys.readouterr().err
+            time.sleep(0.01)
 
-        mock_stderr.write.assert_not_called()
-        proc.stdout.readline.assert_not_called()
+    def test_a_child_with_more_output_than_a_pipe_holds_can_stop(self, capsys: pytest.CaptureFixture[str]) -> None:
+        child = self._start("talkative", lines=1000, seconds=0)
+        self._wait_until_ready(capsys, 1)
+
+        with patch.object(runner, "_STOP_GRACE_SEC", 5):
+            runner.cleanup_children()
+
+        assert child.returncode == 0
+        assert "[talkative] last line" in capsys.readouterr().err
+
+    def test_children_stop_at_the_same_time(self, capsys: pytest.CaptureFixture[str]) -> None:
+        children = [self._start(f"child-{i}", lines=1, seconds=0.5) for i in range(3)]
+        self._wait_until_ready(capsys, 3)
+
+        with patch.object(runner, "_STOP_GRACE_SEC", 1.2):
+            runner.cleanup_children()
+
+        assert [child.returncode for child in children] == [0, 0, 0]
 
 
 class _LoopStopper:
@@ -190,7 +205,6 @@ class TestMain:
                 "start_process",
                 side_effect=[agg_proc, sink_proc, main_proc],
             ) as mock_start,
-            patch.object(runner, "forward_output"),
             patch.object(runner.time, "sleep", side_effect=_LoopStopper(main_proc, after_n=2)),
             patch.object(runner, "cleanup_children") as mock_cleanup,
         ):
@@ -236,7 +250,6 @@ class TestMain:
                 "start_process",
                 side_effect=[sink_proc, main_proc],
             ) as mock_start,
-            patch.object(runner, "forward_output"),
             patch.object(runner.time, "sleep", side_effect=_LoopStopper(main_proc, after_n=2)),
             patch.object(runner, "cleanup_children"),
         ):
@@ -269,7 +282,6 @@ class TestMain:
                 "start_process",
                 side_effect=[agg_proc, sink_proc, main_proc],
             ) as mock_start,
-            patch.object(runner, "forward_output"),
             patch.object(runner.time, "sleep", side_effect=_LoopStopper(main_proc, after_n=2)),
             patch.object(runner, "cleanup_children"),
         ):
@@ -299,7 +311,6 @@ class TestMain:
                 "start_process",
                 side_effect=[_make_proc(pid=1), _make_proc(pid=2), main_proc],
             ),
-            patch.object(runner, "forward_output"),
             patch.object(runner.time, "sleep", side_effect=_LoopStopper(main_proc, after_n=2)),
             patch.object(runner, "cleanup_children") as mock_cleanup,
         ):
@@ -351,7 +362,6 @@ class TestMain:
             patch.object(runner.signal, "signal"),
             patch.dict(runner.os.environ, {}, clear=False),
             patch.object(runner, "start_process", side_effect=fake_start) as mock_start,
-            patch.object(runner, "forward_output"),
             patch.object(runner.time, "sleep", side_effect=fake_sleep),
             patch.object(runner, "cleanup_children"),
         ):
@@ -367,9 +377,7 @@ class TestMain:
         """KeyboardInterrupt mid-loop should still trigger cleanup in finally."""
         main_proc = _make_proc(pid=300)
 
-        # Raise KeyboardInterrupt on forward_output (called inside the while loop)
-        def raise_kbi(*_args: object, **_kwargs: object) -> None:
-            raise KeyboardInterrupt
+        # The first sleep is before the loop
 
         with (
             patch.object(runner, "load_dotenv"),
@@ -383,8 +391,7 @@ class TestMain:
                 "start_process",
                 side_effect=[_make_proc(pid=1), _make_proc(pid=2), main_proc],
             ),
-            patch.object(runner, "forward_output", side_effect=raise_kbi),
-            patch.object(runner.time, "sleep"),
+            patch.object(runner.time, "sleep", side_effect=[None, KeyboardInterrupt]),
             patch.object(runner, "cleanup_children") as mock_cleanup,
         ):
             runner.os.environ.pop("TAPLINE_USE_FLINK_SQL", None)

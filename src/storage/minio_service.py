@@ -21,6 +21,31 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
+# S3 answers that say "try again", from AWS S3 and MinIO. Every other code, such as AccessDenied, stays the same
+# until somebody changes the setup, so repeating the request only delays the failure.
+_TRANSIENT_S3_CODES = frozenset(
+    {
+        "InternalError",
+        "OperationAborted",
+        "RequestTimeout",
+        "ServiceUnavailable",
+        "SlowDown",
+        "SlowDownRead",
+        "SlowDownWrite",
+        "XMinioServerNotInitialized",
+    },
+)
+
+
+def _is_transient(error: S3Error | urllib3.exceptions.HTTPError) -> bool:
+    """Tell whether the same request can succeed a moment later."""
+    return not isinstance(error, S3Error) or error.code in _TRANSIENT_S3_CODES
+
+
+# A storage that accepts requests and never answers costs a full read timeout per attempt. No new attempt starts after
+# this time, so that a task fails well before Kafka gives it to another worker (max.poll.interval.ms, 5 minutes).
+_RETRY_FOR_SEC = 45.0
+
 
 def _build_http_client(connect_timeout: float, read_timeout: float) -> urllib3.PoolManager:
     """Build an HTTP client with custom timeouts.
@@ -38,6 +63,9 @@ def _build_http_client(connect_timeout: float, read_timeout: float) -> urllib3.P
         maxsize=10,
         retries=urllib3.Retry(
             total=3,
+            # A request that timed out has already waited read_timeout. Kafka consumers store between two polls and
+            # leave their group after max.poll.interval.ms (5 minutes), so a hanging server must fail well before.
+            read=1,
             backoff_factor=0.2,
             status_forcelist=[500, 502, 503, 504],
         ),
@@ -60,11 +88,18 @@ class MinioStorageService:
         exists = service.exists("artifacts", content_hash)
     """
 
-    def __init__(self, config: MinioConfig) -> None:
+    def __init__(self, config: MinioConfig, http_client: urllib3.PoolManager | None = None) -> None:
+        """Connect and create the missing buckets.
+
+        Args:
+            config: Address, credentials and bucket names
+            http_client: Replaces the client that waits and retries as configured
+
+        """
         self._config = config
 
         # Build HTTP client with custom timeouts
-        http_client = _build_http_client(
+        http_client = http_client or _build_http_client(
             connect_timeout=config.connect_timeout,
             read_timeout=config.read_timeout,
         )
@@ -125,24 +160,13 @@ class MinioStorageService:
         content_hash = hashlib.sha256(data).hexdigest()
         key = hash_to_key(content_hash, self._config.path_prefix_length)
 
-        # Check for existing object (dedup)
-        if self._object_exists(bucket, key):
-            logger.debug("Object already exists: %s/%s", bucket, key)
-            return ObjectRef(
-                content_hash=content_hash,
-                bucket=bucket,
-                key=key,
-                size=len(data),
-                stored_at=datetime.now(),
-            )
-
-        # Store with retries
         self._put_object_with_retry(
             bucket=bucket,
             key=key,
             data=data,
             mime=mime,
             metadata=metadata,
+            skip_existing=True,
         )
 
         ref = ObjectRef(
@@ -190,21 +214,13 @@ class MinioStorageService:
 
         key = hash_to_key(content_hash, self._config.path_prefix_length)
 
-        if self._object_exists(bucket, key):
-            return ObjectRef(
-                content_hash=content_hash,
-                bucket=bucket,
-                key=key,
-                size=len(data),
-                stored_at=datetime.now(),
-            )
-
         self._put_object_with_retry(
             bucket=bucket,
             key=key,
             data=data,
             mime=mime,
             metadata=metadata,
+            skip_existing=True,
         )
 
         return ObjectRef(
@@ -408,12 +424,29 @@ class MinioStorageService:
         data: bytes,
         mime: str,
         metadata: dict[str, str] | None = None,
+        *,
+        skip_existing: bool = False,
     ) -> None:
-        """Put object with retry logic."""
-        last_error = None
+        """Put an object, repeating network errors and transient S3 errors.
+
+        With `skip_existing`, an object that is already there is left as it is. The check is part of each attempt:
+        it needs the network like the write does.
+
+        Raises:
+            S3Error: If storage refuses the object for good, on the first attempt
+            RuntimeError: If every attempt failed with a transient error, or storage stayed silent for too long
+
+        """
+        last_error: S3Error | urllib3.exceptions.HTTPError | None = None
+        give_up = time.monotonic() + _RETRY_FOR_SEC
+        attempts = 0
 
         for attempt in range(self._config.max_retries):
+            attempts += 1
             try:
+                if skip_existing and self._object_exists(bucket, key):
+                    logger.debug("Object already exists: %s/%s", bucket, key)
+                    return
                 self._client.put_object(
                     bucket_name=bucket,
                     object_name=key,
@@ -423,7 +456,9 @@ class MinioStorageService:
                     metadata=metadata,  # type: ignore[arg-type]
                 )
                 return
-            except S3Error as e:
+            except (S3Error, urllib3.exceptions.HTTPError) as e:
+                if not _is_transient(e):
+                    raise
                 last_error = e
                 logger.warning(
                     "Put object failed (attempt %d/%d): %s/%s - %s",
@@ -433,10 +468,12 @@ class MinioStorageService:
                     key,
                     e,
                 )
+                if time.monotonic() >= give_up:
+                    break
                 if attempt < self._config.max_retries - 1:
                     time.sleep(self._config.retry_delay_sec * (attempt + 1))
 
-        msg = f"Failed to store object after {self._config.max_retries} attempts"
+        msg = f"Failed to store object after {attempts} attempt{'' if attempts == 1 else 's'}"
         raise RuntimeError(
             msg,
         ) from last_error

@@ -1,0 +1,392 @@
+"""No task is lost: what the worker pool commits, and when, seen from the broker."""
+
+from __future__ import annotations
+
+import threading
+import time
+from typing import TYPE_CHECKING, Any
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from src.algorithms.base import Processor
+from src.dispatch.dispatcher import Dispatcher, DispatchPlan
+from src.domain.evaluation import AggregationType
+from src.domain.events import EventEnvelope, EventType
+from src.domain.results import Measurement, ProcessorResult
+from src.observability.metrics import KAFKA_CONSUME_ERRORS
+from src.streaming.producer import DeliveryError, EventProducer
+from src.workers import kafka_pool as kafka_pool_module
+from src.workers.kafka_pool import KafkaWorkerPool, WorkerDiedError
+from tests.unit.kafka_doubles import (
+    AssignedConsumer,
+    FakeConsumerClient,
+    FakeMessage,
+    FakeProducerClient,
+    MockCluster,
+    event_producer,
+    kafka_config,
+    task_created,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator, Mapping
+    from pathlib import Path
+
+TASKS = "tapline.tasks"
+
+
+class ThresholdProcessor(Processor):
+    """Reports the threshold it was initialized with, and can be held inside ``run``."""
+
+    name = "threshold"
+    version = "1.0"
+
+    def __init__(self) -> None:
+        self.runs = 0
+        self.running = threading.Event()
+        self.may_finish = threading.Event()
+        self.may_finish.set()
+        self._threshold: float | None = None
+
+    def initialize(self, settings: Mapping[str, Any]) -> None:
+        self._threshold = settings["threshold"]
+
+    def run(self, image_bytes: bytes, settings: Mapping[str, Any]) -> ProcessorResult:
+        self.runs += 1
+        self.running.set()
+        assert self.may_finish.wait(10)
+        return ProcessorResult(metrics={"threshold": Measurement(self._threshold, AggregationType.STATS)})
+
+
+@pytest.fixture
+def processor() -> ThresholdProcessor:
+    return ThresholdProcessor()
+
+
+@pytest.fixture
+def image(tmp_path: Path) -> str:
+    path = tmp_path / "image.png"
+    path.write_bytes(b"image")
+    return str(path)
+
+
+@pytest.fixture
+def cluster() -> Iterator[MockCluster]:
+    with patch("src.streaming.consumer.Consumer", AssignedConsumer):
+        yield MockCluster()
+
+
+@pytest.fixture
+def make_pool() -> Iterator[Callable[..., KafkaWorkerPool]]:
+    """Builds pools with one worker, and stops them also when the test fails."""
+    pools = []
+
+    def make(processor: Processor, producer: EventProducer, config: Any = None, **options: Any) -> KafkaWorkerPool:
+        routes = {"inbox": DispatchPlan(processor=processor, settings={"threshold": 0.5})}
+        pool = KafkaWorkerPool(
+            kafka_config=config or kafka_config(),
+            dispatcher=Dispatcher(routes),
+            storage=MagicMock(),
+            producer=producer,
+            max_workers=1,
+            **options,
+        )
+        pools.append(pool)
+        return pool
+
+    yield make
+    for pool in pools:
+        pool.stop()
+
+
+def _start(pool: KafkaWorkerPool, client: FakeConsumerClient) -> None:
+    with patch("src.streaming.consumer.Consumer", return_value=client):
+        pool.start(wait_for_ready=False)
+
+
+def _message(image: str, offset: int = 0) -> FakeMessage:
+    return FakeMessage(task_created(f"t-{offset}", image).to_json().encode(), topic=TASKS, offset=offset)
+
+
+def _wait_for(condition: Callable[[], bool]) -> None:
+    deadline = time.monotonic() + 10
+    while not condition():
+        assert time.monotonic() < deadline, "condition not met in time"
+        time.sleep(0.01)
+
+
+class TestAgainstABroker:
+    def test_the_worker_continues_after_messages_it_cannot_use(
+        self,
+        make_pool: Callable[..., KafkaWorkerPool],
+        cluster: MockCluster,
+        processor: ThresholdProcessor,
+        image: str,
+    ) -> None:
+        invalid = KAFKA_CONSUME_ERRORS.labels(topic=TASKS, error_type="invalid_task")
+        before = invalid._value.get()
+        cluster.put(TASKS, b"not json")
+        cluster.put(TASKS, EventEnvelope.create(EventType.TASK_CREATED, "inbox", {"task_id": "no-path"}))
+        cluster.put(TASKS, task_created("t-good", image))
+        producer = EventProducer(cluster.config)
+        pool = make_pool(processor, producer, cluster.config, commit_batch_size=1)
+
+        pool.start()
+        _wait_for(lambda: cluster.committed(TASKS).get(0, 0) >= 3)
+        pool.raise_if_worker_died()
+        pool.stop()
+        producer.close()
+
+        assert processor.runs == 1
+        assert invalid._value.get() - before == 1
+
+    def test_a_stop_finishes_the_running_task_and_leaves_the_rest(
+        self,
+        make_pool: Callable[..., KafkaWorkerPool],
+        cluster: MockCluster,
+        processor: ThresholdProcessor,
+        image: str,
+    ) -> None:
+        for i in range(3):
+            cluster.put(TASKS, task_created(f"t-{i}", image))
+        processor.may_finish.clear()
+        producer = EventProducer(cluster.config)
+        pool = make_pool(processor, producer, cluster.config, commit_batch_size=100)
+        pool.start()
+        assert processor.running.wait(10)
+
+        stopping = threading.Thread(target=pool.stop)
+        stopping.start()
+        _wait_for(pool._stop.is_set)
+        processor.may_finish.set()
+        stopping.join(10)
+        producer.close()
+
+        assert processor.runs == 1
+        assert cluster.committed(TASKS) == {0: 1}
+
+    def test_a_batch_commit_covers_every_partition(
+        self,
+        make_pool: Callable[..., KafkaWorkerPool],
+        cluster: MockCluster,
+        processor: ThresholdProcessor,
+        image: str,
+    ) -> None:
+        for partition in (0, 1, 3):
+            cluster.put(TASKS, task_created(f"t-{partition}", image), partition=partition)
+        # The events of the tasks go to the same topic, so keep them out of the way
+        pool = make_pool(
+            processor,
+            event_producer(FakeProducerClient()),
+            cluster.config,
+            commit_batch_size=3,
+            commit_interval_sec=3600,
+        )
+
+        pool.start()
+        _wait_for(lambda: len(cluster.committed(TASKS)) == 3)
+
+        assert cluster.committed(TASKS) == {0: 1, 1: 1, 3: 1}
+        pool.stop()
+
+
+class TestCommitWaitsForDelivery:
+    def test_nothing_is_committed_while_events_are_on_their_way(
+        self,
+        make_pool: Callable[..., KafkaWorkerPool],
+        processor: ThresholdProcessor,
+        image: str,
+    ) -> None:
+        consumer, kafka = FakeConsumerClient([_message(image)]), FakeProducerClient()
+        kafka.stalled = True
+        pool = make_pool(processor, event_producer(kafka), commit_batch_size=1, commit_interval_sec=0)
+        _start(pool, consumer)
+        assert processor.running.wait(10)
+        time.sleep(0.1)
+        assert consumer.commits == []
+
+        kafka.stalled = False
+        _wait_for(lambda: consumer.commits != [])
+        pool.stop()
+
+        assert consumer.commits == [{(TASKS, 0): 1}]
+        assert "TASK_COMPLETED" in [event["event_type"] for _, event in kafka.delivered]
+
+    @pytest.mark.parametrize("topic", ["tapline.tasks", "tapline.results", "tapline.metrics", "tapline.audit"])
+    def test_a_failed_delivery_stops_the_worker_without_a_commit(
+        self,
+        make_pool: Callable[..., KafkaWorkerPool],
+        processor: ThresholdProcessor,
+        image: str,
+        topic: str,
+    ) -> None:
+        consumer, kafka = FakeConsumerClient([_message(image), _message(image, 1)]), FakeProducerClient()
+        kafka.failing_topics = {topic}
+        pool = make_pool(processor, event_producer(kafka), commit_batch_size=1)
+        _start(pool, consumer)
+
+        _wait_for(pool._futures[0].done)
+        with pytest.raises(WorkerDiedError) as died:
+            pool.raise_if_worker_died()
+        pool.stop()
+
+        assert isinstance(died.value.__cause__, DeliveryError)
+        assert processor.runs == 1
+        assert consumer.commits == []
+
+    def test_a_stop_does_not_wait_for_a_broker_that_is_gone(
+        self,
+        make_pool: Callable[..., KafkaWorkerPool],
+        processor: ThresholdProcessor,
+        image: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(kafka_pool_module, "_DELIVERY_GRACE_SEC", 0.05)
+        consumer, kafka = FakeConsumerClient([_message(image)]), FakeProducerClient()
+        kafka.stalled = True
+        pool = make_pool(processor, event_producer(kafka), commit_batch_size=1)
+        _start(pool, consumer)
+        assert processor.running.wait(10)
+
+        pool.stop()
+
+        assert consumer.commits == []
+
+
+class TestStop:
+    def test_consumers_close_at_the_same_time(self, processor: ThresholdProcessor) -> None:
+        """Each one can wait for a broker that is away."""
+        all_closing = threading.Barrier(3, timeout=5)
+
+        class SlowToClose(FakeConsumerClient):
+            def close(self) -> None:
+                all_closing.wait()
+
+        pool = KafkaWorkerPool(
+            kafka_config=kafka_config(),
+            dispatcher=MagicMock(),
+            storage=MagicMock(),
+            producer=event_producer(FakeProducerClient()),
+            max_workers=3,
+        )
+        with patch("src.streaming.consumer.Consumer", side_effect=lambda _config: SlowToClose([])):
+            pool.start(wait_for_ready=False)
+
+        pool.stop()
+
+        assert not all_closing.broken
+
+    def test_a_task_that_does_not_end_is_left_uncommitted(
+        self,
+        make_pool: Callable[..., KafkaWorkerPool],
+        processor: ThresholdProcessor,
+        image: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(kafka_pool_module, "_WORKER_STOP_TIMEOUT_SEC", 0.1)
+        consumer = FakeConsumerClient([_message(image)])
+        pool = make_pool(processor, event_producer(FakeProducerClient()), commit_batch_size=1)
+        processor.may_finish.clear()
+        _start(pool, consumer)
+        assert processor.running.wait(10)
+
+        started = time.monotonic()
+        pool.stop()
+        elapsed = time.monotonic() - started
+        processor.may_finish.set()
+
+        assert elapsed < 2
+        assert consumer.commits == []
+
+
+class TestCommitTriggers:
+    def test_an_idle_worker_commits_what_it_has_processed(
+        self, make_pool: Callable[..., KafkaWorkerPool], processor: ThresholdProcessor, image: str
+    ) -> None:
+        consumer = FakeConsumerClient([_message(image)])
+        pool = make_pool(
+            processor, event_producer(FakeProducerClient()), commit_batch_size=100, commit_interval_sec=0.05
+        )
+
+        _start(pool, consumer)
+        _wait_for(lambda: consumer.commits != [])
+
+        assert consumer.commits == [{(TASKS, 0): 1}]
+        pool.stop()
+
+    def test_a_message_that_arrives_during_the_stop_is_left_for_the_next_run(
+        self,
+        make_pool: Callable[..., KafkaWorkerPool],
+        processor: ThresholdProcessor,
+        image: str,
+    ) -> None:
+        def arrives_during_the_stop() -> FakeMessage:
+            pool._stop.set()
+            return _message(image, 1)
+
+        consumer = FakeConsumerClient([_message(image), arrives_during_the_stop])
+        pool = make_pool(processor, event_producer(FakeProducerClient()), commit_batch_size=100)
+        _start(pool, consumer)
+        _wait_for(pool._futures[0].done)
+        pool.stop()
+
+        assert processor.runs == 1
+        assert consumer.commits == [{(TASKS, 0): 1}]
+
+    def test_a_failed_commit_is_repeated_and_the_worker_goes_on(
+        self,
+        make_pool: Callable[..., KafkaWorkerPool],
+        processor: ThresholdProcessor,
+        image: str,
+    ) -> None:
+        consumer = FakeConsumerClient([_message(image), _message(image, 1)])
+        consumer.refuse_commits = True
+        pool = make_pool(processor, event_producer(FakeProducerClient()), commit_batch_size=1, commit_interval_sec=0.05)
+        _start(pool, consumer)
+        _wait_for(lambda: processor.runs == 2)
+        pool.raise_if_worker_died()
+
+        consumer.refuse_commits = False
+        _wait_for(lambda: consumer.commits != [])
+        pool.stop()
+
+        assert consumer.commits == [{(TASKS, 0): 2}]
+
+    def test_events_that_are_not_new_tasks_are_committed_too(
+        self, make_pool: Callable[..., KafkaWorkerPool], processor: ThresholdProcessor
+    ) -> None:
+        other = EventEnvelope.create(EventType.TASK_COMPLETED, "inbox", {"task_id": "t-0"})
+        consumer = FakeConsumerClient([FakeMessage(other.to_json().encode(), topic=TASKS, offset=8)])
+        pool = make_pool(processor, event_producer(FakeProducerClient()), commit_batch_size=1)
+        _start(pool, consumer)
+        _wait_for(lambda: consumer.commits != [])
+        pool.stop()
+
+        assert consumer.commits == [{(TASKS, 0): 9}]
+        assert processor.runs == 0
+
+
+def test_two_directories_run_one_processor_with_their_own_settings(
+    make_pool: Callable[..., KafkaWorkerPool], image: str
+) -> None:
+    kafka = FakeProducerClient()
+    pool = make_pool(ThresholdProcessor(), event_producer(kafka), commit_batch_size=2)
+    pool._dispatcher = Dispatcher(
+        {
+            "strict": DispatchPlan(processor=ThresholdProcessor(), settings={"threshold": 0.9}),
+            "loose": DispatchPlan(processor=ThresholdProcessor(), settings={"threshold": 0.1}),
+        },
+    )
+    events = [task_created(key, image, directory_key=key) for key in ("strict", "loose")]
+    consumer = FakeConsumerClient(
+        [FakeMessage(e.to_json().encode(), topic=TASKS, offset=i) for i, e in enumerate(events)],
+    )
+
+    _start(pool, consumer)
+    _wait_for(lambda: consumer.commits != [])
+    pool.stop()
+
+    payloads = [event["payload"] for topic, event in kafka.delivered if topic == "tapline.metrics"]
+    measured = {p["task_id"]: p["value"] for p in payloads if p["metric_name"] == "threshold"}
+    assert measured == {"strict": 0.9, "loose": 0.1}

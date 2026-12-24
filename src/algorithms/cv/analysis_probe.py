@@ -5,6 +5,7 @@ import math
 from typing import TYPE_CHECKING, Any
 
 from src.algorithms.base import Processor
+from src.algorithms.settings import Setting
 from src.domain.evaluation import AggregationType
 from src.domain.results import Artifact, Measurement, ProcessorResult
 
@@ -21,6 +22,12 @@ class AnalysisProbeProcessor(Processor):
     - Validate evaluator routing and storage
     """
 
+    description = "Derives test values from the size of a file, one for every kind of measurement."
+    settings = (
+        Setting("pass_threshold", 0.5, "Score above which a file passes", low=0, high=1),
+        Setting("event_count", 1, "Events counted per file", low=0),
+    )
+
     @property
     def name(self) -> str:
         return "analysis_probe"
@@ -30,16 +37,17 @@ class AnalysisProbeProcessor(Processor):
         return "1.0.0"
 
     def run(self, image_bytes: bytes, settings: Mapping[str, Any]) -> ProcessorResult:
+        options = self.values(settings)
         n_bytes = len(image_bytes)
 
         # --- 1D numeric metric (summary + histogram + outliers)
         score = (n_bytes % 1000) / 1000.0
 
         # --- Boolean / counter metric
-        passed = score > float(settings.get("pass_threshold", 0.5))
+        passed = score > options["pass_threshold"]
 
         # --- Rate / trend metric (countable over time)
-        event_count = int(settings.get("event_count", 1))
+        event_count = options["event_count"]
 
         # --- 2D metric for ellipse / contour
         # Deterministic pseudo-position derived from input size

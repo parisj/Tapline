@@ -7,18 +7,22 @@ records (not EventEnvelope) since Flink SQL produces them directly.
 
 from __future__ import annotations
 
+import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from confluent_kafka import Consumer, KafkaError, KafkaException
 
+from src.app.unstored_windows import RETRY_INTERVAL_SEC, STORE_BUDGET_SEC
+from src.streaming.config import build_security_config
+from src.streaming.consumer import check_coordinator
 from src.utils.json_compat import USING_ORJSON, json_dumps, json_loads
 from src.utils.logging import get_logger
 
 if TYPE_CHECKING:
-    import threading
+    from confluent_kafka import Message
 
     from src.flink.config import FlinkConfig
     from src.storage.minio_service import MinioStorageService
@@ -45,6 +49,7 @@ def _create_consumer(kafka_config: KafkaConfig, group_id: str, topic: str) -> Co
         "session.timeout.ms": kafka_config.consumer_session_timeout_ms,
         "heartbeat.interval.ms": kafka_config.consumer_heartbeat_interval_ms,
         "max.poll.interval.ms": kafka_config.consumer_max_poll_interval_ms,
+        **build_security_config(kafka_config),
     }
     consumer = Consumer(consumer_config)  # type: ignore[arg-type]
     consumer.subscribe([topic])
@@ -54,8 +59,9 @@ def _create_consumer(kafka_config: KafkaConfig, group_id: str, topic: str) -> Co
 class _ConsumerState:
     """Mutable state for consumer reconnection handling."""
 
-    def __init__(self, consumer: Consumer) -> None:
+    def __init__(self, consumer: Consumer, stop_event: threading.Event | None = None) -> None:
         self.consumer = consumer
+        self.stop_event = stop_event or threading.Event()
         self.needs_reconnect = False
 
 
@@ -112,7 +118,8 @@ def _poll_batch(
         # Handle reconnection if needed
         if state.needs_reconnect:
             state.consumer.close()
-            time.sleep(_TOPIC_RETRY_INTERVAL_SEC)
+            if state.stop_event.wait(_TOPIC_RETRY_INTERVAL_SEC):
+                break
             state.consumer = _create_consumer(kafka_config, group_id, topic)
             state.needs_reconnect = False
             batch_start = time.time()
@@ -131,30 +138,40 @@ def _poll_batch(
                 continue
             raise
 
-        if msg is None:
-            continue
-
-        err = msg.error()
-        if err:
-            if not _handle_kafka_error(err, topic, state):
-                continue
-            continue
-
-        try:
-            msg_value = msg.value()
-            if msg_value is None:
-                continue
-            aggregate = json_loads(msg_value)
+        aggregate = _parse_message(msg, topic, state)
+        if aggregate is not None:
             batch.append(aggregate)
-        except Exception as e:
-            logger.warning(
-                "Failed to parse aggregate message: partition=%s, offset=%s, error=%s",
-                msg.partition(),
-                msg.offset(),
-                e,
-            )
 
     return batch
+
+
+def _parse_message(msg: Message | None, topic: str, state: _ConsumerState) -> dict | None:
+    """Return the aggregate in a polled message, or None if it has none."""
+    if msg is None:
+        return None
+
+    err = msg.error()
+    if err:
+        _handle_kafka_error(err, topic, state)
+        return None
+
+    try:
+        msg_value = msg.value()
+        if msg_value is None:
+            return None
+        aggregate = json_loads(msg_value)
+        if not isinstance(aggregate, dict):
+            err_msg = f"expected a JSON object, got {type(aggregate).__name__}"
+            raise TypeError(err_msg)
+        return aggregate
+    except Exception as e:
+        logger.warning(
+            "Failed to parse aggregate message: partition=%s, offset=%s, error=%s",
+            msg.partition(),
+            msg.offset(),
+            e,
+        )
+        return None
 
 
 def run_aggregate_consumer(
@@ -175,7 +192,7 @@ def run_aggregate_consumer(
     group_id = f"{flink_config.kafka_consumer_group}-minio-sink"
     topic = kafka_config.topic_aggregates
 
-    state = _ConsumerState(_create_consumer(kafka_config, group_id, topic))
+    state = _ConsumerState(_create_consumer(kafka_config, group_id, topic), stop_event)
 
     logger.info(
         "Aggregate consumer started: topic=%s, group=%s, batch_size=%d, workers=%d, orjson=%s",
@@ -201,12 +218,15 @@ def run_aggregate_consumer(
                 break
 
             if batch:
-                stored = _process_batch(batch, storage, executor)
-                aggregates_stored += stored
+                if not _store_batch(batch, topic, state, storage, executor):
+                    logger.error("Stopped before a batch was stored; it is read again after the next start")
+                    break
+                aggregates_stored += len(batch)
                 events_processed += len(batch)
                 batches_processed += 1
 
                 try:
+                    check_coordinator(state.consumer, state.consumer.assignment())
                     state.consumer.commit(asynchronous=False)
                 except KafkaException as e:
                     logger.warning("Failed to commit offsets: %s", e)
@@ -233,6 +253,37 @@ def run_aggregate_consumer(
         )
 
 
+def _store_batch(
+    batch: list[dict],
+    topic: str,
+    state: _ConsumerState,
+    storage: MinioStorageService,
+    executor: ThreadPoolExecutor,
+) -> bool:
+    """Store a batch, trying again until all of it is stored.
+
+    Nothing more is read meanwhile, so an outage takes no more memory than one batch.
+
+    Returns:
+        True when the batch is stored, False when stopped before that
+
+    """
+    paused = False
+    # A repeated attempt writes no aggregate twice, because equal content has the same object key.
+    while _process_batch(batch, storage, executor) < len(batch):
+        # Polling goes on while paused, otherwise Kafka hands the partitions to somebody else.
+        state.consumer.pause(state.consumer.assignment())
+        paused = True
+        late = _parse_message(state.consumer.poll(timeout=0), topic, state)
+        if late is not None:  # from a partition assigned since the pause
+            batch.append(late)
+        if state.stop_event.wait(RETRY_INTERVAL_SEC):
+            return False
+    if paused:
+        state.consumer.resume(state.consumer.assignment())
+    return True
+
+
 def _process_batch(
     batch: list[dict],
     storage: MinioStorageService,
@@ -250,13 +301,18 @@ def _process_batch(
 
     """
     futures = [executor.submit(_store_aggregate, agg, storage) for agg in batch]
+    for future in wait(futures, timeout=STORE_BUDGET_SEC).not_done:
+        future.cancel()
 
     stored = 0
-    for future in as_completed(futures):
+    for future in futures:
+        if future.cancelled():
+            continue
         try:
             if future.result():
                 stored += 1
         except Exception as e:
+            # Whatever went wrong, the caller must know that this aggregate is not stored.
             logger.warning("Failed to store aggregate: %s", e)
 
     return stored
@@ -272,7 +328,7 @@ def _parse_flink_timestamp(ts_str: str) -> int:
     try:
         dt = datetime.strptime(ts_str, _FLINK_TS_FORMAT)  # noqa: DTZ007
         return int(dt.replace(tzinfo=UTC).timestamp())
-    except ValueError:
+    except (TypeError, ValueError):
         return 0
 
 
@@ -311,7 +367,7 @@ def _store_aggregate(aggregate: dict, storage: MinioStorageService) -> bool:
     aggregate_bytes = json_dumps(aggregate_doc)
     object_ref = storage.store(
         data=aggregate_bytes,
-        bucket="aggregates",
+        bucket=storage.buckets["aggregates"],
         mime="application/json",
     )
 

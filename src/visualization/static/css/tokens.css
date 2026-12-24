@@ -1,0 +1,53 @@
+/* The design system in values. */
+
+@font-face { font-family: Geist; font-weight: 100 900; font-display: swap; src: url("/static/fonts/Geist/Geist-Variable.woff2") format("woff2"); }
+@font-face { font-family: "Geist Mono"; font-weight: 100 900; font-display: swap; src: url("/static/fonts/Geist/GeistMono-Variable.woff2") format("woff2"); }
+
+:root {
+  --surface: #ffffff;
+  --ground: #fafaf8;
+  --selected: #eeeeea;
+  --line: #e4e4df;
+  --edge: #cbcbc4;
+  --text: #161616;
+  --muted: #666661;
+  --accent: #2c55b0;
+  --data: #4b78d0;
+  --good: #17704a;
+  --warning: #8f5f00;
+  --danger: #bf2f1a;
+  --failed: #d6452b;
+
+
+  --sans: Geist, system-ui, sans-serif;
+  --mono: "Geist Mono", ui-monospace, monospace;
+  --label: 0.8125rem;
+  --body: 0.9375rem;
+  --title: 1.125rem;
+  --figure: 2.125rem;
+
+  --s1: 0.25rem;
+  --s2: 0.5rem;
+  --s3: 0.75rem;
+  --s4: 1rem;
+  --s5: 1.5rem;
+  --s6: 2.5rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface: #171716;
+    --ground: #111110;
+    --selected: #262624;
+    --line: #2b2b29;
+    --edge: #454541;
+    --text: #ededea;
+    --muted: #a1a19a;
+    --accent: #9db8f5;
+    --data: #5f8be0;
+    --good: #4cc38a;
+    --warning: #e2ad4a;
+    --danger: #ff8f78;
+    --failed: #ee6a50;
+  }
+}

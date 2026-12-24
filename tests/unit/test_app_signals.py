@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 import signal
+import subprocess
+import sys
 import threading
 from unittest.mock import patch
 
@@ -116,3 +118,21 @@ class TestInstallSignalHandlers:
         # And vice versa
         captured_handlers_b[signal.SIGINT](signal.SIGINT, None)  # type: ignore[operator]
         assert event_b.is_set() is True
+
+
+def test_a_process_that_cannot_stop_ends_with_an_error() -> None:
+    """In a process of its own, with a thread that hangs like a write to a silent server."""
+    script = """
+import os, signal, threading
+from src.app import signals
+signals.STOP_TIMEOUT_SEC = 0.2
+stop = threading.Event()
+signals.install_signal_handlers(stop)
+threading.Thread(target=threading.Event().wait).start()
+os.kill(os.getpid(), signal.SIGTERM)
+assert stop.is_set()
+"""
+    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=20, check=False)
+
+    assert result.returncode == 1
+    assert "giving up" in result.stderr

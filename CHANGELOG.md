@@ -5,6 +5,86 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Editing, users and the log
+
+- Settings of processors and of the pipeline can be changed in the dashboard, with a sign-in. Comments in the files stay, wrong values are refused, and nobody overwrites someone else's change
+- Users with three roles: `viewer`, `editor` and `admin`. Administrators manage them in the dashboard; `pixi run user` creates the first one. There is no default password
+- A log of every change: who, when, old and new value, and why. Changes made directly in the files are noticed and logged, and so are users and sign-ins
+- New: `TAPLINE_DATA_DIR`, `DASHBOARD_BEHIND_PROXY`. **Back up the directory `data`**
+- Removed: `POST /api/cache/clear`, which anybody could call and the page did not use, and the benchmarks, which no longer ran
+
+### Setup
+
+- The page *Setup* shows folders, processors, settings files and the settings of the pipeline, how to change each, and whether the running pipeline uses the files as they are now
+- Every processor has a page with its results and its settings: value, default and meaning
+- Processors declare their settings (`src/algorithms/settings.py`). A misspelled name, a wrong type or a value outside of the limits stops the start of the pipeline, with the file and the setting. Before, it had no effect and nobody said so
+- `pixi run check-setup`, `pixi run watch-folder` and `pixi run new-processor`
+- The settings files of `analysis_probe` and `model_inference` contained names these processors never read. They have files with their real settings now
+- The shipped configuration watches `input/<processor>` instead of `paths_test/path0` to `path7`, with the five processors that work without further packages. `analysis_probe`, `model_inference` and `model_yolo_segmentation` are added with `watch-folder`. **If you use the shipped files, move your folders or change `[directories]`**
+- `model_yolo_segmentation` reads `min_detection_count` below `[algorithm]` only, no longer below `[processor]`
+- A folder without a route stops the start of the pipeline. Before, each of its files failed
+
+### Dashboard
+
+- New design and logo, with a light and a dark theme that follow the system. The overview has one line per folder and processor: when files came, how many, what failed, how long each took and the latest result. Data has one colour, and failures are red. Six pages: Overview, Tasks, Metrics, Processors, Setup, System. Addresses of 0.1.0 still work
+- Values that cannot be read are shown as unknown. Before, they were shown as 0, and every processor that had run showed 100 % success
+- The state of Kafka, MinIO, Prometheus and the pipeline comes from asking each of them
+- Task counts use counters the pipeline updates, include the first failure of a processor, and leave out history Prometheus did not see. The bars add up to the figures. The chart breaks where nothing was recorded
+- A page says why something is unknown: storage away, server away, or a fault. Sections load on their own, so one slow service does not hold up the page
+- Metrics stored by both writers are counted once; median, spread and 95th percentile are shown; positions, densities, categories and rates are drawn
+- Plotly and all other third-party requests are gone; the page forbids inline script; stored files are downloaded, never opened as a page
+- The dashboard starts without MinIO and connects when it appears. Wrong configuration stops it with an error
+- The dashboard serves only the local machine unless `DASHBOARD_HOST` is set. Before, it listened on every network interface without a sign-in
+- `PROMETHEUS_URL` sets the address of Prometheus, which was fixed to `http://localhost:9091`
+- Links to other services are set in `src/config/dashboard.toml`
+- `pixi run demo` shows the dashboard with made-up data
+
+### Removed from the dashboard's interface
+
+- `/api/prometheus/*`, which let anyone who reached the dashboard send any query to Prometheus
+- `/api/kafka/*`, `/api/jaeger/services`, `/api/pipeline/status` and `/api/audit/stats`. The page did not use them, and they reported 0 or "stopped" when they did not know. `/api/status` says how each service is
+- Previews of NPZ files, and the parameter `aggregation_mask`. A small packed file could use up the memory of the server. The files can still be downloaded
+
+### Workers and ingest
+
+- A file that vanishes or cannot be read while it is looked at no longer ends the search for new files. It is left out and tried again
+- A file counts as seen only when Kafka has confirmed its task; before, a refused one was skipped for an hour
+- The pipeline process exits with an error when the search for new files dies; before, it kept running without finding any
+- A message that cannot be decoded, or a task with missing fields, is skipped, logged with its position and counted in `tapline_kafka_consume_errors_total`; it used to end the worker thread without a word
+- Offsets are committed only for tasks whose events Kafka has confirmed, for every partition, after 10 messages (`commit_batch_size`) or 5 seconds; after a stop or a crash an unfinished task runs again
+- The pipeline process shuts down and exits with an error when a worker thread dies, for example because Kafka did not take its events
+- Publishing waits for room when the local Kafka queue is full instead of raising
+- `EventConsumer.commit()` and `commit_offsets()` are replaced by `mark_processed()` and `commit_processed()`
+- Events written before the rename from job to task (`JOB_CREATED` and so on) are read again instead of raising
+- A processor that raises an exception without a message fails its task instead of completing it, and `TASK_FAILED` names the original exception type
+- A processor that raises a very long error text, or `asyncio.CancelledError`, fails its task instead of ending the worker again after every restart
+- A task whose artifact cannot be stored fails instead of completing without it
+- Two directories can use the same processor with different settings; the second one was never initialized
+- `tapline_tasks_created_total` counts every published task per directory
+
+### Aggregation, storage and configuration
+
+- A window or a batch of Flink aggregates that cannot be stored is kept and written once storage is back; Kafka offsets are committed only after that. When 100,000 measurements wait, reading pauses instead of dropping data
+- The last window is written when it ends, even if no further measurement arrives
+- A restart no longer stores raw values twice, and the two parts of a minute with a restart in between no longer replace each other
+- Percentiles and standard deviation match NumPy's `percentile` and `std(ddof=1)`; before, p95 of 1 to 100 was 96 and the deviation was too small for few values
+- NaN and infinite values are left out of an aggregate and counted in `summary.non_finite_count`; before, one of them made the stored document invalid JSON
+- Storing an object, including the check whether it exists, is repeated after a network error; a permanent error such as `AccessDenied` fails at once, and no new attempt starts after 45 seconds
+- The aggregate sink exits with an error when its collector thread dies, so the pipeline runner restarts it
+- The pipeline runner stops all processes at the same time and gives them 35 seconds instead of 5 to store their last window. It reads their output meanwhile, so a process with much output no longer blocks and gets killed
+- A process ends 28 seconds after it was asked to stop at the latest, also when Kafka is away or MinIO does not answer; a commit gives up after 5 seconds without an answer instead of 30 or more
+- A rebalance or a lost partition during a storage outage no longer loses measurements; each stored window is committed on its own. A measurement is stored twice only when Kafka does not take the commit of a stored window
+- The aggregation, the collector of raw values and the consumer of Flink aggregates write to the bucket names set in `minio.toml`
+- The collector of raw values and the consumer of Flink aggregates connect with the TLS and SASL settings of `kafka.toml`
+- `KAFKA_BOOTSTRAP_SERVERS`, `KAFKA_SASL_USERNAME` and `KAFKA_SASL_PASSWORD` override `kafka.toml`; passwords no longer appear when the Kafka or MinIO configuration is printed
+
+### Documentation and development
+
+- New README and documentation: architecture, processors, operations, development, design. The example processor, the commands and the links in the README are tested. The old HTML pages are gone
+- Browser and JavaScript tests for the interface (`pixi run -e ui test-ui`, `test-js`), and `pixi run check` for everything CI runs
+
 ## [0.1.0] - 2026-05-04
 
 Initial public release under the **PolyForm Noncommercial 1.0.0** license.
@@ -65,7 +145,7 @@ Initial public release under the **PolyForm Noncommercial 1.0.0** license.
 ### Known limitations
 
 The following items are tracked for future releases and were surfaced by the
-multi-agent review used for this release. They are intentionally documented
+review of this release. They are intentionally documented
 here rather than silently ignored.
 
 - Pipeline runner crashes when `TAPLINE_USE_FLINK_SQL=true` (HIGH-1, backend report)

@@ -1,8 +1,10 @@
-"""Processor registry with lazy loading for faster startup."""
+"""The processors that can be used, by name and version."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import partial
+from importlib import import_module
 from typing import TYPE_CHECKING
 
 from src.utils.logging import get_logger
@@ -13,6 +15,18 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 ProcessorFactory = Callable[[], "Processor"]
+
+# (name, version): "module:class". A module is imported when its processor is used, so an unused one costs nothing.
+PROCESSORS = {
+    ("analysis_probe", "1.0.0"): "src.algorithms.cv.analysis_probe:AnalysisProbeProcessor",
+    ("blob_detection", "1.0.0"): "src.algorithms.cv.blob_detection:BlobDetectionProcessor",
+    ("contour_analysis", "1.0.0"): "src.algorithms.cv.contour_analysis:ContourAnalysisProcessor",
+    ("edge_detection", "1.0.0"): "src.algorithms.cv.edge_detection:EdgeDetectionProcessor",
+    ("histogram_analysis", "1.0.0"): "src.algorithms.cv.histogram_analysis:HistogramAnalysisProcessor",
+    ("image_quality", "1.0.0"): "src.algorithms.cv.image_quality:ImageQualityProcessor",
+    ("model_inference", "0.1.0"): "src.algorithms.models.inference:ModelInferenceProcessor",
+    ("model_yolo_segmentation", "1.0.0"): "src.algorithms.models.yolo_segmentation:YoloSegmentationProcessor",
+}
 
 
 class ProcessorRegistry:
@@ -42,65 +56,23 @@ class ProcessorRegistry:
             raise KeyError(key)
         return self._factories[key]()
 
+    def known(self) -> list[tuple[str, str]]:
+        """Return the name and version of every processor, in the order they were registered."""
+        return list(self._factories)
+
+
+def _load(location: str) -> "Processor":
+    module, _, class_name = location.partition(":")
+    processor: Processor = getattr(import_module(module), class_name)()
+    return processor
+
 
 def build_default_registry() -> ProcessorRegistry:
-    """Create registry with lazy-loaded processors.
-
-    Processors are imported only when their factory is called,
-    avoiding heavy dependencies at module load time.
-    """
-    reg = ProcessorRegistry()
-
-    def make_analysis_probe() -> "Processor":
-        from src.algorithms.cv.analysis_probe import AnalysisProbeProcessor
-
-        return AnalysisProbeProcessor()
-
-    def make_blob_detection() -> "Processor":
-        from src.algorithms.cv.blob_detection import BlobDetectionProcessor
-
-        return BlobDetectionProcessor()
-
-    def make_image_quality() -> "Processor":
-        from src.algorithms.cv.image_quality import ImageQualityProcessor
-
-        return ImageQualityProcessor()
-
-    def make_edge_detection() -> "Processor":
-        from src.algorithms.cv.edge_detection import EdgeDetectionProcessor
-
-        return EdgeDetectionProcessor()
-
-    def make_histogram_analysis() -> "Processor":
-        from src.algorithms.cv.histogram_analysis import HistogramAnalysisProcessor
-
-        return HistogramAnalysisProcessor()
-
-    def make_contour_analysis() -> "Processor":
-        from src.algorithms.cv.contour_analysis import ContourAnalysisProcessor
-
-        return ContourAnalysisProcessor()
-
-    def make_model_inference() -> "Processor":
-        from src.algorithms.models.inference import ModelInferenceProcessor
-
-        return ModelInferenceProcessor()
-
-    def make_yolo_segmentation() -> "Processor":
-        from src.algorithms.models.yolo_segmentation import YoloSegmentationProcessor
-
-        return YoloSegmentationProcessor()
-
-    reg.register("analysis_probe", "1.0.0", make_analysis_probe)
-    reg.register("blob_detection", "1.0.0", make_blob_detection)
-    reg.register("image_quality", "1.0.0", make_image_quality)
-    reg.register("edge_detection", "1.0.0", make_edge_detection)
-    reg.register("histogram_analysis", "1.0.0", make_histogram_analysis)
-    reg.register("contour_analysis", "1.0.0", make_contour_analysis)
-    reg.register("model_inference", "0.1.0", make_model_inference)
-    reg.register("model_yolo_segmentation", "1.0.0", make_yolo_segmentation)
-
-    return reg
+    """Create a registry with everything in PROCESSORS."""
+    registry = ProcessorRegistry()
+    for (name, version), location in PROCESSORS.items():
+        registry.register(name, version, partial(_load, location))
+    return registry
 
 
 # Backwards compatibility aliases (deprecated)
