@@ -1,5 +1,5 @@
 # Image Quality Assessment Configuration
-# Algorithm: image_quality v1.0.0
+# Algorithm: image_quality v2.0.0
 #
 # Computes: sharpness, brightness, contrast, noise_estimate, saturation
 # Pass/fail based on threshold criteria
@@ -18,9 +18,9 @@ max_brightness = 225.0
 # Low contrast images have values close to 0
 min_contrast = 20.0
 
-# Maximum noise level (0-1 scale)
-# Higher values = more noise; 0.3 is a reasonable threshold
-max_noise = 0.3
+# Maximum noise: spread of the grey levels as a share of 255
+# 0.02 is hardly visible, 0.1 (25 grey levels) is strong
+max_noise = 0.1
 
 # Minimum saturation (0-1 scale)
 # Set to 0 to allow grayscale images

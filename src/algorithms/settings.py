@@ -34,7 +34,8 @@ class Setting:
     """One setting. The type of the default is the type of the setting. ``words`` are allowed in place of a number.
 
     ``only_in_file`` keeps it out of the dashboard. Use it for files and addresses a processor opens: whoever can choose
-    a model file can run code in the worker.
+    a model file can run code in the worker. ``at_most`` names another setting this one must not be above, for a lowest
+    and a highest value that belong together.
     """
 
     name: str
@@ -45,6 +46,7 @@ class Setting:
     choices: tuple[str, ...] = ()
     words: tuple[str, ...] = ()
     only_in_file: bool = False
+    at_most: str = ""
 
     @property
     def kind(self) -> str:
@@ -153,7 +155,11 @@ def read(declared: Iterable[Setting], settings: Mapping[str, Any]) -> dict[str, 
 
 
 def find_problems(declared: Iterable[Setting], settings: Mapping[str, Any]) -> list[str]:
-    """Say what is wrong with the settings of a file. A misspelled name would otherwise have no effect."""
+    """Say what is wrong with the settings of a file: names, values, and values that contradict each other.
+
+    A misspelled name would otherwise have no effect.
+    """
+    declared = tuple(declared)
     known = {setting.name: setting for setting in declared}
     problems = []
     for name, value in flatten(settings).items():
@@ -167,7 +173,26 @@ def find_problems(declared: Iterable[Setting], settings: Mapping[str, Any]) -> l
             continue
         similar = difflib.get_close_matches(name, known, n=1)
         problems.append(f"{name} is not a setting" + (f". Did you mean {similar[0]}?" if similar else ""))
-    return problems
+    return problems + list(find_contradictions(declared, settings).values())
+
+
+def find_contradictions(declared: tuple[Setting, ...], settings: Mapping[str, Any]) -> dict[str, str]:
+    """Say which settings are above another one they belong to, by their name.
+
+    Defaults count too: a file can contradict them with a single value. A value that is wrong by itself is left out,
+    because it has a problem already.
+    """
+    given = flatten(settings)
+    right = {}
+    for setting in declared:
+        value = given.get(setting.name, setting.default)
+        if isinstance(value, int | float) and not setting.problem(value):
+            right[setting.name] = value
+    return {
+        s.name: f"{s.name} must not be above {s.at_most}, but {right[s.name]:g} is above {right[s.at_most]:g}"
+        for s in declared
+        if s.at_most and s.name in right and s.at_most in right and right[s.name] > right[s.at_most]
+    }
 
 
 def _shown(value: object) -> str:

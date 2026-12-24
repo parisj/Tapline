@@ -98,6 +98,7 @@ class TestTrial:
         [
             ({"detector.min_area": -1}, "at least 0"),
             ({"detector.nope": 1}, "no setting that can be changed"),
+            ({"detector.min_area": 50001}, "min_area must not be above detector.max_area"),
         ],
     )
     def test_a_wrong_setting_is_refused(self, trials: Trials, changes: dict, reason: str) -> None:
@@ -239,6 +240,12 @@ class TestCreate:
             ('"Files above this size count as large"', '"two\\nlines"', "one line"),
             ("settings = (", 'settings = (Setting("large_above_kb", 1, "Twice"), ', "is there twice"),
             ("settings = (", 'settings = (Setting("large_above_kb.x", 1, "Both"), ', "is a section too"),
+            ('"Files above this size count as large", low=0', '"x", at_most="other"', "has to name another setting"),
+            (
+                "settings = (",
+                'settings = (Setting("low", 9, "x", at_most="high"), Setting("high", 5, "x"), ',
+                "9 is above 5",
+            ),
             ("500.0", "None", "must be a number"),
             ("500.0", "{}", "must be a number"),
         ],
@@ -301,18 +308,18 @@ class TestChange:
         file.write_text(file.read_text().replace("min_area = 100", "min_area = 250"))
         source = code.read("blob_detection")
         text = (
-            source.code.replace('return "1.0.0"', 'return "1.1.0"')
+            source.code.replace('return "1.1.0"', 'return "1.2.0"')
             .replace('"detector.max_area"', '"detector.largest"')
             .replace('options["detector.max_area"]', 'options["detector.largest"]')
         )
 
         done = code.change("blob_detection", text, source.fingerprint, DEV, "A clearer name for the largest blob")
 
-        assert done["version"] == "1.1.0"
-        assert '("blob_detection", "1.1.0")' in (project / "src/algorithms/registry.py").read_text()
+        assert done["version"] == "1.2.0"
+        assert '("blob_detection", "1.2.0")' in (project / "src/algorithms/registry.py").read_text()
         assert (
             tomllib.loads((project / "src/config/routes.toml").read_text())["route"]["blob_detection"]["version"]
-            == "1.1.0"
+            == "1.2.0"
         )
         detector = tomllib.loads(file.read_text())["detector"]
         assert (detector["min_area"], detector["largest"]) == (250, 50000)
@@ -320,8 +327,26 @@ class TestChange:
         result = checked(project)
         assert result.returncode == 0, result.stderr
         changed = next(e for e in journal.entries() if e.place == "src/algorithms/cv/blob_detection.py")
-        assert '-        return "1.0.0"' in changed.detail
+        assert '-        return "1.1.0"' in changed.detail
         assert changed.before != changed.after
+
+    def test_old_values_that_contradict_new_code_give_way_to_the_defaults(
+        self, code: ProcessorCode, project: Path
+    ) -> None:
+        source = code.read("blob_detection")
+        text = source.code.replace('"Smallest blob, in square pixels", low=0', '"Smallest blob", low=0, high=90')
+        text = text.replace(
+            '"detector.min_circularity", 0.1, "How round a blob must be. 1 is a circle", low=0, high=1',
+            '"detector.min_circularity", 0.1, "How round", low=0, high=1, at_most="detector.min_inertia_ratio"',
+        )
+        file = project / "src/config/algorithms/blob_detection.toml"
+        file.write_text(file.read_text().replace("min_circularity = 0.1", "min_circularity = 0.8"))
+
+        code.change("blob_detection", text.replace("100.0", "80.0"), source.fingerprint, DEV, "because")
+
+        detector = tomllib.loads(file.read_text())["detector"]
+        assert (detector["min_circularity"], detector["min_inertia_ratio"], detector["min_area"]) == (0.1, 0.1, 80)
+        assert checked(project).returncode == 0
 
     def test_settings_that_still_fit_keep_their_comments(self, code: ProcessorCode, project: Path) -> None:
         file = project / "src/config/algorithms/blob_detection.toml"

@@ -12,8 +12,8 @@ from src.algorithms.cv.edge_detection import (
     EdgeDetectionAlgo,
     EdgeDetectionProcessor,
 )
+from src.algorithms.image import ImageError
 from src.domain.evaluation import AggregationType
-from src.domain.results import ProcessorResult
 
 
 def _png(img: np.ndarray) -> bytes:
@@ -39,7 +39,7 @@ class TestEdgeDetectionMetadata:
         assert EdgeDetectionProcessor().name == "edge_detection"
 
     def test_version(self) -> None:
-        assert EdgeDetectionProcessor().version == "1.0.0"
+        assert EdgeDetectionProcessor().version == "2.0.0"
 
     def test_alias_points_to_processor(self) -> None:
         assert EdgeDetectionAlgo is EdgeDetectionProcessor
@@ -100,44 +100,38 @@ class TestEdgeDetectionHelpers:
         edges[:, :50] = 255
         assert proc._compute_edge_density(edges) == pytest.approx(0.5)
 
-    def test_count_contours_on_blank(self) -> None:
+    def test_count_edges_on_blank(self) -> None:
         proc = EdgeDetectionProcessor()
         proc.initialize({})
         edges = np.zeros((100, 100), dtype=np.uint8)
-        assert proc._count_contours(edges) == 0
+        assert proc._count_edges(edges) == 0
 
-    def test_count_contours_one_box(self) -> None:
+    def test_count_edges_one_box(self) -> None:
         proc = EdgeDetectionProcessor()
         proc.initialize({})
         edges = np.zeros((100, 100), dtype=np.uint8)
         cv2.rectangle(edges, (10, 10), (50, 50), 255, thickness=1)
-        assert proc._count_contours(edges) >= 1
+        assert proc._count_edges(edges) == 1
 
-    def test_dominant_orientation_zero_for_uniform_image(self) -> None:
+    def test_a_uniform_image_has_no_orientation(self) -> None:
         proc = EdgeDetectionProcessor()
         proc.initialize({})
         gray = np.full((100, 100), 128, dtype=np.uint8)
-        # No gradient -> mask is empty -> returns 0.0
-        assert proc._compute_dominant_orientation(gray) == 0.0
+        assert proc._compute_dominant_orientation(gray, np.full_like(gray, 255)) is None
 
-    def test_dominant_orientation_in_range(self) -> None:
+    def test_dominant_orientation_of_upright_stripes(self) -> None:
         proc = EdgeDetectionProcessor()
         proc.initialize({})
         gray = cv2.cvtColor(_striped_image(), cv2.COLOR_BGR2GRAY)
-        deg = proc._compute_dominant_orientation(gray)
-        assert 0.0 <= deg <= 180.0
+        assert proc._compute_dominant_orientation(gray, proc._detect_edges_canny(gray)) == 90.0
 
 
 class TestEdgeDetectionRun:
-    def test_invalid_image_bytes_returns_error_metrics(self) -> None:
+    def test_what_is_no_image_fails_the_task(self) -> None:
         proc = EdgeDetectionProcessor()
         proc.initialize({})
-        result = proc.run(b"nope", {})
-        assert isinstance(result, ProcessorResult)
-        assert result.metrics is not None
-        assert result.metrics["edge_density"].value == 0.0
-        assert result.metrics["edge_detection_passed"].value is False
-        assert "error" in (result.metrics["edge_density"].meta or {})
+        with pytest.raises(ImageError, match="cannot be decoded"):
+            proc.run(b"nope", {})
 
     def test_canny_on_striped_image_has_edges(self) -> None:
         proc = EdgeDetectionProcessor()

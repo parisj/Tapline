@@ -236,7 +236,7 @@ work, and starts again where it left off.
 - One directory is worked on by one worker at a time, whatever `max_workers` says. Use more directories to use more
   workers.
 - A task may take 5 minutes at most. A longer one is given to another worker and runs twice.
-- An image that cannot be decoded counts as completed for the included processors, with 0 as result.
+- The included processors read images with 8 bits per channel. 16 bits are scaled down, and transparency is ignored.
 - The dashboard reads the first 10,000 objects of a bucket and says so when there are more. Nothing is deleted
   automatically: set a lifecycle rule in MinIO.
 - After a pause, measurements that waited in Kafka are summed up in the minute they are read.

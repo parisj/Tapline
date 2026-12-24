@@ -69,7 +69,7 @@ def test_a_new_folder_appears_without_a_restart(root: Path) -> None:
     path = root / "pipeline.toml"
     path.write_text(path.read_text() + 'second = "input/second"\n')
     with (root / "routes.toml").open("a") as file:
-        file.write('[route.second]\nalgorithm = "blob_detection"\nversion = "1.0.0"\n')
+        file.write('[route.second]\nalgorithm = "blob_detection"\nversion = "1.1.0"\n')
         file.write('settings = "algorithms/blob_detection.toml"\n')
 
     assert service.folders()[-1].key == "second"

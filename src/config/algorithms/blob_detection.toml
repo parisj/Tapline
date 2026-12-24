@@ -2,7 +2,7 @@
 # Uses OpenCV's SimpleBlobDetector
 
 [detector]
-# Thresholding parameters
+# Grey levels tried to separate blobs. The lowest must not be above the highest
 min_threshold = 10
 max_threshold = 200
 threshold_step = 10

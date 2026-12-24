@@ -172,6 +172,32 @@ def test_one_wrong_value_keeps_the_others_from_being_written(editor: SettingsEdi
     assert (root / BLOB).read_bytes() == before
 
 
+def test_values_that_contradict_each_other_are_refused(editor: SettingsEditor, root: Path) -> None:
+    before = (root / BLOB).read_bytes()
+
+    for name, value, after in (("detector.min_area", 100, 50001), ("detector.max_area", 50000, 99)):
+        with pytest.raises(EditRefusedError) as refused:
+            editor.apply([Change(BLOB, name, value, after)], EVE)
+        assert "min_area must not be above detector.max_area" in refused.value.problems[f"{BLOB} {name}"]
+    assert (root / BLOB).read_bytes() == before
+
+    both = [Change(BLOB, "detector.min_area", 100, 60000), Change(BLOB, "detector.max_area", 50000, 70000)]
+    editor.apply(both, EVE)
+    assert review(root).problems == []
+
+
+def test_a_contradiction_made_by_hand_does_not_keep_other_settings_from_being_changed(
+    editor: SettingsEditor, root: Path
+) -> None:
+    path = root / BLOB
+    path.write_text(path.read_text().replace("min_area = 100", "min_area = 60000"))
+
+    editor.apply([Change(BLOB, "algorithm.min_blob_count", 1, 2)], EVE)
+    editor.apply([Change(BLOB, "detector.min_area", 60000, 10)], EVE)
+
+    assert review(root).problems == []
+
+
 def test_someone_elses_change_is_not_overwritten(editor: SettingsEditor) -> None:
     editor.apply([Change(BLOB, "detector.min_area", 100, 250)], EVE)
 
@@ -256,7 +282,7 @@ def test_changes_at_the_same_time_are_all_kept(editor: SettingsEditor, root: Pat
         "detector.min_area": 100,
         "detector.max_area": 50000,
         "detector.min_threshold": 10,
-        "detector.blob_color": 0,
+        "detector.max_threshold": 200,
     }
     threads = [
         threading.Thread(target=editor.apply, args=([Change(BLOB, name, value, value + 1)], EVE))

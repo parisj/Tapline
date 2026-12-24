@@ -10,7 +10,7 @@ not require a real model load:
 * identity (name / version / backwards-compat alias)
 * the import flag
 * the fail-fast behaviour of ``initialize`` when ultralytics is missing
-* the image-decode failure branch of ``run``
+* a file that is no image
 * the "with detections" branch of ``run``, by injecting a fake YOLO model
   object onto a manually-prepared processor instance (bypasses ``initialize``)
 """
@@ -18,19 +18,22 @@ not require a real model load:
 from __future__ import annotations
 
 import json
+import sys
+import types
 from typing import Any
 
 import cv2
 import numpy as np
 import pytest
 
+from src.algorithms.image import ImageError
 from src.algorithms.models import yolo_segmentation as yolo_mod
 from src.algorithms.models.yolo_segmentation import (
     YoloSegmentationAlgo,
     YoloSegmentationProcessor,
 )
 from src.domain.evaluation import AggregationType
-from src.domain.results import Artifact, Measurement, ProcessorResult
+from src.domain.results import Artifact, Measurement
 
 # ---------------------------------------------------------------------------
 # Helpers: fake YOLO model that mimics the ultralytics Results API used in run()
@@ -147,7 +150,7 @@ class TestYoloSegmentationIdentity:
         assert YoloSegmentationProcessor().name == "model_yolo_segmentation"
 
     def test_version(self) -> None:
-        assert YoloSegmentationProcessor().version == "1.0.0"
+        assert YoloSegmentationProcessor().version == "1.1.0"
 
     def test_backwards_compat_alias_is_same_class(self) -> None:
         assert YoloSegmentationAlgo is YoloSegmentationProcessor
@@ -223,9 +226,6 @@ class TestInitializeWithFakeYolo:
 
     def _patch_torch(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Inject a minimal fake ``torch`` module supporting cuda.is_available()."""
-        import sys
-        import types
-
         fake_torch = types.ModuleType("torch")
         fake_cuda = types.SimpleNamespace(is_available=lambda: False)
         fake_torch.cuda = fake_cuda  # type: ignore[attr-defined]
@@ -243,7 +243,7 @@ class TestInitializeWithFakeYolo:
         assert proc._confidence_threshold == pytest.approx(0.25)
         assert proc._iou_threshold == pytest.approx(0.45)
         assert proc._min_detection_count == 1
-        assert proc._device == "auto"
+        assert proc._device == "cpu"  # what auto stands for on this machine
         assert constructed == ["yolov8n-seg.pt"]
 
     def test_initialize_reads_model_section(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -296,59 +296,13 @@ class TestInitializeWithFakeYolo:
 
 
 class TestRunDecodeFailure:
-    """If cv2 cannot decode the bytes, run returns a fail-fast metric pair."""
+    def test_what_is_no_image_fails_the_task(self) -> None:
+        proc, fake = _make_processor_with_fake_model(result=_FakeResult(boxes=None, masks=None, names={}))
 
-    def test_run_returns_zero_detection_count_on_decode_failure(self) -> None:
-        proc, fake = _make_processor_with_fake_model(
-            result=_FakeResult(boxes=None, masks=None, names={}),
-        )
+        with pytest.raises(ImageError, match="cannot be decoded"):
+            proc.run(b"not an image", settings={})
 
-        result = proc.run(b"not an image", settings={})
-
-        assert isinstance(result, ProcessorResult)
-        assert "detection_count" in result.metrics
-        assert result.metrics["detection_count"].value == 0
-        # The model must NOT have been called for decode-failure path.
         assert fake.calls == []
-
-    def test_run_decode_failure_metric_has_error_meta(self) -> None:
-        proc, _ = _make_processor_with_fake_model(
-            result=_FakeResult(boxes=None, masks=None, names={}),
-        )
-
-        result = proc.run(b"junk", settings={})
-
-        meta = result.metrics["detection_count"].meta
-        assert meta is not None
-        assert meta.get("error") == "Failed to decode image"
-
-    def test_run_decode_failure_sets_detection_passed_false(self) -> None:
-        proc, _ = _make_processor_with_fake_model(
-            result=_FakeResult(boxes=None, masks=None, names={}),
-        )
-
-        result = proc.run(b"junk", settings={})
-
-        assert "detection_passed" in result.metrics
-        assert result.metrics["detection_passed"].value is False
-
-    def test_run_decode_failure_has_no_artifacts(self) -> None:
-        proc, _ = _make_processor_with_fake_model(
-            result=_FakeResult(boxes=None, masks=None, names={}),
-        )
-
-        result = proc.run(b"junk", settings={})
-
-        assert result.artifacts == ()
-
-    def test_run_decode_failure_returns_only_two_metrics(self) -> None:
-        proc, _ = _make_processor_with_fake_model(
-            result=_FakeResult(boxes=None, masks=None, names={}),
-        )
-
-        result = proc.run(b"junk", settings={})
-
-        assert set(result.metrics.keys()) == {"detection_count", "detection_passed"}
 
 
 class TestRunNoDetections:
@@ -360,13 +314,11 @@ class TestRunNoDetections:
 
         result = proc.run(_encode_png(), settings={})
 
-        # All seven metric keys should be present
+        # Without an object there is no confidence and no position. Nothing covers 0 of the image, which is true.
         expected = {
             "detection_count",
             "class_counts",
-            "avg_confidence",
             "coverage_ratio",
-            "detection_centroid_xy",
             "detection_passed",
             "model_name",
         }
@@ -382,9 +334,7 @@ class TestRunNoDetections:
 
         assert result.metrics["detection_count"].value == 0
         assert result.metrics["class_counts"].value == {}
-        assert result.metrics["avg_confidence"].value == pytest.approx(0.0)
         assert result.metrics["coverage_ratio"].value == pytest.approx(0.0)
-        assert result.metrics["detection_centroid_xy"].value == {"x": 0.0, "y": 0.0}
         assert result.metrics["detection_passed"].value is False
         assert result.metrics["model_name"].value == "yolov8n-seg.pt"
 
@@ -421,6 +371,24 @@ class TestRunNoDetections:
         assert fake.calls[0]["conf"] == pytest.approx(0.33)
         assert fake.calls[0]["iou"] == pytest.approx(0.77)
         assert fake.calls[0]["verbose"] is False
+
+    @pytest.mark.parametrize(("device", "used"), [("cpu", "cpu"), ("cuda:1", "cuda:1"), ("auto", "cuda")])
+    def test_the_model_runs_on_the_device_in_the_settings(
+        self, monkeypatch: pytest.MonkeyPatch, device: str, used: str
+    ) -> None:
+        fake = _FakeModel(_FakeResult(boxes=None, masks=None, names={}))
+        torch = types.ModuleType("torch")
+        torch.cuda = types.SimpleNamespace(is_available=lambda: True)  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "torch", torch)
+        monkeypatch.setattr(yolo_mod, "ULTRALYTICS_AVAILABLE", True)
+        monkeypatch.setattr(yolo_mod, "YOLO", lambda _name: fake)
+        settings = {"model": {"device": device}}
+        proc = YoloSegmentationProcessor()
+        proc.initialize(settings)
+
+        proc.run(_encode_png(), settings=settings)
+
+        assert fake.calls[0]["device"] == used
 
 
 class TestRunWithDetections:
@@ -498,6 +466,27 @@ class TestRunWithDetections:
         cov = result.metrics["coverage_ratio"]
         assert 0.0 < cov.value <= 1.0
 
+    def test_the_model_gives_masks_in_the_size_of_the_image(self) -> None:
+        """In its own size they have a border around them, which would be measured as a part of the image."""
+        proc, fake = _make_processor_with_fake_model(result=self._two_detections())
+
+        proc.run(_encode_png(), settings={})
+
+        assert fake.calls[0]["retina_masks"] is True
+
+    def test_run_coverage_ratio_counts_overlaps_once(self) -> None:
+        # Columns 0 to 23 and 12 to 35 of 48 are covered: 36 of 48.
+        masks = np.zeros((2, 32, 48), dtype=np.float32)
+        masks[0, :, :24] = 1.0
+        masks[1, :, 12:36] = 1.0
+        both = self._two_detections()
+        both.masks = _FakeMasks(masks)
+        proc, _ = _make_processor_with_fake_model(result=both)
+
+        result = proc.run(_encode_png(height=32, width=48), settings={})
+
+        assert result.metrics["coverage_ratio"].value == pytest.approx(0.75)
+
     def test_run_detection_passed_when_count_meets_threshold(self) -> None:
         proc, _ = _make_processor_with_fake_model(result=self._two_detections(), min_detection_count=2)
 
@@ -546,7 +535,7 @@ class TestRunWithDetections:
         payload = json.loads(report.data.decode("utf-8"))
 
         assert payload["processor"] == "model_yolo_segmentation"
-        assert payload["version"] == "1.0.0"
+        assert payload["version"] == "1.1.0"
         assert payload["model"] == "yolov8n-seg.pt"
         assert payload["metrics"]["detection_count"] == 2
         assert payload["metrics"]["class_counts"] == {"person": 1, "bottle": 1}
@@ -589,9 +578,9 @@ class TestRunWithDetections:
 
 
 class TestRunWithBoxesButNoMasks:
-    """Detections without masks: coverage_ratio is zero, no overlay artifact."""
+    """Objects without masks: how much they cover is unknown, and there is no overlay artifact."""
 
-    def test_run_no_mask_means_zero_coverage(self) -> None:
+    def test_run_no_mask_means_unknown_coverage(self) -> None:
         cls = np.array([0], dtype=np.int64)
         conf = np.array([0.5], dtype=np.float32)
         xyxy = np.array([[1.0, 2.0, 3.0, 4.0]], dtype=np.float32)
@@ -601,13 +590,13 @@ class TestRunWithBoxesButNoMasks:
 
         result = proc.run(_encode_png(), settings={})
 
-        assert result.metrics["coverage_ratio"].value == pytest.approx(0.0)
+        assert "coverage_ratio" not in result.metrics
         # No segmentation overlay artifact when masks are absent
         names = [a.name for a in result.artifacts]
         assert "segmentation_overlay.png" not in names
         assert "yolo_detection_report.json" in names
 
-    def test_run_empty_masks_data_still_zero_coverage(self) -> None:
+    def test_run_empty_masks_data_means_unknown_coverage(self) -> None:
         cls = np.array([0], dtype=np.int64)
         conf = np.array([0.5], dtype=np.float32)
         xyxy = np.array([[1.0, 2.0, 3.0, 4.0]], dtype=np.float32)
@@ -619,6 +608,6 @@ class TestRunWithBoxesButNoMasks:
 
         result = proc.run(_encode_png(), settings={})
 
-        assert result.metrics["coverage_ratio"].value == pytest.approx(0.0)
+        assert "coverage_ratio" not in result.metrics
         names = [a.name for a in result.artifacts]
         assert "segmentation_overlay.png" not in names

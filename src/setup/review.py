@@ -244,7 +244,9 @@ class _Reader:
         try:
             return self._registry.create(route.algorithm, route.version)
         except KeyError:
-            self._problems.append(Problem(ROUTES, f"{where}: there is no processor {wanted}"))
+            versions = " or ".join(version for name, version in self._registry.known() if name == route.algorithm)
+            others = f". Its version is {versions}" if versions else ""
+            self._problems.append(Problem(ROUTES, f"{where}: there is no processor {wanted}{others}"))
         except Exception as error:  # The module is someone's own code and can fail in any way.
             self._problems.append(Problem(ROUTES, f"{where}: {wanted} cannot be loaded: {error}"))
         return None
@@ -287,7 +289,7 @@ def _values(declared: tuple[Any, ...], settings: Any) -> list[SettingValue]:  # 
         ]
     given = flatten(settings)
     # A value of the wrong type is shown as it is in the file; it is reported as a problem as well.
-    right = {name: value for name, value in given.items() if not find_problems(declared, {name: value})}
+    right = {s.name: given[s.name] for s in declared if s.name in given and not s.problem(given[s.name])}
     values = read(declared, right) | {s.name: given[s.name] for s in declared if s.name in given.keys() - right.keys()}
     return [_shown(s, values[s.name]) for s in declared]
 

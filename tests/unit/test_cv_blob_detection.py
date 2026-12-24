@@ -12,8 +12,8 @@ from src.algorithms.cv.blob_detection import (
     BlobDetectionAlgo,
     BlobDetectionProcessor,
 )
+from src.algorithms.image import ImageError
 from src.domain.evaluation import AggregationType
-from src.domain.results import ProcessorResult
 
 
 def _png_bytes(img: np.ndarray) -> bytes:
@@ -42,7 +42,7 @@ class TestBlobDetectionMetadata:
         assert BlobDetectionProcessor().name == "blob_detection"
 
     def test_version(self) -> None:
-        assert BlobDetectionProcessor().version == "1.0.0"
+        assert BlobDetectionProcessor().version == "1.1.0"
 
     def test_alias_points_to_processor(self) -> None:
         assert BlobDetectionAlgo is BlobDetectionProcessor
@@ -77,16 +77,11 @@ class TestBlobDetectionInitialize:
 
 
 class TestBlobDetectionRun:
-    def test_invalid_image_bytes_returns_error_metrics(self) -> None:
+    def test_what_is_no_image_fails_the_task(self) -> None:
         proc = BlobDetectionProcessor()
         proc.initialize({})
-        result = proc.run(b"not-an-image", {})
-
-        assert isinstance(result, ProcessorResult)
-        assert result.metrics is not None
-        assert result.metrics["blob_count"].value == 0
-        assert result.metrics["detection_passed"].value is False
-        assert "error" in (result.metrics["blob_count"].meta or {})
+        with pytest.raises(ImageError, match="cannot be decoded"):
+            proc.run(b"not-an-image", {})
 
     def test_blank_image_detects_no_blobs(self) -> None:
         proc = BlobDetectionProcessor()
@@ -95,7 +90,7 @@ class TestBlobDetectionRun:
 
         assert result.metrics is not None
         assert result.metrics["blob_count"].value == 0
-        assert result.metrics["avg_blob_size"].value == 0.0
+        assert "avg_blob_size" not in result.metrics  # Nothing was found that has a size.
         assert result.metrics["detection_passed"].value is False
 
     def test_image_with_blobs_detects_some(self) -> None:
@@ -124,28 +119,24 @@ class TestBlobDetectionRun:
     def test_emits_all_expected_metrics(self) -> None:
         proc = BlobDetectionProcessor()
         proc.initialize({})
-        result = proc.run(_png_bytes(_white_image()), {})
+        result = proc.run(_png_bytes(_image_with_dark_blobs()), {})
 
         assert result.metrics is not None
         expected = {"blob_count", "avg_blob_size", "detection_passed", "blob_centroid_xy"}
         assert set(result.metrics) == expected
 
-    def test_centroid_value_is_xy_dict(self) -> None:
+    def test_nothing_found_has_no_centroid(self) -> None:
         proc = BlobDetectionProcessor()
         proc.initialize({})
         result = proc.run(_png_bytes(_white_image()), {})
 
         assert result.metrics is not None
-        xy = result.metrics["blob_centroid_xy"].value
-        assert "x" in xy
-        assert "y" in xy
-        assert xy["x"] == 0.0
-        assert xy["y"] == 0.0
+        assert "blob_centroid_xy" not in result.metrics
 
     def test_aggregation_flags(self) -> None:
         proc = BlobDetectionProcessor()
         proc.initialize({})
-        result = proc.run(_png_bytes(_white_image()), {})
+        result = proc.run(_png_bytes(_image_with_dark_blobs()), {})
         assert result.metrics is not None
 
         assert AggregationType.STATS in result.metrics["blob_count"].aggregation
@@ -165,7 +156,7 @@ class TestBlobDetectionRun:
 
         payload = json.loads(artifact.data.decode("utf-8"))
         assert payload["algorithm"] == "blob_detection"
-        assert payload["version"] == "1.0.0"
+        assert payload["version"] == "1.1.0"
         assert "blob_count" in payload
         assert "blobs" in payload
         assert payload["accelerator"] in {"cpu", "gpu"}

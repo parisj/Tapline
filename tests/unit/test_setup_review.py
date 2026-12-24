@@ -26,6 +26,11 @@ def change(path: Path, old: str, new: str) -> None:
     path.write_text(text.replace(old, new, 1), encoding="utf-8")
 
 
+def use_instead_of_edges(root: Path, processor: str) -> None:
+    old = 'algorithm = "edge_detection"\nversion = "2.0.0"'
+    change(root / "routes.toml", old, f'algorithm = "{processor}"\nversion = "1.0.0"')
+
+
 def said(root: Path) -> list[tuple[str, str]]:
     return [(problem.file, problem.message) for problem in review(root).problems]
 
@@ -46,7 +51,7 @@ def test_a_folder_shows_every_setting_with_its_default(root: Path) -> None:
 
     assert (folder.processor, folder.version, folder.file) == (
         "blob_detection",
-        "1.0.0",
+        "1.1.0",
         "algorithms/blob_detection.toml",
     )
     values = {value.name: value for value in folder.settings}
@@ -67,10 +72,37 @@ def test_everything_wrong_is_said_at_once(root: Path) -> None:
         "algorithms/blob_detection.toml",
         "detector.min_aera is not a setting. Did you mean detector.min_area?",
     )
-    assert ("routes.toml", "[route.edge_detection]: there is no processor egde_detection 1.0.0") in problems
+    assert ("routes.toml", "[route.edge_detection]: there is no processor egde_detection 2.0.0") in problems
     assert ("algorithms/image_quality.toml", "The file does not exist") in problems
     assert any(file == "algorithms/contour_analysis.toml" and "line 1" in text for file, text in problems)
     assert len(problems) == 4
+
+
+def test_a_version_that_is_gone_says_which_one_there_is(root: Path) -> None:
+    change(root / "routes.toml", 'version = "2.0.0"', 'version = "1.0.0"')
+
+    assert said(root) == [
+        ("routes.toml", "[route.edge_detection]: there is no processor edge_detection 1.0.0. Its version is 2.0.0"),
+    ]
+
+
+def test_settings_that_contradict_each_other_stop_the_start(root: Path) -> None:
+    change(root / "algorithms/image_quality.toml", "min_brightness = 30.0", "min_brightness = 230.0")
+    change(root / "algorithms/blob_detection.toml", "max_area = 50000\n", "")  # so the default of 50000 counts
+    change(root / "algorithms/blob_detection.toml", "min_area = 100", "min_area = 60000")
+
+    assert said(root) == [
+        (
+            "algorithms/blob_detection.toml",
+            "detector.min_area must not be above detector.max_area, but 60000 is above 50000",
+        ),
+        (
+            "algorithms/image_quality.toml",
+            "thresholds.min_brightness must not be above thresholds.max_brightness, but 230 is above 225",
+        ),
+    ]
+    with pytest.raises(SetupError, match="min_brightness must not be above"):
+        require_valid(root)
 
 
 def test_a_folder_without_a_processor_is_a_problem(root: Path) -> None:
@@ -83,7 +115,7 @@ def test_a_folder_without_a_processor_is_a_problem(root: Path) -> None:
 
 def test_a_route_without_a_folder_is_only_noted(root: Path) -> None:
     with (root / "routes.toml").open("a", encoding="utf-8") as file:
-        file.write('[route.spare]\nalgorithm = "blob_detection"\nversion = "1.0.0"\n')
+        file.write('[route.spare]\nalgorithm = "blob_detection"\nversion = "1.1.0"\n')
         file.write('settings = "algorithms/blob_detection.toml"\n')
 
     found = review(root)
@@ -107,7 +139,7 @@ def test_a_processor_that_cannot_be_loaded_is_named(root: Path) -> None:
         raise ModuleNotFoundError(msg)
 
     registry.register("needs_torch", "1.0.0", broken)
-    change(root / "routes.toml", 'algorithm = "edge_detection"', 'algorithm = "needs_torch"')
+    use_instead_of_edges(root, "needs_torch")
 
     [problem] = review(root, registry).problems
 
@@ -137,7 +169,7 @@ def test_settings_of_a_processor_that_declares_none_are_shown_as_they_are(root: 
 
     registry = build_default_registry()
     registry.register("silent", "1.0.0", Silent)
-    change(root / "routes.toml", 'algorithm = "edge_detection"', 'algorithm = "silent"')
+    use_instead_of_edges(root, "silent")
 
     found = review(root, registry)
 
@@ -178,7 +210,7 @@ def test_a_secret_of_a_processor_is_not_shown(root: Path) -> None:
 
     registry = build_default_registry()
     registry.register("silent", "1.0.0", Silent)
-    change(root / "routes.toml", 'algorithm = "edge_detection"', 'algorithm = "silent"')
+    use_instead_of_edges(root, "silent")
     (root / "algorithms/edge_detection.toml").write_text('api_token = "hunter2"\nname = "x"\nlimit = 5\n')
 
     found = review(root, registry)

@@ -1,8 +1,9 @@
 # Contour Analysis Configuration
-# Algorithm: contour_analysis v1.0.0
+# Algorithm: contour_analysis v2.0.0
 #
 # Detects shapes/contours in images
-# Returns: contour_count, largest_contour_area, total_contour_area, avg_circularity
+# Returns: contour_count, largest_contour_area, total_contour_area, avg_contour_circularity,
+#          contour_centroid_xy, contour_detected
 
 [detector]
 # Minimum contour area in pixels (filters small noise)
@@ -11,11 +12,19 @@ min_contour_area = 100
 # Maximum contour area in pixels (filters overly large regions)
 max_contour_area = 10000000
 
-# Threshold method: "otsu" (adaptive), "adaptive", "simple"
+# Threshold method: "otsu" (one level found per image), "adaptive" (a level per region), "simple" (a fixed level)
 threshold_method = "otsu"
 
 # Fixed threshold value (only used if method = "simple")
 threshold_value = 127
+
+# Brightness of the objects: "light", "dark", or "auto"
+# auto takes the rim of the image for the ground, and what differs from it for objects
+objects = "auto"
+
+# Difference in brightness the objects need to the ground (0-255), for "otsu" and "adaptive"
+# Keeps the noise of an empty picture from counting as objects
+min_contrast = 20
 
 [algorithm]
 # Minimum number of contours to pass
