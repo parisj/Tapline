@@ -21,7 +21,17 @@ pixi run check
 | `pixi run format` | Format the code |
 | `pixi run precommit-install` | Run the checks before every commit |
 
-The tests in `tests/integration` and `tests/e2e` need Kafka and MinIO. They are skipped when these do not run.
+The tests in `tests/integration` and `tests/e2e` need Kafka, MinIO and the dashboard, and are skipped when these do not
+run. In CI a skipped one is a failure. To run them like CI, with a filled `.env`:
+
+```bash
+pixi run services
+set -a; . ./.env; set +a        # the tests take the keys of MinIO from the environment
+pixi run dashboard &
+pixi run test-services
+```
+
+`pixi run test-ui` also plays through the alerts, when `promtool` of [Prometheus](https://prometheus.io) is installed.
 
 ## Where things are
 
@@ -37,7 +47,8 @@ The tests in `tests/integration` and `tests/e2e` need Kafka and MinIO. They are 
 | `src/access` | Users, sessions and the log |
 | `src/storage`, `src/config`, `src/observability` | MinIO, settings, metrics, traces and logs |
 | `src/visualization` | Server of the dashboard, with the page in `static/` |
-| `tools` | The demo |
+| `tools` | The demo, and the command that starts the services |
+| `compose.yaml`, `observability` | The services, with the alerts and the dashboard for Grafana |
 | `tests` | Same layout, plus `js` and `ui` for the page |
 
 ## Tests
@@ -52,4 +63,4 @@ Fixes, tests for edge cases and new processors are welcome. For anything larger,
 `master`, run `pixi run check` and, after a change of the page, the interface tests. In the pull request, say what is
 different for the user and how you checked it. New dependencies need a reason. Never commit passwords or keys.
 
-Found a security problem? Do not open a public issue with details. Open one that only asks for a private contact.
+Found a security problem? Report it privately, see [SECURITY.md](../SECURITY.md).

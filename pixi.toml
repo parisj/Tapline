@@ -51,6 +51,7 @@ run-flink-agg = "python -m src.app.flink_aggregation"
 test = "pytest -q --ignore=tests/ui --cov=src --cov-report=term-missing"
 test-unit = "pytest tests/unit -q"
 test-e2e = "pytest tests/e2e -v --timeout=300"
+test-services = "pytest tests/integration tests/e2e --fail-on-skip --timeout=300"
 test-all = "pytest tests/ -v"
 test-cov = "pytest -q --ignore=tests/ui --cov=src --cov-report=xml"
 

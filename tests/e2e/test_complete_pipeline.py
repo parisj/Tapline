@@ -6,7 +6,7 @@ Tests the full data path from event creation through to dashboard visualization:
 3. Metric aggregation
 4. Dashboard API responses
 
-These tests require running infrastructure (docker-compose up -d).
+These tests require running infrastructure (pixi run services).
 """
 
 from __future__ import annotations
