@@ -89,7 +89,9 @@ def test_the_course_of_a_metric_can_be_read_with_the_keyboard(open_page) -> None
     page.keyboard.press("ArrowLeft")
 
     assert panel.locator(".tip").inner_text() != last
-    assert all(name in last for name in ("mean", "highest", "lowest"))
+    assert re.fullmatch(r"\d\d:\d\d\s+[\d.]+", last), "time and value, and nothing that covers the chart"
+    assert panel.locator(".tip").bounding_box()["height"] < 28
+    expect(panel.locator(".at")).to_be_visible()
 
 
 def test_a_lane_leads_from_the_folder_to_the_processor_and_what_it_did(open_page) -> None:
