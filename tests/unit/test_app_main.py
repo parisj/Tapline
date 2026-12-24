@@ -16,6 +16,7 @@ import pytest
 from prometheus_client import REGISTRY
 
 import src.app.main as main_mod
+from src.access.store import data_directory
 from src.ingest.kafka_observer import ObserverDiedError
 from src.setup.review import SetupError, fingerprint
 from src.workers.kafka_pool import KafkaWorkerPool, WorkerDiedError
@@ -35,7 +36,6 @@ def _make_runtime_config(**overrides: object) -> MagicMock:
     cfg.directories = {"inbox": Path("/tmp/inbox")}
     cfg.ingest_poll_interval_sec = 0.1
     cfg.allowed_image_exts = [".png", ".jpg"]
-    cfg.readiness_max_wait_sec = 5.0
     cfg.readiness_stable_window_sec = 1.0
     cfg.workers_max = 3
     cfg.commit_batch_size = 10
@@ -67,7 +67,7 @@ class TestBuildApp:
             patch.object(main_mod, "load_routes_toml") as mock_load_routes,
             patch.object(main_mod, "build_dispatch_plans") as mock_build_plans,
             patch.object(main_mod, "Dispatcher") as mock_dispatcher_cls,
-            patch.object(main_mod, "DedupCache") as mock_dedup_cls,
+            patch.object(main_mod, "IngestMemory") as mock_memory_cls,
             patch.object(main_mod, "KafkaDirectoryObserver") as mock_observer_cls,
             patch.object(main_mod, "KafkaWorkerPool") as mock_pool_cls,
         ):
@@ -92,14 +92,13 @@ class TestBuildApp:
             registry=mock_registry.return_value,
         )
         mock_dispatcher_cls.assert_called_once_with(routes=mock_build_plans.return_value)
-        mock_dedup_cls.assert_called_once_with(ttl_sec=3600.0)
+        mock_memory_cls.assert_called_once_with(data_directory() / "ingest.db")
 
     def test_build_app_forwards_cfg_to_observer(self) -> None:
         cfg = _make_runtime_config(
             directories={"x": Path("/dir-x")},
             ingest_poll_interval_sec=2.5,
             allowed_image_exts=[".png"],
-            readiness_max_wait_sec=99.0,
             readiness_stable_window_sec=7.0,
         )
 
@@ -112,7 +111,7 @@ class TestBuildApp:
             patch.object(main_mod, "load_routes_toml"),
             patch.object(main_mod, "build_dispatch_plans"),
             patch.object(main_mod, "Dispatcher"),
-            patch.object(main_mod, "DedupCache") as mock_dedup_cls,
+            patch.object(main_mod, "IngestMemory") as mock_memory_cls,
             patch.object(main_mod, "KafkaDirectoryObserver") as mock_observer_cls,
             patch.object(main_mod, "KafkaWorkerPool"),
         ):
@@ -121,10 +120,9 @@ class TestBuildApp:
         mock_observer_cls.assert_called_once_with(
             directories={"x": Path("/dir-x")},
             producer=mock_producer_cls.return_value,
-            dedup=mock_dedup_cls.return_value,
+            memory=mock_memory_cls.return_value,
             poll_interval_sec=2.5,
             allowed_exts={".png"},
-            max_wait_sec=99.0,
             stable_window_sec=7.0,
         )
 
@@ -145,7 +143,7 @@ class TestBuildApp:
             patch.object(main_mod, "load_routes_toml"),
             patch.object(main_mod, "build_dispatch_plans"),
             patch.object(main_mod, "Dispatcher") as mock_dispatcher_cls,
-            patch.object(main_mod, "DedupCache"),
+            patch.object(main_mod, "IngestMemory"),
             patch.object(main_mod, "KafkaDirectoryObserver"),
             patch.object(main_mod, "KafkaWorkerPool") as mock_pool_cls,
         ):
@@ -178,7 +176,7 @@ class TestBuildApp:
             ),
             patch.object(main_mod, "build_dispatch_plans"),
             patch.object(main_mod, "Dispatcher"),
-            patch.object(main_mod, "DedupCache"),
+            patch.object(main_mod, "IngestMemory"),
             patch.object(main_mod, "KafkaDirectoryObserver"),
             patch.object(main_mod, "KafkaWorkerPool"),
             pytest.raises(main_mod.RoutesConfigError),
@@ -231,6 +229,7 @@ class TestRun:
         mock_observer.start.assert_called_once()
         mock_observer.stop.assert_called_once()
         mock_worker_pool.stop.assert_called_once()
+        mock_observer.join.assert_called_once()
         mock_producer.close.assert_called_once()
 
         # Metrics updates: PIPELINE_UP set to 1 then 0

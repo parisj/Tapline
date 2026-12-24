@@ -20,8 +20,9 @@ from src.clients.fetch import ClientFetcher
 from src.config.loader import RuntimeConfig, load_runtime_config
 from src.dispatch.dispatcher import Dispatcher
 from src.dispatch.routes import RoutesConfigError, build_dispatch_plans, load_routes_toml
-from src.ingest.dedup import DedupCache
 from src.ingest.kafka_observer import KafkaDirectoryObserver
+from src.ingest.memory import FILE as MEMORY_FILE
+from src.ingest.memory import IngestMemory
 from src.observability.config import ObservabilityConfig, load_observability_config
 from src.observability.metrics import (
     PIPELINE_UP,
@@ -40,6 +41,9 @@ from src.utils.logging import configure_logging, get_logger
 from src.workers.kafka_pool import KafkaWorkerPool
 
 logger = get_logger("pipeline.app.main")
+
+# How long a stop waits for the search for files, so that it can remember what it has published
+_OBSERVER_STOP_TIMEOUT_SEC = 6.0
 
 # Version
 __version__ = "0.1.0"
@@ -69,15 +73,12 @@ def build_app(
     plans = build_dispatch_plans(loaded_routes, registry=registry)
     dispatcher = Dispatcher(routes=plans)
 
-    dedup = DedupCache(ttl_sec=3600.0)
-
     observer = KafkaDirectoryObserver(
         directories=cfg.directories,
         producer=producer,
-        dedup=dedup,
+        memory=IngestMemory(data_directory() / MEMORY_FILE),
         poll_interval_sec=cfg.ingest_poll_interval_sec,
         allowed_exts=set(cfg.allowed_image_exts),
-        max_wait_sec=cfg.readiness_max_wait_sec,
         stable_window_sec=cfg.readiness_stable_window_sec,
     )
 
@@ -148,6 +149,8 @@ def run(cfg: RuntimeConfig, obs_config: ObservabilityConfig) -> None:
         fetcher.stop()
         observer.stop()
         worker_pool.stop()
+        if not observer.join(_OBSERVER_STOP_TIMEOUT_SEC):
+            logger.warning("The search for files did not stop in time; its last files are published again")
         producer.close()
 
     # A worker can also die while it finishes its last task

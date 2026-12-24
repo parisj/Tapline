@@ -17,9 +17,10 @@ its own.
 
 0. A file on another device is copied into a folder of its own first (`src/clients`), over SSH, once it stands still. The
    steps after that do not know about it.
-1. **Ingest** (`src/ingest`) finds a file in a watched directory and waits until it has stopped growing. A file with
-   the same path, size and date as one seen in the last hour is skipped. One that cannot be read, or whose task
-   Kafka does not confirm, is tried again.
+1. **Ingest** (`src/ingest`) finds a file in a watched directory and uses it once it did not change between two looks.
+   The same content is processed once per directory, whatever its name or date. This is remembered in
+   `data/ingest.db` as soon as Kafka has confirmed the task, so a restart does not begin from the start. A file that
+   cannot be read, or whose task Kafka does not confirm, is tried again.
 2. It publishes `TASK_CREATED` to Kafka. `src/config/routes.toml` says which processor and which settings belong to the
    directory.
 3. A **worker** (`src/workers`) takes the task, reads the file and runs the processor.

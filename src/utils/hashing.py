@@ -13,7 +13,7 @@ def compute_fingerprint(path: Path) -> str:
     Uses path + size + mtime_ns.
     """
     st = path.stat()
-    payload = f"{path.resolve()}|{st.st_size}|{int(st.st_mtime_ns)}".encode()
+    payload = f"{path.resolve()}|{st.st_size}|{int(st.st_mtime_ns)}".encode("utf-8", "surrogateescape")
     return hashlib.sha256(payload).hexdigest()
 
 
