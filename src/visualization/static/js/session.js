@@ -11,7 +11,7 @@ export const announceChange = () => dispatchEvent(new Event(CHANGED));
 /** In this order each may do what the ones before it may. */
 export const ROLES = { viewer: "Viewer", editor: "Editor", developer: "Developer", admin: "Administrator" };
 export const MAY = {
-  viewer: "Read who changed what",
+  viewer: "Look at everything, and read who changed what",
   editor: "Change settings and try them",
   developer: "Write processors and add folders",
   admin: "Manage users and see who signed in",

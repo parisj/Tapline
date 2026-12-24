@@ -20,6 +20,7 @@ prometheus-client = ">=0.19"
 flask = ">=3.0"
 flask-cors = ">=4.0"
 requests = ">=2.31"
+waitress = ">=3.0.2"
 
 # Performance (stdlib json fallback)
 orjson = ">=3.9"

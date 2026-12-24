@@ -5,7 +5,7 @@ import { h } from "../dom.js";
 import { choose, field, form } from "../forms.js";
 import { moment } from "../format.js";
 import { copyable, heading, loading, notice, part, table } from "../parts.js";
-import { MAY, ROLES, announceChange, currentUser, denied, includes } from "../session.js";
+import { MAY, ROLES, announceChange, denied, includes, session } from "../session.js";
 
 const OPTIONS = Object.entries(ROLES);
 
@@ -17,11 +17,13 @@ addEventListener("hashchange", () => (issued = problem = null));
 export const title = () => "Users";
 
 export function load() {
-  const user = currentUser();
-  return { user, users: user.then((found) => (includes(found, "admin") ? get("users") : null)) };
+  const current = session();
+  const user = current.then(({ data }) => data?.user ?? null);
+  const isClosed = current.then(({ data }) => data?.needs_sign_in ?? null);
+  return { user, isClosed, users: user.then((found) => (includes(found, "admin") ? get("users") : null)) };
 }
 
-export function render({ user, users: result }) {
+export function render({ user, isClosed, users: result }) {
   const head = heading("Users");
   if (user === undefined) return [head, loading()];
   if (!includes(user, "admin")) return [head, denied(user, "admin", "manage users")];
@@ -33,7 +35,7 @@ export function render({ user, users: result }) {
     problem && h("p", { class: "notice danger", role: "alert" }, problem),
     part("People", h("p", null, "A role counts at once. Nobody is deleted, because the log names them. Switch them off instead."), userTable(result.data.users, user)),
     part("Add someone", h("p", null, "They get a first password from you, and choose their own when they sign in."), add()),
-    part("Roles", h("p", null, "Everybody can look at the dashboard, also without signing in."), roles()),
+    part("Roles", h("p", null, isClosed ? "Only who is signed in can look at the dashboard." : "Everybody can look at the dashboard, also without signing in."), roles()),
   ];
 }
 

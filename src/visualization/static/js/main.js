@@ -1,10 +1,10 @@
 /** Shows the page the address names, and keeps it current. */
 
-import { failure, get } from "./api.js";
+import { failure, get, whenRefused } from "./api.js";
 import { h } from "./dom.js";
 import { breakable, refreshTimes } from "./parts.js";
 import { address, parse } from "./router.js";
-import { CHANGED, ROLES, currentUser, includes } from "./session.js";
+import { CHANGED, ROLES, includes, session } from "./session.js";
 import * as account from "./views/account.js";
 import * as log from "./views/log.js";
 import * as metrics from "./views/metrics.js";
@@ -35,11 +35,15 @@ const menu = document.getElementById("menu");
 let visit = { page: null, params: {} };
 let choosingSince = null;
 let names = [];
+/** The server shows nothing before the reader has signed in, or has chosen a password of their own. */
+let mustSignIn = false;
 
 function open() {
-  const { hash } = location;
-  const { page, params } = parse(hash);
-  visit = { page, params, parts: {}, drawn: null, isNewPage: visit.page !== null && visit.page !== page };
+  if (mustSignIn && parse(location.hash).page !== "account") {
+    history.replaceState(null, "", address("account", { next: location.hash })); // The sign-in leads back here.
+  }
+  const { page, params } = parse(location.hash);
+  visit = { hash: location.hash, page, params, parts: {}, drawn: null, isNewPage: visit.page !== null && visit.page !== page };
   markPlace();
   document.title = `${VIEWS[page].title(params)} · Tapline`;
   load(visit);
@@ -146,11 +150,34 @@ async function showHealth() {
   if (health.textContent !== text) health.textContent = text;
 }
 
-async function showUser() {
-  const user = await currentUser();
+let turns = 0;
+let newest = null;
+
+function showUser() {
+  turns += 1;
+  newest = askWho(turns);
+  return newest;
+}
+
+async function askWho(turn) {
+  const { data } = await session();
+  if (turn !== turns) return newest; // Someone may have signed in since. Whoever waits gets the newest answer.
+  const user = data?.user ?? null;
+  if (data) mustSignIn = data.needs_sign_in && (!user || user.must_change_password);
   accountLink.replaceChildren(...(user ? [h("span", null, user.name), h("span", { class: "muted" }, ROLES[user.role])] : ["Sign in"]));
   accountLink.title = user ? "Your account" : "";
   for (const item of document.querySelectorAll("[data-for]")) item.hidden = !includes(user, item.dataset.for);
+  // What was typed into a form must stay, also when the session has ended. Saving says so.
+  const isTyping = visit.drawn !== null && main.querySelector("form");
+  if (mustSignIn && visit.page !== null && visit.page !== "account" && !isTyping) open();
+  return undefined;
+}
+
+/** What stands around every page. */
+function showSurroundings() {
+  if (mustSignIn) return;
+  showHealth();
+  loadProcessors();
 }
 
 function summarize(services) {
@@ -164,9 +191,7 @@ function summarize(services) {
 
 function refresh() {
   if (document.visibilityState !== "visible") return;
-  showHealth();
-  showUser();
-  loadProcessors();
+  showUser().then(showSurroundings);
   // Replacing an open list of options would close it under the reader's hand.
   const isChoosing = choosingSince !== null && Date.now() - choosingSince < CHOOSING_MS;
   // What was typed into a form must stay.
@@ -201,18 +226,22 @@ const showMenu = (isOpen) => menu.setAttribute("aria-expanded", String(isOpen));
 menu.addEventListener("click", () => showMenu(menu.getAttribute("aria-expanded") !== "true"));
 addEventListener("keydown", ({ key }) => key === "Escape" && showMenu(false));
 
-addEventListener("hashchange", () => {
+addEventListener("hashchange", async () => {
   showMenu(false);
+  if (mustSignIn) await showUser(); // They may have done it just now.
   open();
 });
 addEventListener(CHANGED, () => {
-  showUser();
+  showUser().then(showSurroundings);
+  if (location.hash !== visit.hash) return; // The reader is on the way to another page, which loads itself.
   visit.drawn = ""; // Draw again even when the answers are the same.
   load(visit);
 });
 setInterval(refresh, REFRESH_MS);
 
+let asking = null;
+whenRefused(() => (asking ??= showUser().finally(() => (asking = null)))); // Many parts of a page are refused at once.
+
+await showUser(); // First, so that a stranger sees the sign-in and not a page full of refusals.
 open();
-showHealth();
-showUser();
-loadProcessors();
+showSurroundings();

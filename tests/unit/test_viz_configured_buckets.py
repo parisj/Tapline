@@ -9,6 +9,7 @@ import pytest
 
 from src.visualization.api_server import app
 from src.visualization.discovery import DiscoveryService
+from src.visualization.reading import SIGN_IN_KEY
 from src.visualization.routes import artifacts, audit, metrics
 from src.visualization.services import ArtifactComputer
 from src.visualization.viewers import get_default_viewer_registry
@@ -19,7 +20,8 @@ METRIC = {"processor_name": "p", "processor_version": "1", "metric_name": "m", "
 
 
 @pytest.fixture
-def client():
+def client(monkeypatch):
+    monkeypatch.setitem(app.extensions, SIGN_IN_KEY, value=False)
     storage = DemoStorage(reachable=True)
     storage.buckets = NAMES
     storage.put("prod-artifacts", "ab/r", b"{}", "application/json", 0, task_id="t1", name="r.json")

@@ -32,11 +32,13 @@ from src.setup.edit import Change
 from src.setup.review import fingerprint
 from src.visualization import api_server
 from src.visualization.discovery import DiscoveryService
+from src.visualization.reading import SIGN_IN_KEY
 from src.visualization.routes.access import ACCESS_KEY, open_access
 from src.visualization.routes.artifacts import init_blueprint as init_artifacts_bp
 from src.visualization.routes.audit import init_blueprint as init_audit_bp
 from src.visualization.routes.metrics import init_blueprint as init_metrics_bp
 from src.visualization.routes.pipeline import EXTENSION_KEY, PipelineServices
+from src.visualization.server import serve
 from src.visualization.services import ArtifactComputer
 from src.visualization.services.pipeline_stats import PipelineStats
 from src.visualization.services.prometheus_service import PrometheusQueryResult
@@ -289,6 +291,7 @@ def create_demo(state: str) -> Flask:
     ]
     prometheus: Any = DemoPrometheus(state, fingerprint(config))
     api_server.app.extensions[ACCESS_KEY] = open_access(place / "data/dashboard.db", config, allow_clients=False)
+    api_server.app.extensions[SIGN_IN_KEY] = False  # On purpose, for every address: there is nothing real to see.
     api_server.app.extensions[EXTENSION_KEY] = PipelineServices(
         stats=PipelineStats(prometheus),
         status=StatusService(checks),
@@ -305,8 +308,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--port", type=int, default=api_server.PORT)
     args = parser.parse_args(argv)
     app = create_demo(args.state)
-    print(f"Sign in as viewer, editor or admin with the password {PASSWORD}")  # noqa: T201
-    app.run(host=args.host, port=args.port)
+    print(f"The demo: http://{args.host}:{args.port}", flush=True)  # noqa: T201
+    print(f"Sign in as viewer, editor or admin with the password {PASSWORD}", flush=True)  # noqa: T201
+    serve(app, args.host, args.port)
 
 
 if __name__ == "__main__":

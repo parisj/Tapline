@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { artifactPath, failure, get } from "../../src/visualization/static/js/api.js";
+import { artifactPath, failure, get, whenRefused } from "../../src/visualization/static/js/api.js";
 
 const answer = (status, body) => async () => new Response(JSON.stringify(body), { status });
 
@@ -22,6 +22,17 @@ test("a failure keeps its status, and the reason follows from it", async () => {
     "The tasks are unknown: the answer takes too long.",
     "The tasks are unknown: too many requests, try again in a moment.",
   ]);
+});
+
+test("only a missing sign-in asks for one", async () => {
+  let times = 0;
+  whenRefused(() => (times += 1));
+  for (const status of [403, 500, 401]) {
+    globalThis.fetch = answer(status, {});
+    await get("tasks");
+  }
+  assert.equal(times, 1);
+  assert.equal(failure({ status: 401 }, "The tasks are"), "The tasks are unknown: you are not signed in any more.");
 });
 
 test("an answer is parsed, and empty parameters are left out", async () => {

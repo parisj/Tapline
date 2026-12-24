@@ -83,7 +83,7 @@ without it.
 
 ## Dashboard
 
-A Flask application with a JSON interface and a page of plain ES modules, without a build step. Figures about tasks
+A Flask application on the server waitress, with a JSON interface and a page of plain ES modules, without a build step. Figures about tasks
 come from Prometheus, stored results from MinIO. A value that cannot be read is `null` in the interface and a dash on
 the page. The page loads nothing from other servers and allows no inline script.
 
@@ -102,7 +102,7 @@ the page. The page loads nothing from other servers and allows no inline script.
 | `GET /api/metrics?time_range=60` | Metrics with their summary, for the last minutes |
 | `GET /api/metrics/<name>/data` | Values, distribution and statistics of one metric |
 | `GET /api/buckets`, `GET /api/audit/verify` | Size of the storage, check of the event history |
-| `GET`, `POST`, `DELETE /api/session` | Who is signed in; sign in; sign out |
+| `GET`, `POST`, `DELETE /api/session` | Who is signed in, and whether looking needs it; sign in; sign out |
 | `POST /api/session/password` | Change the own password |
 | `POST /api/settings` | Change settings (`editor`) |
 | `POST /api/trial` | Compare other settings on the newest files (`editor`) |
@@ -114,6 +114,10 @@ the page. The page loads nothing from other servers and allows no inline script.
 | `GET /api/log` | The log (`viewer`; users and sign-ins for `admin`) |
 | `GET`, `POST /api/users`, `PATCH /api/users/<name>`, `POST /api/users/<name>/password` | Manage users (`admin`) |
 | `GET /api/health` | Whether the server itself runs |
+
+When looking needs a user, every request without a session is refused before it reaches its endpoint
+(`refuse_strangers` in `src/visualization/routes/access.py`). The few exceptions are listed there, so a new endpoint is
+protected from the start.
 
 The setup is read from the files for every request (`src/setup/review.py`). At its start the pipeline publishes a
 fingerprint of its settings as the metric `tapline_config_info`; the dashboard compares it with the files.

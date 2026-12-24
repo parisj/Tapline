@@ -68,11 +68,21 @@ anew, remove the client and add it again. The own key of Tapline is in `data/ssh
 
 ## Users
 
-Looking at the dashboard needs no user. Changing something does.
+Changing something needs a user. Looking needs one as soon as others can reach the dashboard: when `DASHBOARD_HOST` is
+not this machine, or when it is behind a proxy. `[access] reading` in `src/config/dashboard.toml` decides it:
+
+| `reading` | Who may look |
+|---|---|
+| `"auto"` | Everybody while the dashboard listens only on this machine, otherwise only who is signed in. The default |
+| `"open"` | Everybody who reaches the dashboard |
+| `"signed_in"` | Only who is signed in, also on this machine |
+
+Without a session the server then answers nothing but the empty page, the sign-in and `/api/health`. The role `viewer` is
+enough to look. Access keys for Claude work as before. Restart the dashboard after a change.
 
 | Role | May |
 |---|---|
-| `viewer` | Read who changed which setting |
+| `viewer` | Look at everything, and read who changed which setting |
 | `editor` | Also change settings, and try them on files |
 | `developer` | Also add folders and clients, read code, and write processors by way of Claude. Code needs `DASHBOARD_ALLOW_CODE` too |
 | `admin` | Also manage users, and read who signed in and who changed users |
@@ -159,9 +169,9 @@ Addresses and secrets come from the environment or from `.env`, everything else 
 | `KAFKA_BOOTSTRAP_SERVERS` | Address of Kafka |
 | `KAFKA_SASL_USERNAME`, `KAFKA_SASL_PASSWORD` | Sign-in to Kafka. Set `protocol` and `sasl_mechanism` in `kafka.toml` |
 | `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY` | Address and keys of the storage. The keys are required |
-| `DASHBOARD_HOST` | Address the dashboard listens on. Default `127.0.0.1` |
+| `DASHBOARD_HOST` | Address the dashboard listens on. Default `127.0.0.1`. With another one, looking needs a user |
 | `DASHBOARD_ALLOW_CODE` | `true` lets developers write processors through Claude. Default off |
-| `DASHBOARD_BEHIND_PROXY` | `true` when exactly one proxy is in front of the dashboard, so that its headers `X-Forwarded-For` and `X-Forwarded-Proto` are believed |
+| `DASHBOARD_BEHIND_PROXY` | `true` when exactly one proxy is in front of the dashboard, so that its headers `X-Forwarded-For` and `X-Forwarded-Proto` are believed. Looking then needs a user |
 | `TAPLINE_DATA_DIR` | Where users, sessions and the log are kept. Default `data` |
 | `PROMETHEUS_URL` | Address of Prometheus, for the dashboard. Default `http://localhost:9091` |
 | `LOG_LEVEL`, `LOG_FILE` | How much is logged, and to which file |
@@ -180,7 +190,8 @@ Addresses and secrets come from the environment or from `.env`, everything else 
 | | `[buckets]` | Names of the buckets |
 | `flink.toml` | `[windows] tumbling_size_sec` | Length of a window |
 | `observability.toml` | `[metrics] port`, `[tracing]`, `[logging]` | Metrics, traces and logs |
-| `dashboard.toml` | `[links]` | Links from the System page to other tools |
+| `dashboard.toml` | `[access] reading` | Who may look: `auto`, `open` or `signed_in`. See [Users](#users) |
+| | `[links]` | Links from the System page to other tools |
 
 These settings can be found in the files and are **not applied yet**: retention and maximum object size in
 `minio.toml`, partitions and schema registry in `kafka.toml`, `queue_maxsize` and `[evaluation]` in `pipeline.toml`,
@@ -188,14 +199,17 @@ and most of `flink.toml` without Flink.
 
 ## Security
 
-- **Looking needs no sign-in.** Whoever reaches the dashboard can see results, settings, folders and addresses, but no
-  passwords. It serves the local machine unless `DASHBOARD_HOST` says otherwise.
+- **On this machine looking needs no sign-in**, so everybody who can use the machine sees results, settings, folders and
+  addresses, but no passwords. Say `reading = "signed_in"` if they should not. On another address, or behind a proxy that
+  is announced with `DASHBOARD_BEHIND_PROXY`, a sign-in is needed. **Do not put a proxy in front without that variable**:
+  the dashboard cannot notice it, and would be open to everybody. With `reading = "open"` it is open on purpose.
 - **Use HTTPS when others use it.** The dashboard speaks HTTP, and passwords would cross the network readable. Put a proxy
   with HTTPS in front of it, set `DASHBOARD_BEHIND_PROXY=true`, and set `DASHBOARD_HOST` to an address only the proxy
   reaches. Without that variable all users seem to have the address of the proxy, and one of them can block the others by
   guessing passwords. Without a proxy leave it out: then anybody could make up an address.
 - **Code from the dashboard is off** unless `DASHBOARD_ALLOW_CODE` says otherwise. See [Claude](#claude).
-- It runs on the server built into Flask, which is meant for a few users.
+- It runs on the server waitress, with 32 requests at the same time. When it is stopped, running requests have 5 seconds
+  to finish.
 - Use TLS and SASL for Kafka and HTTPS for MinIO outside of a trusted network. Whoever can write to the task topic can
   make a worker read any file it has access to.
 - The metrics on ports 8000 and 8001 are open to the network.
