@@ -1,12 +1,48 @@
 /** The building blocks shared by the pages. */
 
-import { h } from "./dom.js";
+import { h, svg } from "./dom.js";
 import { ago } from "./format.js";
 import { address } from "./router.js";
 
 /** The bar at the top of a page: where the reader is, and what applies to the whole page. */
-export const heading = (title, controls, parent) =>
-  h("div", { class: "head" }, parent && [parent, h("span", { class: "muted", "aria-hidden": "true" }, "/")], h("h1", { tabindex: "-1" }, title), controls);
+export const heading = (title, controls, parent, tabs) =>
+  h(
+    "div",
+    { class: `head ${tabs ? "has-tabs" : ""}` },
+    h("div", { class: "head-row" }, parent && [parent, h("span", { class: "muted", "aria-hidden": "true" }, "/")], h("h1", { tabindex: "-1" }, title), controls),
+    tabs,
+  );
+
+/** The parts of a page that is too much for one: [[value, text], ...] */
+export const tabs = (label, options, chosen, hrefOf) =>
+  h("nav", { class: "tabs", "aria-label": label }, options.map(([value, text]) => h("a", { href: hrefOf(value), "aria-current": value === chosen && "true" }, text)));
+
+/** One subject of a page: on the left what it is and what can be done, on the right the content. */
+export const part = (title, about, ...content) =>
+  h("section", { class: "part", "aria-label": title }, h("div", { class: "about" }, h("h2", null, title), about), h("div", { class: "content" }, content));
+
+/** A text to take along. Without HTTPS a browser does not let a page copy, so the text is selected instead. */
+export function copyable(text, label = "Copy") {
+  const code = h("code", { class: "command" }, text);
+  const button = h(
+    "button",
+    {
+      class: "button",
+      type: "button",
+      onclick: async () => {
+        try {
+          await navigator.clipboard.writeText(text);
+          button.textContent = "Copied";
+        } catch {
+          getSelection().selectAllChildren(code);
+          button.textContent = "Selected";
+        }
+      },
+    },
+    label,
+  );
+  return h("div", { class: "copyable" }, code, button);
+}
 
 export const notice = (text) => h("p", { class: "notice", role: "status" }, text);
 
@@ -70,7 +106,10 @@ export const figures = (items) =>
   );
 
 /** columns: [{ name, cell(row), num?, wide? }]. A wide column is left out on narrow screens. */
-export function table(label, columns, rows, look = "") {
+export const table = (label, columns, rows, look = "") => grouped(label, columns, [{ rows }], look);
+
+/** The same with a title above each group of rows: [{ title?, rows }] */
+export function grouped(label, columns, groups, look = "") {
   const style = ({ num, wide, style: own }) => [num && "num", wide && "wide", own].filter(Boolean).join(" ") || null;
   return h(
     "div",
@@ -79,10 +118,20 @@ export function table(label, columns, rows, look = "") {
       "table",
       null,
       h("thead", null, h("tr", null, columns.map((column) => h("th", { scope: "col", class: style(column) }, column.name)))),
-      h("tbody", null, rows.map((row) => h("tr", null, columns.map((column) => h("td", { class: style(column) }, column.cell(row)))))),
+      groups.map(({ title, rows }) =>
+        h(
+          "tbody",
+          null,
+          title && h("tr", { class: "group" }, h("th", { colspan: columns.length, scope: "rowgroup" }, title)),
+          rows.map((row) => h("tr", null, columns.map((column) => h("td", { class: style(column) }, column.cell(row))))),
+        ),
+      ),
     ),
   );
 }
+
+/** Stands where there is no picture. */
+export const documentIcon = () => svg("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, svg("path", { d: "M6.5 3.5h7l4 4v13h-11zM13.5 3.5v4h4M9 11.5h6M9 14.5h6M9 17.500h4" }));
 
 export const INCOMPLETE = "The storage holds more files than are read here, so something is missing.";
 

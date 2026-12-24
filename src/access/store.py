@@ -18,14 +18,14 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 FILE = "dashboard.db"
-_VERSION = 1
+_VERSION = 2
 _WAIT_SECONDS = 10.0
 
 _SCHEMA = """
 CREATE TABLE users (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL UNIQUE COLLATE NOCASE,
-    role TEXT NOT NULL CHECK (role IN ('viewer', 'editor', 'admin')),
+    role TEXT NOT NULL CHECK (role IN ('viewer', 'editor', 'developer', 'admin')),
     password_hash TEXT NOT NULL,
     must_change_password INTEGER NOT NULL,
     is_active INTEGER NOT NULL DEFAULT 1,
@@ -38,17 +38,29 @@ CREATE TABLE sessions (
     created_at REAL NOT NULL,
     used_at REAL NOT NULL
 );
+CREATE TABLE keys (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    key_hash TEXT NOT NULL UNIQUE,
+    user_id INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    role TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    ends_at REAL NOT NULL,
+    used_at REAL
+);
 CREATE TABLE log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     at REAL NOT NULL,
     kind TEXT NOT NULL,
     action TEXT NOT NULL,
     actor TEXT NOT NULL,
+    via TEXT,
     subject TEXT,
     place TEXT,
     before TEXT,
     after TEXT,
     reason TEXT,
+    detail TEXT,
     address TEXT
 );
 CREATE TRIGGER log_is_not_changed BEFORE UPDATE ON log BEGIN SELECT RAISE(ABORT, 'The log is final'); END;
@@ -71,9 +83,14 @@ class Connection(sqlite3.Connection):
         self.messages: list[tuple[Any, ...]] = []
 
 
+def data_directory() -> Path:
+    """Return where Tapline keeps what must not be lost: in TAPLINE_DATA_DIR, otherwise in ``data``."""
+    return Path(os.getenv("TAPLINE_DATA_DIR") or "data")
+
+
 def default_path() -> Path:
-    """Return where the database is: in the directory TAPLINE_DATA_DIR, otherwise in ``data``."""
-    return Path(os.getenv("TAPLINE_DATA_DIR") or "data") / FILE
+    """Return where the database is."""
+    return data_directory() / FILE
 
 
 class Store:

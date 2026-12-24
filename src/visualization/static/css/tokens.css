@@ -13,6 +13,8 @@
   --muted: #666661;
   --accent: #2c55b0;
   --data: #4b78d0;
+  --art: #f4f4f1;
+  --art-line: #e2e2dc;
   --good: #17704a;
   --warning: #8f5f00;
   --danger: #bf2f1a;
@@ -45,6 +47,8 @@
     --muted: #a1a19a;
     --accent: #9db8f5;
     --data: #5f8be0;
+    --art: #1c1c1a;
+    --art-line: #292927;
     --good: #4cc38a;
     --warning: #e2ad4a;
     --danger: #ff8f78;

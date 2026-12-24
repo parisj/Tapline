@@ -16,8 +16,8 @@ from src.visualization.services.setup_service import SetupService
 
 @pytest.fixture
 def root(tmp_path: Path) -> Path:
-    shutil.copytree("src/config", tmp_path / "config", ignore=shutil.ignore_patterns("*.py", "__pycache__"))
-    return tmp_path / "config"
+    shutil.copytree("src/config", tmp_path / "src/config", ignore=shutil.ignore_patterns("*.py", "__pycache__"))
+    return tmp_path / "src/config"
 
 
 def prometheus(*fingerprints: str, answers: bool = True) -> MagicMock:

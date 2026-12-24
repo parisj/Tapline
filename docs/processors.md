@@ -48,6 +48,11 @@ pixi run watch-folder input/line2 --processor blob_detection
 
 The folder gets a copy of the settings, so both can be changed on their own. Each has its own instance of the processor.
 
+## Try it
+
+Signed in as editor, *Settings*, *Edit*, *Try it* compares other settings on the newest files of the folder. Claude can do
+the same with new code before it is saved: see [Operations](operations.md#claude).
+
 ## Settings
 
 ```python
@@ -66,7 +71,7 @@ The declaration is used everywhere: the dashboard shows it and lets editors chan
 start when a file contains a name that does not exist, a wrong type or a value outside of the limits. A processor that
 declares nothing gets its file as it is, and nothing is checked.
 
-Settings are read when the pipeline starts. The page of the processor and the *Setup* page say when a file was changed
+Settings are read when the pipeline starts. The page of the processor and the page *Pipeline* say when a file was changed
 since.
 
 ## Measurements

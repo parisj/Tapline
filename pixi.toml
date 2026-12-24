@@ -72,6 +72,7 @@ demo = "python -m tools.demo"
 check-setup = "python -m src.setup check"
 new-processor = "python -m src.setup new"
 watch-folder = "python -m src.setup watch"
+add-client = "python -m src.setup client"
 user = "python -m src.access"
 
 [feature.ui]

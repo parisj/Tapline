@@ -3,7 +3,7 @@
 import { failure, get } from "../api.js";
 import { h } from "../dom.js";
 import { bytes, count } from "../format.js";
-import { block, heading, loading, notice, table } from "../parts.js";
+import { heading, loading, notice, part, table } from "../parts.js";
 
 const STATES = { up: ["Up", null], down: ["Down", "danger"], unknown: ["Unknown", "warning"] };
 const AUDIT = {
@@ -25,14 +25,14 @@ export const render = ({ status, buckets, audit }) => [
     rows.some(({ object_count }) => object_count === null) && notice("The storage does not answer, so its size is unknown."),
     storageTable(rows),
   ]),
-  section("Audit log", audit, "The event history is", (result) =>
-    h("p", { class: result.status === "invalid" ? "danger" : "muted" }, AUDIT[result.status]),
+  section("Event history", audit, "The event history is", (result) =>
+    h("p", { class: result.status === "invalid" ? "danger" : null }, AUDIT[result.status]),
   ),
 ];
 
 function section(name, result, subject, show) {
   const content = !result ? loading() : result.ok ? show(result.data) : notice(failure(result, subject));
-  return block(name, content);
+  return part(name, null, content);
 }
 
 const serviceTable = (rows) =>

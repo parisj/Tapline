@@ -34,6 +34,10 @@ _CHECKS_AT_ONCE = 3  # each needs 32 MB
 _CHECK_WAIT_SECONDS = 5
 _WAITING_OF_ADDRESS = 4
 _ATTEMPTS_SECONDS = 15 * 60
+KEY_PREFIX = "tapline_"  # so that a scanner for secrets recognises one that ends up in a file
+KEY_DAYS = (30, 90, 365)
+_KEY_NAME = 40
+_KEYS = 20
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@+-]{0,59}")
 COMMAND_LINE = "command line"
 _RESERVED = {"unknown"}  # how the log names someone who did not sign in
@@ -44,7 +48,8 @@ class Role(StrEnum):
     """What someone may do. Each role may do everything the ones before it may."""
 
     VIEWER = "viewer"  # read the log of the settings
-    EDITOR = "editor"  # change settings
+    EDITOR = "editor"  # change settings and try them
+    DEVELOPER = "developer"  # write the code of processors, which means to run code on the machine
     ADMIN = "admin"  # manage users
 
     def includes(self, other: Role) -> bool:
@@ -63,6 +68,36 @@ class User:
     must_change_password: bool
     created_at: float
     signed_in_at: float | None
+
+
+@dataclass(frozen=True)
+class Key:
+    """An access key as its owner may see it, without the key itself."""
+
+    id: int
+    name: str
+    role: Role
+    created_at: float
+    ends_at: float
+    used_at: float | None
+
+
+@dataclass(frozen=True)
+class Caller:
+    """Who wants to change something, and in what way they came: with a session, a key or the command line."""
+
+    name: str
+    role: Role
+    via: str | None = None
+    still: Callable[[Connection, Role], None] | None = None
+
+    def permit(self, database: Connection, role: Role) -> None:
+        """Raise when they may not, or no longer. To be asked inside of the transaction that changes something."""
+        if self.still:
+            self.still(database, role)
+        elif not self.role.includes(role):
+            msg = f"{self.name} may not do this"
+            raise RefusedError(msg)
 
 
 class RefusedError(ValueError):
@@ -144,6 +179,97 @@ class Accounts:
             with self._store.write() as database:
                 database.execute("UPDATE sessions SET used_at = ? WHERE token_hash = ?", (now, _hash(token)))
         return _user(row)
+
+    def caller(self, user: User, token: str) -> Caller:
+        """Return the user of a session as someone who can change something."""
+        return Caller(user.name, user.role, still=lambda db, role: self.permit(db, user.name, role, token))
+
+    # Access keys
+
+    def create_key(self, token: str, name: str, role: Role, days: int) -> str:
+        """Return a new access key for the user of this session. It can never do more than the user."""
+        user = self.user_of(token)
+        if user is None or user.must_change_password:
+            msg = "Sign in first"
+            raise RefusedError(msg)
+        if not name.strip() or len(name) > _KEY_NAME:
+            msg = f"A key needs a name with at most {_KEY_NAME} characters"
+            raise RefusedError(msg)
+        if days not in KEY_DAYS:
+            msg = f"A key is valid for {', '.join(map(str, KEY_DAYS))} days"
+            raise RefusedError(msg)
+        key = KEY_PREFIX + secrets.token_urlsafe(32)
+        now = self._now()
+        with self._store.write() as database:
+            self.permit(database, user.name, role, token)  # nobody can give away more than they have
+            row = self._row(database, user.name)
+            [count] = database.execute("SELECT count(*) FROM keys WHERE user_id = ?", (row["id"],)).fetchone()
+            if count >= _KEYS:
+                msg = f"There are {_KEYS} keys already. Remove one first"
+                raise RefusedError(msg)
+            database.execute(
+                "INSERT INTO keys (key_hash, user_id, name, role, created_at, ends_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (_hash(key), row["id"], name.strip(), role.value, now, now + days * 86400),
+            )
+            self._journal.add(database, "user", "key_created", user.name, name.strip(), after=role.value)
+        return key
+
+    def keys(self, name: str) -> list[Key]:
+        """Return the access keys of a user, the newest first."""
+        with self._store.read() as database:
+            rows = database.execute(
+                "SELECT keys.* FROM keys JOIN users ON users.id = user_id WHERE users.name = ? ORDER BY keys.id DESC",
+                (name,),
+            ).fetchall()
+        return [
+            Key(row["id"], row["name"], Role(row["role"]), row["created_at"], row["ends_at"], row["used_at"])
+            for row in rows
+        ]
+
+    def remove_key(self, token: str, key_id: int) -> None:
+        """Remove an access key of the user of this session. It stops working at once."""
+        user = self.user_of(token)
+        if user is None:
+            msg = "Sign in first"
+            raise RefusedError(msg)
+        with self._store.write() as database:
+            self.permit(database, user.name, Role.VIEWER, token)
+            row = database.execute(
+                "SELECT keys.name FROM keys JOIN users ON users.id = user_id WHERE keys.id = ? AND users.name = ?",
+                (key_id, user.name),
+            ).fetchone()
+            if row is None:
+                msg = "There is no such key"
+                raise RefusedError(msg)
+            database.execute("DELETE FROM keys WHERE id = ?", (key_id,))
+            self._journal.add(database, "user", "key_removed", user.name, row["name"])
+
+    def caller_with_key(self, key: str) -> Caller | None:
+        """Return whom an access key belongs to, with the smaller of both roles, or None when it is not valid."""
+        with self._store.read() as database:
+            row = self._key_row(database, key)
+        if row is None:
+            return None
+        if self._now() - (row["used_at"] or 0) > 60:
+            with self._store.write() as database:
+                database.execute("UPDATE keys SET used_at = ? WHERE key_hash = ?", (self._now(), _hash(key)))
+
+        def still(database: Connection, role: Role) -> None:
+            now = self._key_row(database, key)
+            if now is None or not _smaller(now).includes(role):
+                msg = f"This needs the role {role.value}, for the user and for the access key"
+                raise RefusedError(msg)
+
+        return Caller(row["user_name"], _smaller(row), row["name"], still)
+
+    def _key_row(self, database: Connection, key: str) -> sqlite3.Row | None:
+        row: sqlite3.Row | None = database.execute(
+            "SELECT keys.name, keys.role, keys.used_at, users.name AS user_name, users.role AS user_role"
+            " FROM keys JOIN users ON users.id = user_id"
+            " WHERE key_hash = ? AND ends_at > ? AND is_active AND NOT must_change_password",
+            (_hash(key), self._now()),
+        ).fetchone()
+        return row
 
     def sign_out(self, token: str) -> None:
         """End a session."""
@@ -241,12 +367,13 @@ class Accounts:
                 if not active:
                     self._keep_an_admin(database, row)
                     database.execute("DELETE FROM sessions WHERE user_id = ?", (row["id"],))
+                    database.execute("DELETE FROM keys WHERE user_id = ?", (row["id"],))
                 database.execute("UPDATE users SET is_active = ? WHERE id = ?", (active, row["id"]))
                 action = "user_switched_on" if active else "user_switched_off"
                 self._journal.add(database, "user", action, actor, row["name"])
 
     def reset_password(self, name: str, actor: str, session: str | None = None) -> str:
-        """Return a new password for the user, which has to be changed at once, and end all their sessions."""
+        """Return a new password for the user, which has to be changed at once. Their sessions and keys end."""
         new = _made_up()
         hashed = self._hashed(name, new)
         with self._store.write() as database:
@@ -256,6 +383,7 @@ class Accounts:
                 "UPDATE users SET password_hash = ?, must_change_password = 1 WHERE id = ?", (hashed, row["id"])
             )
             database.execute("DELETE FROM sessions WHERE user_id = ?", (row["id"],))
+            database.execute("DELETE FROM keys WHERE user_id = ?", (row["id"],))
             self._journal.add(database, "user", "password_reset", actor, row["name"])
         return new
 
@@ -399,6 +527,11 @@ def _network(address: str) -> str:
     except ValueError:
         return address
     return str(ip_network((ip, 64), strict=False)) if ip.version == 6 else address
+
+
+def _smaller(row: sqlite3.Row) -> Role:
+    key, user = Role(row["role"]), Role(row["user_role"])
+    return key if user.includes(key) else user
 
 
 def _user(row: sqlite3.Row) -> User:

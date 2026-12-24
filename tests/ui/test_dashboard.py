@@ -10,21 +10,35 @@ import pytest
 
 pytest.importorskip("playwright")
 
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Locator, Page, expect
 
 BLOB_COUNT = "#/metrics?metric=blob_count&processor=blob_detection&version=1.0.0"
 UNKNOWN = "\N{EN DASH}"
 TASK = f"#/tasks?task={hashlib.sha256(b'demo 0').hexdigest()}"
 BLOB = "#/processors?processor=blob_detection"
-PAGES = ["#/overview", "#/tasks", TASK, "#/metrics", BLOB_COUNT, "#/processors", BLOB, "#/setup", "#/system"]
+PAGES = [
+    "#/overview",
+    "#/tasks",
+    TASK,
+    "#/metrics",
+    BLOB_COUNT,
+    "#/processors",
+    "#/processors?add=1",
+    BLOB,
+    f"{BLOB}&tab=settings",
+    "#/pipeline",
+    "#/system",
+    "#/account",
+]
 
 
 def test_unreachable_services_show_unknown_figures(open_page) -> None:
     page = open_page("#/overview", state="down")
 
     assert page.locator(".figures dd").all_inner_texts() == [UNKNOWN] * 4
-    expect(page.locator(".folders .when")).to_have_text(["Files over time", *[UNKNOWN] * 5])
-    expect(page.locator(".folders td.latest")).to_have_text(["Unknown"] * 5)
+    expect(page.locator(".lanes .amounts strong")).to_have_text([UNKNOWN] * 5)
+    expect(page.locator(".lanes .activity")).to_have_count(0)
+    expect(page.locator(".lanes td.latest")).to_have_text(["Unknown"] * 5)
     expect(page.get_by_text("Prometheus does not answer")).to_be_visible()
     expect(page.locator("#health")).to_have_text("3 services are down")
 
@@ -42,24 +56,54 @@ def test_no_page_shows_a_figure_it_cannot_know(open_page) -> None:
 
 def test_metric_without_numbers_shows_no_statistics(open_page) -> None:
     page = open_page("#/metrics")
-    row = page.locator("tr").filter(has_text="centroid")
-    assert row.locator("td.num").all_inner_texts() == ["240", UNKNOWN, UNKNOWN, UNKNOWN]
+    panel = page.locator(".panel").filter(has_text="centroid")
+    expect(panel.locator("dt")).to_have_text(["Centre", "Spread"])
+    expect(panel.locator(".dot").first).to_be_visible()
 
-    row.get_by_role("link", name="centroid").click()
+    panel.get_by_role("link", name="centroid").click()
 
     expect(page.locator("h1")).to_have_text("centroid")
     expect(page.locator(".figures dt")).to_have_text(["Values"])
 
 
-def test_a_line_leads_from_the_folder_to_the_processor_and_what_it_did(open_page) -> None:
+def test_a_panel_shows_what_fits_to_the_kind_of_metric(open_page) -> None:
+    page = open_page("#/metrics")
+
+    def panel(name: str) -> Locator:
+        return page.get_by_role("region", name=re.compile(f"^{name} of "))
+
+    expect(panel("blob_count").locator("dt")).to_have_text(["Latest", "Mean", "Lowest", "Highest"])
+    expect(panel("blob_count")).to_contain_text("blob_detection")
+    expect(panel("blob_count").locator(".band")).to_be_visible()
+    expect(panel("in_focus").locator("dd").first).to_contain_text("%")
+    expect(panel("in_focus").locator(".band")).to_have_count(0)
+    expect(panel("shape").locator("dt")).to_have_text(["round", "oval", "open"])
+    expect(panel("shape")).to_contain_text(re.compile(r"\d+(\.\d)? %"))
+
+
+def test_the_course_of_a_metric_can_be_read_with_the_keyboard(open_page) -> None:
+    page = open_page("#/metrics")
+    panel = page.get_by_role("region", name=re.compile("^blob_count of "))
+    panel.locator("[tabindex]").focus()
+    last = panel.locator(".tip").inner_text()
+
+    page.keyboard.press("ArrowLeft")
+
+    assert panel.locator(".tip").inner_text() != last
+    assert re.fullmatch(r"\d\d:\d\d\s+[\d.]+", last), "time and value, and nothing that covers the chart"
+    assert panel.locator(".tip").bounding_box()["height"] < 28
+    expect(panel.locator(".at")).to_be_visible()
+
+
+def test_a_lane_leads_from_the_folder_to_the_processor_and_what_it_did(open_page) -> None:
     page = open_page("#/overview")
-    lines = page.locator(".folders tbody tr")
+    lines = page.locator(".lanes tbody tr")
     expect(lines).to_have_count(5)
     line = lines.filter(has_text="edge_detection")
-    expect(line.locator(".folder")).to_have_text("input/edge_detection")
+    expect(line.locator(".from")).to_have_text("input/edge_detection")
 
     def number(name: str) -> int:
-        return int(re.sub(r"\D", "", line.locator(".num").filter(has_text=name).inner_text().split()[0]))
+        return int(re.sub(r"\D", "", line.locator(".amounts span").filter(has_text=name).inner_text().split()[0]))
 
     drawn = line.locator(".activity title").all_text_contents()
     files = sum(int(re.search(r": (\d+) file", title)[1]) for title in drawn)
@@ -77,9 +121,9 @@ def test_a_line_leads_from_the_folder_to_the_processor_and_what_it_did(open_page
 
 def test_bars_share_one_scale(open_page) -> None:
     page = open_page("#/overview")
-    top = int(re.search(r"highest bar (\d+)", page.locator(".scale").inner_text())[1])
+    top = int(re.search(r"highest (\d+)", page.locator(".lanes thead").inner_text())[1])
 
-    heights = page.locator(".folders tbody tr").evaluate_all(
+    heights = page.locator(".lanes tbody tr").evaluate_all(
         """(rows) => rows.map((row) =>
              Math.max(...[...row.querySelectorAll('.done')].map((bar) => +bar.getAttribute('height'))))""",
     )
@@ -169,8 +213,7 @@ def test_a_focused_link_is_never_hidden_by_the_head(open_page) -> None:
 def test_the_bars_have_a_scale_on_a_phone(open_page) -> None:
     page = open_page("#/overview", width=390)
 
-    expect(page.locator(".scale")).to_be_visible()
-    expect(page.locator(".scale")).to_contain_text("highest bar")
+    expect(page.get_by_text(re.compile(r"Files per minute, highest \d+"))).to_be_visible()
 
 
 def test_failures_nobody_could_count_are_not_shown_as_none(open_page) -> None:
@@ -257,16 +300,23 @@ def test_a_result_can_be_opened_with_the_keyboard(open_page) -> None:
     page.keyboard.press("Tab")
     page.keyboard.press("Enter")
 
-    page.locator(".detail pre").wait_for()
+    page.locator(".detail img").wait_for()
     assert "task=" in page.url
-    page.get_by_role("link", name="overlay.png").focus()
-    page.keyboard.press("Enter")
-    expect(page.locator(".detail img")).to_be_visible()
-    expect(page.locator(":focus")).to_have_text("overlay.png")
+    page.get_by_role("region", name="overlay.png").get_by_role("link").focus()
+    page.keyboard.press("Tab")
+    expect(page.locator(":focus")).to_have_attribute("download", "report.json")
+
+
+def test_a_task_shows_everything_it_produced_at_once(open_page) -> None:
+    page = open_page(TASK)
+
+    expect(page.get_by_role("region", name="overlay.png").locator("img")).to_be_visible()
+    report = page.get_by_role("region", name="report.json")
+    expect(report.locator("div").filter(has_text="blob_count").last.locator("dd")).to_have_text(re.compile(r"\d+"))
 
 
 def test_chart_values_can_be_read_with_the_keyboard(open_page) -> None:
-    page = open_page("#/overview")
+    page = open_page(BLOB)
     page.locator(".chart [tabindex]").focus()
     last = page.locator(".tip").inner_text()
 
@@ -315,7 +365,7 @@ def about(time_of_day: str) -> re.Pattern[str]:
 
 def test_refresh_keeps_the_place_of_the_reader(open_page) -> None:
     clock = Clock()
-    page = open_page("#/overview", prepare=clock.install)
+    page = open_page(BLOB, prepare=clock.install)
     chart = page.locator(".chart [tabindex]")
     page.locator("summary").click()
     chart.focus()
@@ -376,7 +426,7 @@ def test_a_partial_answer_is_marked(open_page) -> None:
         for path in ("**/api/tasks?*", "**/api/metrics?*"):
             answer_with(page, path, lambda body: body.update(complete=False))
 
-    for address in ("#/overview", "#/tasks", "#/metrics"):
+    for address in ("#/tasks", "#/metrics"):
         expect(open_page(address, prepare=prepare).get_by_text("something is missing")).to_be_visible()
 
 
@@ -392,12 +442,8 @@ def test_the_line_breaks_where_nothing_was_recorded(open_page) -> None:
 
     page = open_page("#/overview", prepare=lambda page: answer_with(page, "**/api/overview?*", forget))
 
-    # The chart has no column and a folder has no baseline where nothing was recorded.
-    expect(page.locator(".folders tbody tr").first.locator(".base")).to_have_count(60 - 10)
-    columns = page.locator(".chart .bar").evaluate_all(
-        "(bars) => new Set(bars.map((bar) => bar.getAttribute('x'))).size"
-    )
-    assert columns <= 60 - 10
+    # A lane has no baseline where nothing was recorded.
+    expect(page.locator(".lanes tbody tr").first.locator(".base")).to_have_count(60 - 10)
     expect(page.get_by_text("Some figures could not be read")).to_be_visible()
 
 
@@ -412,19 +458,19 @@ def test_long_names_wrap_on_a_phone(open_page) -> None:
     assert page.evaluate("document.documentElement.scrollWidth") <= 390
 
 
-def test_another_file_opens_at_its_top(open_page) -> None:
+def test_a_long_report_is_summed_up_and_can_be_read_whole(open_page) -> None:
     def lengthen(body: dict) -> None:
         body["data"] = {"lines": list(range(500))}
         body["render_type"] = "json"
 
     page = open_page(TASK, prepare=lambda page: answer_with(page, "**/api/artifacts/view/**", lengthen))
-    page.locator("pre").evaluate("(area) => area.scrollTo(0, 900)")
+    report = page.get_by_role("region", name="report.json")
+    expect(report.locator("dd")).to_have_text("500 entries")
+    expect(report.locator("pre")).to_be_hidden()
 
-    page.get_by_role("link", name="overlay.png").click()
+    report.get_by_text("Show the whole file").click()
 
-    page.wait_for_url("**file=*")
-    expect(page.locator(".choice [aria-current]")).to_have_text("overlay.png")
-    assert page.locator("pre").evaluate("(area) => area.scrollTop") == 0
+    expect(report.locator("pre")).to_contain_text("499")
 
 
 def test_times_stay_current_when_nothing_else_changes(open_page) -> None:
@@ -441,12 +487,12 @@ def test_times_stay_current_when_nothing_else_changes(open_page) -> None:
 
 def test_a_service_that_hangs_does_not_hold_up_the_rest(open_page) -> None:
     page = open_page("#/system")
-    page.route("**/api/tasks*", lambda _route: None)  # never answered
+    page.route("**/api/tasks/latest*", lambda _route: None)  # never answered
 
     page.locator(".pages a").first.click()
 
     expect(page.locator(".figures dd").first).to_have_text(re.compile(r"\d"))
-    expect(page.get_by_role("paragraph").filter(has_text="Loading")).to_be_visible()
+    expect(page.locator(".lanes td.latest")).to_have_text(["Loading"] * 5)
 
 
 def test_going_back_during_a_slow_page_shows_the_first_page_again(open_page) -> None:
@@ -493,21 +539,8 @@ def test_data_has_one_colour_and_failures_another(open_page) -> None:
     assert len(open_page(BLOB).evaluate(COLOURS_OF_DATA)) == 1  # it had no failures
 
 
-def test_the_chart_still_says_what_each_processor_did(open_page) -> None:
-    page = open_page("#/overview")
-    page.locator(".chart [tabindex]").focus()
-
-    tip = page.locator(".tip")
-    totals = []
-    for _ in range(15):
-        totals.append(int(tip.locator(".reading").first.locator("strong").inner_text()))
-        assert totals[-1] == sum(int(text) for text in tip.locator(".reading.part strong").all_inner_texts())
-        page.keyboard.press("ArrowLeft")
-    assert sum(totals) > 0
-
-
 def test_a_processor_shows_its_settings_and_where_they_are(open_page) -> None:
-    page = open_page(BLOB)
+    page = open_page(f"{BLOB}&tab=settings")
 
     setting = page.locator(".settings tr").filter(has_text="detector.min_area")
     expect(setting).to_contain_text("Smallest blob, in square pixels")
@@ -515,32 +548,30 @@ def test_a_processor_shows_its_settings_and_where_they_are(open_page) -> None:
     expect(page.get_by_text("src/config/algorithms/blob_detection.toml")).to_be_visible()
 
     page.get_by_role("link", name="image_quality").click()
+    expect(page.locator("h1")).to_have_text("image_quality")
+    page.get_by_role("link", name="Settings", exact=True).click()
 
     expect(page.locator(".value.is-changed")).to_have_text(["0"])  # min_saturation, 0.1 by default
 
 
 def test_a_processor_without_a_folder_shows_its_defaults(open_page) -> None:
-    page = open_page("#/setup")
-    page.get_by_role("link", name="model_yolo_segmentation").click()
+    page = open_page("#/processors?processor=model_yolo_segmentation&tab=settings")
 
-    expect(page.get_by_text("No folder uses this processor")).to_be_visible()
+    expect(page.get_by_text("No folder uses it", exact=True)).to_be_visible()
     expect(page.locator(".settings")).to_contain_text("model.confidence_threshold")
+    expect(page.locator(".command")).to_contain_text("watch-folder")
 
 
-def test_setup_names_folders_processors_and_commands(open_page) -> None:
-    page = open_page("#/setup")
+def test_the_pipeline_page_names_folders_settings_and_connections(open_page) -> None:
+    page = open_page("#/pipeline")
 
     expect(page.get_by_text("The pipeline runs with these settings.")).to_be_visible()
-    expect(page.get_by_role("region", name="Folders").locator("tbody tr")).to_have_count(5)
-    assert [text.split()[2] for text in page.locator(".command").all_inner_texts()] == [
-        "check-setup",
-        "watch-folder",
-        "new-processor",
-    ]
-    expect(page.get_by_role("region", name="Pipeline and connections")).to_contain_text("broker.bootstrap_servers")
+    expect(page.locator(".scroll[aria-label=Folders] tbody tr")).to_have_count(5)
+    expect(page.locator(".scroll[aria-label=Behaviour]")).to_contain_text("workers.max_workers")
+    expect(page.locator(".scroll[aria-label=Connections]")).to_contain_text("broker.bootstrap_servers")
 
 
-@pytest.mark.parametrize("address", ["#/setup", BLOB])
+@pytest.mark.parametrize("address", ["#/pipeline", f"{BLOB}&tab=settings"])
 def test_a_change_the_pipeline_does_not_use_yet_is_said(open_page, address: str) -> None:
     page = open_page(
         address,
@@ -554,7 +585,7 @@ def test_what_is_wrong_is_shown_with_its_file(open_page) -> None:
     problem = {"file": "routes.toml", "message": "[route.x]: there is no processor y 1.0.0"}
 
     page = open_page(
-        "#/setup",
+        "#/pipeline",
         prepare=lambda page: answer_with(
             page, "**/api/setup*", lambda body: body.update(state="invalid", problems=[problem])
         ),
@@ -563,3 +594,18 @@ def test_what_is_wrong_is_shown_with_its_file(open_page) -> None:
     expect(page.get_by_text("The pipeline does not start with these files.")).to_be_visible()
     expect(page.locator(".problems li")).to_contain_text("there is no processor y 1.0.0")
     expect(page.locator(".problems li")).to_contain_text("src/config/routes.toml")
+
+
+def test_files_that_could_not_be_listed_at_first_appear_with_the_next_refresh(open_page) -> None:
+    clock = Clock()
+
+    def fail_once(page: Page) -> None:
+        clock.install(page)
+        page.route("**/artifacts?*", lambda route: route.fulfill(status=503, json={}), times=1)
+
+    page = open_page(TASK, prepare=fail_once)
+    expect(page.get_by_text("The files are unknown")).to_be_visible()
+
+    clock.next_refresh()
+
+    expect(page.locator(".detail img")).to_be_visible()

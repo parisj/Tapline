@@ -77,6 +77,7 @@ ignore = [
     "ANN",     # Type annotations not required in tests
     "S105",    # Passwords in tests open nothing
     "S106",
+    "S607",    # ssh-keygen and others are found by their name
     "ARG",     # Unused arguments OK in tests (fixtures)
     "RUF043",  # Regex patterns OK in tests
     "F401",    # Unused imports OK in tests

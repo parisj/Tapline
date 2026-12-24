@@ -30,7 +30,7 @@ function pointer(chart, tip, widthOf) {
       tip.replaceChildren(...content.map((part) => (part instanceof Node ? part : document.createTextNode(part))));
       tip.hidden = false;
       tip.style.maxWidth = `${widthOf()}px`;
-      const right = x + 14 + tip.offsetWidth <= widthOf() ? x + 14 : x - 14 - tip.offsetWidth;
+      const right = x + 6 + tip.offsetWidth <= widthOf() ? x + 6 : x - 6 - tip.offsetWidth;
       tip.style.left = `${Math.max(0, right)}px`;
     },
     hide() {
@@ -68,27 +68,33 @@ const chosen = new Map();
 
 /**
  * A chart over one shared x axis that can be read with the pointer and the arrow keys.
- * highest: the largest value (or lowest, if negative), marks: (x, y) -> shapes, readings: index -> [[value, name, look?]]
+ * highest: the largest value (or lowest, if negative), marks: (x, y) -> shapes, readings: index -> [[value, name?, look?]],
+ * dot: index -> value to mark on a line
  */
-function timeline({ label, x: positions, bounds, marks, readings, formatX }) {
+function timeline({ label, x: positions, bounds, marks, readings, dot, formatX, formatY }) {
   return responsive(label, (width, tip) => {
     const yTicks = ticks(...bounds, 4);
     const x = linear([positions[0], positions.at(-1)], span(width));
     const y = linear([yTicks[0], yTicks.at(-1)], rise);
     const cursor = svg("line", { class: "cursor", y1: MARGIN.top, y2: rise[0], visibility: "hidden" });
+    const at = svg("circle", { class: "at", r: 3.5, visibility: "hidden" });
     const nearest = (moment) =>
       positions.reduce((best, position, i) => (Math.abs(position - moment) < Math.abs(positions[best] - moment) ? i : best), 0);
 
     let index = chosen.has(label) ? nearest(chosen.get(label)) : positions.length - 1;
     const show = () => {
-      const at = x(positions[index]);
-      cursor.setAttribute("x1", at);
-      cursor.setAttribute("x2", at);
+      const place = x(positions[index]);
+      cursor.setAttribute("x1", place);
+      cursor.setAttribute("x2", place);
+      const value = dot?.(index) ?? null;
+      at.setAttribute("visibility", value === null ? "hidden" : "visible");
+      at.setAttribute("cx", place);
+      at.setAttribute("cy", value === null ? 0 : y(value));
       cursor.setAttribute("visibility", "visible");
       const rows = readings(index).map(([value, name, look]) =>
-        h("div", { class: `reading ${look ?? ""}` }, h("i"), h("strong", null, number(value)), h("span", null, name)),
+        h("span", { class: look }, h("strong", null, (formatY ?? number)(value)), name && ` ${name}`),
       );
-      tip.show(at, h("div", { class: "moment" }, formatX(positions[index])), ...rows);
+      tip.show(place, h("span", { class: "moment" }, formatX(positions[index])), ...rows);
     };
     const choose = (next) => {
       index = Math.min(positions.length - 1, Math.max(0, next));
@@ -97,6 +103,7 @@ function timeline({ label, x: positions, bounds, marks, readings, formatX }) {
     };
     const leave = () => {
       cursor.setAttribute("visibility", "hidden");
+      at.setAttribute("visibility", "hidden");
       tip.hide();
     };
     const step = (positions.length - 1) / (width - MARGIN.left - MARGIN.right);
@@ -117,7 +124,7 @@ function timeline({ label, x: positions, bounds, marks, readings, formatX }) {
           choose(index + move);
         },
       },
-      plot(width, frame(width, every(positions, width), yTicks, x, y, formatX), marks(x, y), cursor),
+      plot(width, frame(width, every(positions, width), yTicks, x, y, formatX, formatY), marks(x, y), cursor, at),
     );
   });
 }
@@ -141,7 +148,8 @@ export function line({ label, x: positions, xName, values, formatX }) {
     x: positions,
     bounds: extent([0, ...values]),
     marks: (x, y) => svg("path", { class: "line", d: path(x, y) }),
-    readings: (i) => [[values[i], "value"]],
+    readings: (i) => [[values[i]]],
+    dot: (i) => values[i],
     formatX,
   });
   return h("figure", null, chart, timeTable(label, positions, xName, formatX, [{ name: "value", values }]));
@@ -149,10 +157,9 @@ export function line({ label, x: positions, xName, values, formatX }) {
 
 /**
  * One column per step, divided by series: [{ name, look?, values }], from bottom to top.
- * A step is empty when any of its values is unknown. The parts are not drawn: they are what a column consists of,
- * for the tooltip and the table.
+ * A step is empty when any of its values is unknown.
  */
-export function columns({ label, x: positions, xName, series, parts = [], formatX }) {
+export function columns({ label, x: positions, xName, series, formatX }) {
   const steps = positions.map((_, i) => {
     const values = series.map((one) => one.values[i]);
     if (values.includes(null)) return null;
@@ -171,10 +178,10 @@ export function columns({ label, x: positions, xName, series, parts = [], format
         ),
       );
     },
-    readings: (i) => [...series, ...parts.map((part) => ({ ...part, look: "part" }))].map(({ name, look, values }) => [values[i], name, look]).filter(([value], n) => n === 0 || value !== 0),
+    readings: (i) => series.map(({ name, look, values }) => [values[i], name, look]).filter(([value], n) => n === 0 || value !== 0),
     formatX,
   });
-  return h("figure", null, chart, timeTable(label, positions, xName, formatX, [...series, ...parts]));
+  return h("figure", null, chart, timeTable(label, positions, xName, formatX, series));
 }
 
 /** A small line without axes, for a row of a table. */
@@ -186,6 +193,29 @@ export function sparkline(values, label) {
   const y = min === max ? () => 12 : linear([min, max], [22, 2]);
   const path = values.map((value, i) => (value === null ? "" : `${(values[i - 1] ?? null) === null ? "M" : "L"}${x(i)} ${y(value)}`)).join("");
   return svg("svg", { class: "spark", viewBox: "0 0 96 24", role: "img", "aria-label": label }, svg("path", { class: "line", d: path }));
+}
+
+/** The mean of a metric over time, and the range its values were in: [{ time, avg, min, max }]. A pause is a gap. */
+export function course({ label, steps, formatX, formatY }) {
+  const known = (step) => step && step.avg !== null;
+  const hasRange = steps.some((step) => known(step) && step.min !== step.max);
+  const band = (x, y) =>
+    steps.map((step, i) => {
+      if (!known(step) || !known(steps[i + 1])) return "";
+      const [from, to, next] = [x(step.time), x(steps[i + 1].time), steps[i + 1]];
+      return `M${from} ${y(step.max)}L${to} ${y(next.max)}V${y(next.min)}L${from} ${y(step.min)}Z`;
+    }).join("");
+  const mean = (x, y) => steps.map((step, i) => (known(step) ? `${known(steps[i - 1]) ? "L" : "M"}${x(step.time)} ${y(step.avg)}h0` : "")).join("");
+  return timeline({
+    label,
+    x: steps.map(({ time }) => time),
+    bounds: extent(steps.flatMap(({ avg, min, max }) => (hasRange ? [min, max] : [avg]))),
+    marks: (x, y) => [hasRange && svg("path", { class: "band", d: band(x, y) }), svg("path", { class: "line", d: mean(x, y) })],
+    readings: (i) => [[steps[i].avg]],
+    dot: (i) => steps[i].avg,
+    formatX,
+    formatY,
+  });
 }
 
 /** Columns for a histogram or for categories. */
@@ -215,7 +245,7 @@ export function bars({ label, labels, values, xName, formatX = String }) {
 }
 
 /** Points, and optionally the outline of their spread. */
-export function scatter({ label, points, outline, note }) {
+export function scatter({ label, points, outline, note, hasTable = true }) {
   const chart = responsive(label, (width, tip) => {
     const all = outline ? [...points, ...outline] : points;
     const bounds = (side) => extent(all.map((point) => point[side]));
@@ -232,7 +262,7 @@ export function scatter({ label, points, outline, note }) {
     );
   });
   const columns = ["x", "y"].map((name, side) => ({ name, num: true, cell: (point) => number(point[side]) }));
-  return h("figure", null, chart, outline && h("p", { class: "small muted" }, note), asTable(label, columns, points));
+  return h("figure", null, chart, outline && h("p", { class: "small muted" }, note), hasTable && asTable(label, columns, points));
 }
 
 /** Counts on a grid: the darker, the more. */

@@ -33,6 +33,7 @@ from src.visualization.routes import (
     access_bp,
     artifacts_bp,
     audit_bp,
+    mcp_bp,
     metrics_bp,
     pipeline_bp,
 )
@@ -74,7 +75,7 @@ app = Flask(__name__, static_folder=str(STATIC_DIR))
 app.json = DashboardJson(app)
 register_middleware(app)
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024  # Requests change a few settings. Nothing is uploaded.
-for blueprint in (access_bp, metrics_bp, artifacts_bp, audit_bp, pipeline_bp):
+for blueprint in (access_bp, mcp_bp, metrics_bp, artifacts_bp, audit_bp, pipeline_bp):
     app.register_blueprint(blueprint)
 
 
@@ -116,6 +117,10 @@ def load_links(path: Path) -> dict[str, str]:
 def impatient_client(read_timeout: float) -> urllib3.PoolManager:
     """Someone waits for the page: ask once and give up long before the page does (20 s, see api.js)."""
     return urllib3.PoolManager(timeout=urllib3.Timeout(connect=2.0, read=read_timeout), retries=False)
+
+
+def _is_on(variable: str) -> bool:
+    return os.getenv(variable, "").lower() == "true"
 
 
 def trust_proxy(app: Flask) -> None:
@@ -191,7 +196,7 @@ def configure() -> None:
         status=StatusService(build_checks(prometheus, probe, kafka, links)),
         setup=SetupService(CONFIG_ROOT, prometheus),
     )
-    access = open_access(default_path(), CONFIG_ROOT)
+    access = open_access(default_path(), CONFIG_ROOT, allow_code=_is_on("DASHBOARD_ALLOW_CODE"))
     app.extensions[ACCESS_KEY] = access
     threading.Thread(target=watch_files, args=(access.editor,), name="watch-settings", daemon=True).start()
     threading.Thread(
@@ -206,7 +211,7 @@ def main() -> None:
     """Run the dashboard server."""
     load_dotenv()
     configure()
-    if os.getenv("DASHBOARD_BEHIND_PROXY", "").lower() == "true":
+    if _is_on("DASHBOARD_BEHIND_PROXY"):
         trust_proxy(app)
     host = os.getenv("DASHBOARD_HOST", "127.0.0.1")  # There is no sign-in, so others are let in only on purpose.
     logger.info("Tapline dashboard: http://%s:%d", host, PORT)

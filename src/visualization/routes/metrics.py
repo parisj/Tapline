@@ -60,6 +60,18 @@ def init_blueprint(
     _artifact_computer = artifact_computer
 
 
+def summaries_of(processor: str, minutes: int) -> list[dict[str, Any]] | None:
+    """Return what a processor measured in the last minutes, one summary per metric, or None without a storage."""
+    if _discovery is None:
+        return None
+    found = _discovery.discover_metrics_from_minio(processor_name=processor, refresh=True, time_range_minutes=minutes)
+    return [
+        {"name": metric.metric_name, "version": metric.processor_version}
+        | {key: metric.summary.get(key) for key in ("count", "avg", "min", "max")}
+        for metric in found
+    ]
+
+
 @metrics_bp.route("/health", methods=["GET"])
 def health() -> FlaskResponse:
     """Health check endpoint."""

@@ -1,6 +1,7 @@
 /** Reads JSON from the server. A failure is a value too, so that every page can show it. */
 
 const TIMEOUT_MS = 20_000;
+const TRIAL_MS = 130_000; // runs a processor twice
 const REASONS = {
   0: "the dashboard server does not answer",
   400: "this address is not valid",
@@ -22,13 +23,13 @@ export async function get(path, params = {}) {
 }
 
 /** Asks the server to change something: { ok, status, data }. The header tells it that this page asks, and no other. */
-export async function send(method, path, body = {}) {
+export async function send(method, path, body = {}, timeout = path === "trial" ? TRIAL_MS : TIMEOUT_MS) {
   try {
     const response = await fetch(`/api/${path}`, {
       method,
       headers: { "Content-Type": "application/json", "X-Requested-By": "tapline" },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeout),
     });
     return { ok: response.ok, status: response.status, data: await response.json().catch(() => null) };
   } catch (error) {
@@ -38,8 +39,8 @@ export async function send(method, path, body = {}) {
 
 /** Says why something was not done: the server's reason, or that there is none. */
 export function refusal({ status, data }) {
-  if (status === 0) return "Nothing was saved: the dashboard server does not answer.";
-  if (status === 504) return "It is not known whether this was saved: the answer took too long. Load the page again to see.";
+  if (status === 0) return "The dashboard server does not answer, so nothing was done.";
+  if (status === 504) return "The answer took too long, so it is not known whether this was done. Load the page again to see.";
   if (data?.wait_seconds) return `Too many attempts. Try again in ${Math.ceil(data.wait_seconds / 60)} min.`;
   return `${data?.error ?? "The server reported an error, see its log"}.`;
 }

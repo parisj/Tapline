@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import json
 import os
@@ -10,23 +11,27 @@ import re
 import stat
 import tempfile
 import tomllib
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
+from src.access.accounts import Role
 from src.algorithms.settings import HIDDEN, Setting, flatten, is_secret
 from src.setup.review import review
 from src.utils.logging import get_logger
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
+    from src.access.accounts import Caller
     from src.access.journal import Journal
     from src.access.store import Connection
 
 logger = get_logger(__name__)
 
 OUTSIDE = "outside the dashboard"
+CODE = "code"  # the name under which a file of code is in the log
 _HASH = "sha256:"  # JSON never starts like this
 _BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
 
@@ -53,33 +58,32 @@ class EditRefusedError(ValueError):
         self.is_conflict = is_conflict
 
 
+class Written(Protocol):
+    """New content of files, by their path in the project, and a folder that has to be there."""
+
+    @property
+    def files(self) -> dict[str, str]: ...
+
+    @property
+    def folder(self) -> str | None: ...
+
+
 class SettingsEditor:
     """Writes to the files below ``root``. A change and its entry in the log happen together or not at all."""
 
     def __init__(self, root: Path, journal: Journal) -> None:
         self._root = root
+        self._project = root.parent.parent  # the configuration is in src/config
         self._journal = journal
 
-    def apply(
-        self,
-        changes: list[Change],
-        actor: str,
-        reason: str = "",
-        permit: Callable[[Connection], None] | None = None,
-    ) -> None:
+    def apply(self, changes: list[Change], caller: Caller, reason: str = "") -> None:
         """Change settings of one or more files: all of them, or none when one is wrong.
-
-        ``permit`` can still refuse once nobody else can change anything any more.
 
         Raises:
             EditRefusedError: When a value is wrong or was changed by someone else meanwhile
 
         """
-        replaced: dict[Path, bytes] = {}
-        with self._journal.store.write(undo=lambda: _take_back(replaced)) as database:  # Others who edit wait.
-            if permit:
-                permit(database)
-            self._log_outside_changes(database)
+        with self._writing(caller, Role.EDITOR) as (database, replaced):
             known = self._editable()
             values = _checked(known, changes)
             texts: dict[Path, str] = {}
@@ -91,18 +95,71 @@ class SettingsEditor:
                     database,
                     "setting",
                     "setting_changed",
-                    actor,
+                    caller.name,
                     name,
                     place=place,
                     before=known[file, name][1],
                     after=value,
                     reason=reason,
+                    via=caller.via,
                 )
                 self._remember(database, (place, name), _stored(value))
             for path, text in texts.items():
-                before = path.read_bytes()
-                _replace(path, text.encode())
-                replaced[path] = before
+                _put(path, text, replaced)
+
+    def write(self, plan: Callable[[], Written], caller: Caller, reason: str) -> None:
+        """Write whole files of the project, such as code and routes, and log every setting and file that changes.
+
+        ``plan`` is asked once nobody else can change anything, so that it starts from what is there now.
+        """
+        with self._writing(caller, Role.DEVELOPER) as (database, replaced):
+            planned = plan()
+            for file, text in planned.files.items():
+                _check_content(file, text)
+            before = self._now(database)
+            details = {
+                (file, CODE): _difference(file, _read_if_there(self._project / file), text)
+                for file, text in planned.files.items()
+                if file.endswith(".py")
+            }
+            if planned.folder:
+                try:
+                    (self._project / planned.folder).mkdir(parents=True, exist_ok=True)
+                except OSError as error:
+                    msg = f"The folder {planned.folder} cannot be made: {error.strerror}"
+                    raise EditRefusedError(msg) from error
+            for file, text in planned.files.items():
+                _put(self._project / file, text, replaced)
+            self._log(database, before, self._now(database), caller, reason, details)
+
+    def log_run(self, name: str, code: str, now: str, caller: Caller) -> None:
+        """Log that code nobody has saved is about to run, with its difference to what is there."""
+        with self._journal.store.write() as database:
+            caller.permit(database, Role.DEVELOPER)
+            self._journal.add(
+                database,
+                "setting",
+                "code_tried",
+                caller.name,
+                name,
+                after=fingerprint_of(code.encode()),
+                via=caller.via,
+                detail=_difference(f"{name}.py", now, code),
+            )
+
+    def require(self, caller: Caller, role: Role) -> None:
+        """Raise when someone may not do this, before something is done that is no change."""
+        with self._journal.store.read() as database:
+            caller.permit(database, role)
+
+    @contextmanager
+    def _writing(self, caller: Caller, role: Role) -> Iterator[tuple[Connection, dict[Path, bytes | None]]]:
+        """Let one change happen at a time, and take it back when it cannot be logged."""
+        replaced: dict[Path, bytes | None] = {}
+        with self._journal.store.write(undo=lambda: _take_back(replaced)) as database:  # Others who edit wait.
+            caller.permit(database, role)
+            self._log_outside_changes(database)
+            yield database, replaced
 
     def notice_outside_changes(self) -> None:
         """Log what was changed in the files without the dashboard since the last look."""
@@ -130,22 +187,39 @@ class SettingsEditor:
         now = self._now(database)
         if not known:
             self._journal.add(database, "log", "log_started", "Tapline")
+            for place, value in now.items():
+                self._remember(database, place, value)
+            return
+        self._log(database, known, now)
+
+    def _log(
+        self,
+        database: Connection,
+        known: dict[Place, str],
+        now: dict[Place, str],
+        caller: Caller | None = None,
+        reason: str = "",
+        details: dict[Place, str] | None = None,
+    ) -> None:
+        """Log every difference. Without a caller nobody knows who it was."""
         for place in sorted(known.keys() | now.keys()):
             before, after = known.get(place), now.get(place)
             if before == after:
                 continue
-            if known:
-                file, name = place
-                self._journal.add(
-                    database,
-                    "setting",
-                    "setting_changed",
-                    OUTSIDE,
-                    name,
-                    place=file,
-                    before=_from_store(before),
-                    after=_from_store(after),
-                )
+            file, name = place
+            self._journal.add(
+                database,
+                "setting",
+                "code_changed" if name == CODE else "setting_changed",
+                caller.name if caller else OUTSIDE,
+                name,
+                place=file,
+                before=_from_store(before),
+                after=_from_store(after),
+                reason=reason,
+                via=caller.via if caller else None,
+                detail=(details or {}).get(place),
+            )
             self._remember(database, place, after)
 
     def _now(self, database: Connection) -> dict[Place, str]:
@@ -166,6 +240,12 @@ class SettingsEditor:
                     # Enough to notice a change, and nothing to read.
                     text = _HASH + hashlib.sha256((salt + text).encode()).hexdigest()
                 now[file, name] = text
+        for path in sorted((self._project / "src/algorithms").rglob("*.py")):
+            file = path.relative_to(self._project).as_posix()
+            try:
+                now[file, CODE] = _stored(fingerprint_of(path.read_bytes()))
+            except OSError:
+                now |= {place: value for place, value in known.items() if place[0] == file}
         return now
 
     @staticmethod
@@ -196,12 +276,48 @@ def _is_inside(file: str) -> bool:
     return not posixpath.isabs(file) and not _normal(file).startswith("..")
 
 
-def _take_back(replaced: dict[Path, bytes]) -> None:
+def _check_content(file: str, text: str) -> None:
+    """Refuse a file that could not be read again. Tapline would not start with it."""
+    try:
+        if file.endswith(".toml"):
+            tomllib.loads(text)
+        elif file.endswith(".py"):
+            compile(text, file, "exec")
+    except (SyntaxError, ValueError) as error:
+        msg = f"{file} would not be readable afterwards: {error}"
+        raise EditRefusedError(msg) from error
+
+
+def fingerprint_of(content: bytes) -> str:
+    """Return a short text that changes with the content of a file."""
+    return hashlib.sha256(content).hexdigest()[:12]
+
+
+def _difference(file: str, before: str, after: str) -> str:
+    lines = difflib.unified_diff(before.splitlines(), after.splitlines(), file, file, lineterm="")
+    return "\n".join(lines)
+
+
+def _read_if_there(path: Path) -> str:
+    return path.read_text(encoding="utf-8") if path.exists() else ""
+
+
+def _put(path: Path, text: str, replaced: dict[Path, bytes | None]) -> None:
+    """Write a file and remember what was there before."""
+    before = path.read_bytes() if path.exists() else None
+    _replace(path, text.encode())
+    replaced[path] = before
+
+
+def _take_back(replaced: dict[Path, bytes | None]) -> None:
     """Put the old content back after the log could not be written, in every file that can be written."""
     for path, before in replaced.items():
         try:
-            _replace(path, before)
-        except EditRefusedError:
+            if before is None:
+                path.unlink(missing_ok=True)
+            else:
+                _replace(path, before)
+        except (EditRefusedError, OSError):
             logger.exception("The change of %s was not logged and could not be taken back", path)
 
 
@@ -221,7 +337,7 @@ def set_value(text: str, name: str, value: object) -> str:
 
     """
     section, _, key = name.rpartition(".")
-    changed = _with_value(text, section, key, _toml(value))
+    changed = _with_value(text, section, key, toml(value))
     try:
         expected = flatten(tomllib.loads(text)) | {name: value}
         is_right = flatten(tomllib.loads(changed)) == expected
@@ -231,6 +347,46 @@ def set_value(text: str, name: str, value: object) -> str:
         msg = f"The file is written in a way the dashboard cannot change. Change {name} by hand"
         raise EditRefusedError(msg, {name: "Change this one by hand"})
     return changed
+
+
+def without_table(text: str, name: str) -> str:
+    """Remove a table, such as ``[route.line2]``, from the text of a TOML file. The rest stays as it is."""
+    lines = text.splitlines(keepends=True)
+    starts = [i for i, line in enumerate(lines) if re.match(r"\s*\[", line)]
+    first, last = _span(lines, [0, *starts], name)
+    if first is None:
+        return text
+    while last > first and re.match(r"\s*(#|$)", lines[last - 1]):  # What stands before the next table belongs to it.
+        last -= 1
+    before = lines[: first - 1]
+    while before and not before[-1].strip():
+        before.pop()
+    return _verified(text, "".join(before + lines[last:]), name)
+
+
+def without_value(text: str, name: str) -> str:
+    """Remove one value from the text of a TOML file."""
+    section, _, key = name.rpartition(".")
+    lines = text.splitlines(keepends=True)
+    starts = [0, *(i for i, line in enumerate(lines) if re.match(r"\s*\[", line))]
+    first, last = _span(lines, starts, section)
+    for i in range(first or 0, last):
+        if re.match(rf"\s*{re.escape(key)}\s*=", lines[i]):
+            return _verified(text, "".join(lines[:i] + lines[i + 1 :]), name)
+    return text
+
+
+def _verified(before: str, after: str, removed: str) -> str:
+    try:
+        old = flatten(tomllib.loads(before))
+        expected = {key: value for key, value in old.items() if key != removed and not key.startswith(f"{removed}.")}
+        is_right = flatten(tomllib.loads(after)) == expected
+    except tomllib.TOMLDecodeError:
+        is_right = False
+    if not is_right:
+        msg = f"The file is written in a way the dashboard cannot change. Remove {removed} by hand"
+        raise EditRefusedError(msg)
+    return after
 
 
 def _with_value(text: str, section: str, key: str, value: str) -> str:
@@ -291,11 +447,12 @@ def _has_comment(value: str) -> bool:
     return False
 
 
-def _toml(value: object) -> str:
+def toml(value: object) -> str:
+    """Write a value the way TOML does."""
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, list | tuple):
-        return f"[{', '.join(_toml(item) for item in value)}]"
+        return f"[{', '.join(toml(item) for item in value)}]"
     if isinstance(value, str):
         return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
     return repr(value)
@@ -348,7 +505,7 @@ def _replace(path: Path, content: bytes) -> None:
             file.write(content)
             file.flush()
             os.fsync(file.fileno())
-        Path(temporary).chmod(stat.S_IMODE(target.stat().st_mode))
+        Path(temporary).chmod(stat.S_IMODE(target.stat().st_mode) if target.exists() else 0o644)
         os.replace(temporary, target)  # noqa: PTH105  the tests make this fail
     except OSError as error:
         if temporary:

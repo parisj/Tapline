@@ -140,7 +140,7 @@ class KafkaDirectoryObserver:
             mtime = path.stat().st_mtime
             key = (directory_key, str(path))
             last_mtime = self._seen_paths.get(key)
-            if last_mtime is not None and mtime <= last_mtime:
+            if mtime == last_mtime:  # An older time is a change too, for example a file from a backup.
                 return
             if not wait_for_file_ready(
                 path=path,

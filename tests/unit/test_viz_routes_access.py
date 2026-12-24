@@ -29,8 +29,8 @@ CHANGE = {
 def prepared(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """Settings and one user per role. Made once, because making a password is slow on purpose."""
     place = tmp_path_factory.mktemp("prepared")
-    shutil.copytree("src/config", place / "config", ignore=shutil.ignore_patterns("*.py", "__pycache__"))
-    accounts = open_access(place / "data/dashboard.db", place / "config").accounts
+    shutil.copytree("src/config", place / "src/config", ignore=shutil.ignore_patterns("*.py", "__pycache__"))
+    accounts = open_access(place / "data/dashboard.db", place / "src/config").accounts
     for role in Role:
         accounts.create(role.value, role, actor=COMMAND_LINE, password=PASSWORD)
     return place
@@ -43,7 +43,7 @@ def app(tmp_path: Path, prepared: Path, monkeypatch: pytest.MonkeyPatch) -> Flas
     app = Flask(__name__)
     register_middleware(app)
     app.register_blueprint(access_bp)
-    app.extensions[ACCESS_KEY] = open_access(tmp_path / "data/dashboard.db", tmp_path / "config")
+    app.extensions[ACCESS_KEY] = open_access(tmp_path / "data/dashboard.db", tmp_path / "src/config")
     return app
 
 
@@ -62,6 +62,27 @@ REQUESTS = {
     ("post", "/api/users"): {"name": "new", "role": "viewer"},
     ("patch", "/api/users/viewer"): {"role": "editor"},
     ("post", "/api/users/viewer/password"): {},
+    ("post", "/api/trial"): {"processor": "blob_detection", "folder": "blob_detection", "changes": {}},
+    ("get", "/api/processors/blob_detection/code"): None,
+    ("get", "/api/keys"): None,
+    ("post", "/api/keys"): {"name": "x", "role": "viewer", "days": 30},
+    ("delete", "/api/keys/1"): {},
+    ("post", "/api/folders"): {"path": "input/x", "processor": "blob_detection", "client": "", "reason": ""},
+    ("delete", "/api/folders/viewer"): {"reason": ""},
+    ("get", "/api/clients"): None,
+    ("post", "/api/clients"): {"name": "pc", "address": "127.0.0.1", "user": "x", "port": 1, "reason": ""},
+    ("post", "/api/clients/viewer/check"): {},
+    ("delete", "/api/clients/viewer"): {"reason": ""},
+}
+VIEWER = {"/api/log", "/api/keys", "/api/keys/1"}
+EDITOR = VIEWER | {"/api/settings", "/api/trial"}
+DEVELOPER = EDITOR | {
+    "/api/processors/blob_detection/code",
+    "/api/folders",
+    "/api/folders/viewer",
+    "/api/clients",
+    "/api/clients/viewer/check",
+    "/api/clients/viewer",
 }
 
 
@@ -69,8 +90,9 @@ REQUESTS = {
     ("who", "allowed"),
     [
         (None, set()),
-        ("viewer", {"/api/log"}),
-        ("editor", {"/api/log", "/api/settings"}),
+        ("viewer", VIEWER),
+        ("editor", EDITOR),
+        ("developer", DEVELOPER),
         ("admin", {path for _, path in REQUESTS}),
     ],
 )
@@ -79,7 +101,7 @@ def test_each_role_may_do_its_part_and_nothing_else(app: Flask, who: str | None,
     for (method, path), body in REQUESTS.items():
         status = getattr(client, method)(path, json=body, headers=PAGE).status_code
         if path in allowed:
-            assert status in {200, 201}, path
+            assert status in {200, 201, 409}, path  # 409: allowed, but there are no files or no such key here
         else:
             assert status == (403 if who else 401), path
 
@@ -88,9 +110,9 @@ def test_every_endpoint_that_changes_something_is_in_the_list_above(app: Flask) 
     """A new endpoint must not be forgotten there."""
     from src.visualization import api_server
 
-    own = {"/api/session", "/api/session/password"}
+    own = {"/api/session", "/api/session/password", "/mcp"}  # these ask for a password or a key
     changing = {
-        rule.rule.replace("<name>", "viewer")
+        rule.rule.replace("<name>", "viewer").replace("<key>", "viewer").replace("<int:key_id>", "1")
         for rule in api_server.app.url_map.iter_rules()
         if rule.methods & {"POST", "PUT", "PATCH", "DELETE"}
     }
@@ -263,3 +285,35 @@ def test_the_address_behind_a_proxy_is_believed_only_when_configured(app: Flask)
     assert sign_in() == ("127.0.0.1", False)
     trust_proxy(app)
     assert sign_in() == ("203.0.113.9", True)
+
+
+def test_changed_code_in_the_log_is_for_those_who_may_read_code(app: Flask) -> None:
+    services = app.extensions[ACCESS_KEY]
+    services.editor.log_run("part", "secret = 1", "", services.accounts.caller_with_key(developer_key(app)))
+
+    seen = {who: signed_in(app, who).get("/api/log").get_json()["entries"][0]["detail"] for who in Role}
+
+    assert "secret = 1" in seen["developer"]
+    assert "secret = 1" in signed_in(app, "admin").get("/api/log?kind=settings").get_json()["entries"][0]["detail"]
+    assert seen["viewer"] is None
+    assert seen["editor"] is None
+
+
+def developer_key(app: Flask) -> str:
+    accounts = app.extensions[ACCESS_KEY].accounts
+    return accounts.create_key(accounts.sign_in("developer", PASSWORD, "a"), "k", Role.DEVELOPER, 30)
+
+
+def test_switching_off_ends_the_keys_for_good(app: Flask) -> None:
+    accounts, key = app.extensions[ACCESS_KEY].accounts, developer_key(app)
+    accounts.change_user("developer", "admin", active=False)
+    accounts.change_user("developer", "admin", active=True)
+    assert accounts.caller_with_key(key) is None
+
+
+def test_a_trial_with_nested_values_is_refused(app: Flask) -> None:
+    body = (
+        '{"processor": "blob_detection", "folder": "blob_detection", "changes": {"a": ' + "[" * 500 + "]" * 500 + "}}"
+    )
+    answer = signed_in(app, "editor").post("/api/trial", data=body, content_type="application/json", headers=PAGE)
+    assert answer.status_code == 409

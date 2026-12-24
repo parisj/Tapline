@@ -12,8 +12,11 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from src.access.store import data_directory
 from src.algorithms.registry import build_default_registry
 from src.app.signals import install_signal_handlers, limit_stop_time
+from src.clients.config import load_clients
+from src.clients.fetch import ClientFetcher
 from src.config.loader import RuntimeConfig, load_runtime_config
 from src.dispatch.dispatcher import Dispatcher
 from src.dispatch.routes import RoutesConfigError, build_dispatch_plans, load_routes_toml
@@ -102,6 +105,12 @@ def run(cfg: RuntimeConfig, obs_config: ObservabilityConfig) -> None:
 
     """
     observer, worker_pool, producer, _storage = build_app(cfg=cfg)
+    fetcher = ClientFetcher(
+        load_clients(Path("src/config/clients.toml")),
+        cfg.directories,
+        set(cfg.allowed_image_exts),
+        data_directory(),
+    )
 
     stop = threading.Event()
     install_signal_handlers(stop)
@@ -112,6 +121,7 @@ def run(cfg: RuntimeConfig, obs_config: ObservabilityConfig) -> None:
 
         worker_pool.start()
         time.sleep(0.5)  # Allow consumer group stabilization
+        fetcher.start()
         observer.start()
 
         logger.info("Pipeline started. Ctrl+C to stop.")
@@ -135,6 +145,7 @@ def run(cfg: RuntimeConfig, obs_config: ObservabilityConfig) -> None:
         logger.info("Stopping pipeline...")
         limit_stop_time()  # also after an error, when no signal has done it
         PIPELINE_UP.set(0)
+        fetcher.stop()
         observer.stop()
         worker_pool.stop()
         producer.close()

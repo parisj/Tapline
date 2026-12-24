@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import pytest
 
+from src.access.accounts import Caller, Role
 from src.access.journal import Journal
 from src.access.store import Store
 from src.algorithms.settings import Setting
@@ -20,12 +21,13 @@ from src.setup.edit import Change, EditRefusedError, SettingsEditor, set_value
 from src.setup.review import review
 
 BLOB = "algorithms/blob_detection.toml"
+EVE = Caller("eve", Role.EDITOR)
 
 
 @pytest.fixture
 def root(tmp_path: Path) -> Path:
-    shutil.copytree("src/config", tmp_path / "config", ignore=shutil.ignore_patterns("*.py", "__pycache__"))
-    return tmp_path / "config"
+    shutil.copytree("src/config", tmp_path / "src/config", ignore=shutil.ignore_patterns("*.py", "__pycache__"))
+    return tmp_path / "src/config"
 
 
 @pytest.fixture
@@ -85,7 +87,7 @@ class TestSetValue:
 
 def test_a_change_is_written_and_logged(editor: SettingsEditor, root: Path, journal: Journal) -> None:
     comment = "# Area filter (blob size in pixels^2)"
-    editor.apply([Change(BLOB, "detector.min_area", 100, 250)], actor="eve", reason="Dust was counted")
+    editor.apply([Change(BLOB, "detector.min_area", 100, 250)], EVE, reason="Dust was counted")
 
     text = (root / BLOB).read_text(encoding="utf-8")
     assert comment in text
@@ -99,7 +101,7 @@ def test_a_change_is_written_and_logged(editor: SettingsEditor, root: Path, jour
 def test_a_value_the_file_leaves_out_can_be_set(editor: SettingsEditor, root: Path) -> None:
     (root / BLOB).write_text("", encoding="utf-8")
 
-    editor.apply([Change(BLOB, "detector.min_area", 100, 5)], actor="eve")
+    editor.apply([Change(BLOB, "detector.min_area", 100, 5)], EVE)
 
     assert tomllib.loads((root / BLOB).read_text(encoding="utf-8")) == {"detector": {"min_area": 5}}
 
@@ -134,7 +136,7 @@ def test_a_wrong_change_changes_nothing(
     entries = len(journal.entries())
 
     with pytest.raises(EditRefusedError) as refused:
-        editor.apply([Change(file, name, current.get((file, name)), after)], actor="eve")
+        editor.apply([Change(file, name, current.get((file, name)), after)], EVE)
 
     assert reason in refused.value.problems[f"{file} {name}"]
     assert {path: path.read_bytes() for path in root.rglob("*.toml")} == before
@@ -152,7 +154,7 @@ def test_general_settings_can_be_changed(editor: SettingsEditor, root: Path) -> 
                 [".png"],
             ),
         ],
-        actor="eve",
+        EVE,
     )
 
     general = {value.name: value.value for value in review(root).general}
@@ -165,16 +167,16 @@ def test_one_wrong_value_keeps_the_others_from_being_written(editor: SettingsEdi
     changes = [Change(BLOB, "detector.min_area", 100, 5), Change(BLOB, "detector.max_area", 50000, -5)]
 
     with pytest.raises(EditRefusedError):
-        editor.apply(changes, actor="eve")
+        editor.apply(changes, EVE)
 
     assert (root / BLOB).read_bytes() == before
 
 
 def test_someone_elses_change_is_not_overwritten(editor: SettingsEditor) -> None:
-    editor.apply([Change(BLOB, "detector.min_area", 100, 250)], actor="eve")
+    editor.apply([Change(BLOB, "detector.min_area", 100, 250)], EVE)
 
     with pytest.raises(EditRefusedError) as refused:
-        editor.apply([Change(BLOB, "detector.min_area", 100, 300)], actor="bob")
+        editor.apply([Change(BLOB, "detector.min_area", 100, 300)], Caller("bob", Role.EDITOR))
 
     assert refused.value.is_conflict
     assert "250" in refused.value.problems[f"{BLOB} detector.min_area"]
@@ -201,7 +203,7 @@ def test_a_change_outside_of_the_dashboard_is_logged(editor: SettingsEditor, roo
 
 
 def test_a_change_of_the_dashboard_is_logged_once(editor: SettingsEditor, journal: Journal) -> None:
-    editor.apply([Change(BLOB, "detector.min_area", 100, 250)], actor="eve")
+    editor.apply([Change(BLOB, "detector.min_area", 100, 250)], EVE)
     editor.notice_outside_changes()
 
     assert [entry.actor for entry in journal.entries(kinds=("setting",))] == ["eve"]
@@ -243,7 +245,7 @@ def test_a_file_that_cannot_be_written_leaves_no_trace_in_the_log(
     monkeypatch.setattr("src.setup.edit.os.replace", refuse)
 
     with pytest.raises(EditRefusedError, match="cannot be written"):
-        editor.apply([Change(BLOB, "detector.min_area", 100, 250)], actor="eve")
+        editor.apply([Change(BLOB, "detector.min_area", 100, 250)], EVE)
 
     assert journal.entries(kinds=("setting",)) == []
 
@@ -257,7 +259,7 @@ def test_changes_at_the_same_time_are_all_kept(editor: SettingsEditor, root: Pat
         "detector.blob_color": 0,
     }
     threads = [
-        threading.Thread(target=editor.apply, args=([Change(BLOB, name, value, value + 1)], "eve"))
+        threading.Thread(target=editor.apply, args=([Change(BLOB, name, value, value + 1)], EVE))
         for name, value in names.items()
     ]
     for thread in threads:
@@ -276,7 +278,7 @@ def test_changes_at_the_same_time_are_all_kept(editor: SettingsEditor, root: Pat
 def test_permissions_of_the_file_stay(editor: SettingsEditor, root: Path) -> None:
     (root / BLOB).chmod(0o640)
 
-    editor.apply([Change(BLOB, "detector.min_area", 100, 250)], actor="eve")
+    editor.apply([Change(BLOB, "detector.min_area", 100, 250)], EVE)
 
     assert (root / BLOB).stat().st_mode & 0o777 == 0o640
     assert [path.name for path in (root / "algorithms").iterdir() if path.suffix != ".toml"] == []
@@ -285,10 +287,10 @@ def test_permissions_of_the_file_stay(editor: SettingsEditor, root: Path) -> Non
 def test_two_files_are_changed_together_or_not_at_all(editor: SettingsEditor, root: Path) -> None:
     first = Change("pipeline.toml", "workers.max_workers", "auto", 3)
     with pytest.raises(EditRefusedError):
-        editor.apply([first, Change("flink.toml", "windows.tumbling_size_sec", 60, -1)], actor="eve")
+        editor.apply([first, Change("flink.toml", "windows.tumbling_size_sec", 60, -1)], EVE)
     assert {value.name: value.value for value in review(root).general}["workers.max_workers"] == "auto"
 
-    editor.apply([first, Change("flink.toml", "windows.tumbling_size_sec", 60, 30)], actor="eve")
+    editor.apply([first, Change("flink.toml", "windows.tumbling_size_sec", 60, 30)], EVE)
     general = {value.name: value.value for value in review(root).general}
     assert (general["workers.max_workers"], general["windows.tumbling_size_sec"]) == (3, 30)
 
@@ -303,8 +305,8 @@ def test_a_file_the_worker_opens_cannot_be_chosen_in_the_dashboard(editor: Setti
     file = "algorithms/model_yolo_segmentation.toml"
 
     with pytest.raises(EditRefusedError, match="Nothing was saved"):
-        editor.apply([Change(file, "model.name", "yolov8n-seg.pt", "https://example.org/x.pt")], actor="eve")
-    editor.apply([Change(file, "model.iou_threshold", 0.45, 0.5)], actor="eve")
+        editor.apply([Change(file, "model.name", "yolov8n-seg.pt", "https://example.org/x.pt")], EVE)
+    editor.apply([Change(file, "model.iou_threshold", 0.45, 0.5)], EVE)
 
 
 def test_secrets_of_every_shape_stay_out_of_the_log(editor: SettingsEditor, root: Path, journal: Journal) -> None:
@@ -334,7 +336,7 @@ def test_another_spelling_of_the_file_does_not_confuse_the_log(
     routes.write_text(routes.read_text(encoding="utf-8").replace(f'"{BLOB}"', f'"{path}"'), encoding="utf-8")
     editor.notice_outside_changes()
 
-    editor.apply([Change(path, "detector.min_area", 100, 250)], actor="eve")
+    editor.apply([Change(path, "detector.min_area", 100, 250)], EVE)
     editor.notice_outside_changes()
 
     assert [entry.actor for entry in journal.entries(kinds=("setting",))] == ["eve"]
@@ -343,19 +345,19 @@ def test_another_spelling_of_the_file_does_not_confuse_the_log(
 def test_letters_of_every_language_are_logged_once(editor: SettingsEditor, root: Path, journal: Journal) -> None:
     rule = Setting("x", "a", "")
     with patch.object(SettingsEditor, "_editable", return_value={(BLOB, "x"): (rule, "a")}):
-        editor.apply([Change(BLOB, "x", "a", "cüda")], actor="eve")
+        editor.apply([Change(BLOB, "x", "a", "cüda")], EVE)
     editor.notice_outside_changes()
 
     assert [entry.actor for entry in journal.entries(kinds=("setting",))] == ["eve"]
 
 
 def test_someone_who_lost_the_role_meanwhile_changes_nothing(editor: SettingsEditor, root: Path) -> None:
-    def refuse(_database: object) -> None:
+    def refuse(_database: object, _role: Role) -> None:
         raise PermissionError
 
     before = (root / BLOB).read_bytes()
     with pytest.raises(PermissionError):
-        editor.apply([Change(BLOB, "detector.min_area", 100, 250)], actor="eve", permit=refuse)
+        editor.apply([Change(BLOB, "detector.min_area", 100, 250)], Caller("eve", Role.EDITOR, still=refuse))
     assert (root / BLOB).read_bytes() == before
 
 
@@ -371,16 +373,12 @@ def two_spellings(root: Path) -> str:
 def test_two_spellings_of_a_file_do_not_lose_a_change(editor: SettingsEditor, root: Path) -> None:
     other = two_spellings(root)
 
-    editor.apply(
-        [Change(BLOB, "detector.min_area", 100, 250), Change(other, "detector.max_area", 50000, 600)], actor="eve"
-    )
+    editor.apply([Change(BLOB, "detector.min_area", 100, 250), Change(other, "detector.max_area", 50000, 600)], EVE)
 
     detector = tomllib.loads((root / BLOB).read_text(encoding="utf-8"))["detector"]
     assert (detector["min_area"], detector["max_area"]) == (250, 600)
     with pytest.raises(EditRefusedError, match="Nothing was saved"):
-        editor.apply(
-            [Change(BLOB, "detector.min_area", 250, 1), Change(other, "detector.min_area", 250, 2)], actor="eve"
-        )
+        editor.apply([Change(BLOB, "detector.min_area", 250, 1), Change(other, "detector.min_area", 250, 2)], EVE)
 
 
 def test_a_change_that_cannot_be_logged_is_taken_back_while_others_wait(
@@ -404,7 +402,7 @@ def test_a_change_that_cannot_be_logged_is_taken_back_while_others_wait(
     with journal.store.write() as database:
         database.execute("CREATE TABLE stop (x INTEGER REFERENCES users (id) DEFERRABLE INITIALLY DEFERRED)")
 
-    def fail_at_the_end(database: sqlite3.Connection) -> None:
+    def fail_at_the_end(database: sqlite3.Connection, _role: Role) -> None:
         database.execute("INSERT INTO stop VALUES (999)")  # noticed only by the commit
 
     changes = [
@@ -412,7 +410,7 @@ def test_a_change_that_cannot_be_logged_is_taken_back_while_others_wait(
         Change("flink.toml", "windows.tumbling_size_sec", 60, 30),
     ]
     with pytest.raises(sqlite3.IntegrityError):
-        editor.apply(changes, actor="eve", permit=fail_at_the_end)
+        editor.apply(changes, Caller("eve", Role.EDITOR, still=fail_at_the_end))
 
     assert locked == [True] * 4  # two written, two taken back
     assert {path: path.read_bytes() for path in root.rglob("*.toml")} == before
@@ -433,7 +431,24 @@ def test_an_address_with_a_password_is_not_accepted(editor: SettingsEditor, jour
         patch.object(SettingsEditor, "_editable", return_value={(BLOB, "url"): (rule, "http://a")}),
         pytest.raises(EditRefusedError) as refused,
     ):
-        editor.apply([Change(BLOB, "url", "http://a", "http://user:hunter2@a")], actor="eve")
+        editor.apply([Change(BLOB, "url", "http://a", "http://user:hunter2@a")], EVE)
 
     assert "only in the file" in refused.value.problems[f"{BLOB} url"]
     assert not leaks(journal, "hunter2")
+
+
+class TestRemoving:
+    TEXT = "# top\n[a]\nx = 1 # one\ny = 2\n\n# about b\n[b]\nz = 3\n\n[a.c]\nq = 1\n"
+
+    def test_a_table_goes_and_everything_else_stays(self) -> None:
+        assert edit.without_table(self.TEXT, "b") == "# top\n[a]\nx = 1 # one\ny = 2\n\n# about b\n\n[a.c]\nq = 1\n"
+
+    def test_a_value_goes_and_everything_else_stays(self) -> None:
+        assert edit.without_value(self.TEXT, "a.x") == self.TEXT.replace("x = 1 # one\n", "")
+
+    def test_what_is_not_there_changes_nothing(self) -> None:
+        assert edit.without_table(self.TEXT, "nope") == edit.without_value(self.TEXT, "a.nope") == self.TEXT
+
+    def test_a_form_it_does_not_understand_is_refused(self) -> None:
+        with pytest.raises(EditRefusedError, match="by hand"):
+            edit.without_value("[a]\nx = [\n 1,\n]\n", "a.x")

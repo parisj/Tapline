@@ -28,6 +28,7 @@ The tests in `tests/integration` and `tests/e2e` need Kafka and MinIO. They are 
 | Directory | Holds |
 |---|---|
 | `src/domain` | Tasks, events, measurements. Imports nothing from the others |
+| `src/clients` | Files from other devices, over SSH |
 | `src/ingest`, `src/dispatch` | From a file to a task with a processor |
 | `src/streaming`, `src/workers` | Kafka, and the pool that runs the processors |
 | `src/algorithms` | The processors |

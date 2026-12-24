@@ -9,11 +9,14 @@ import hashlib
 import json
 import os
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from src.algorithms.registry import ProcessorRegistry, build_default_registry
 from src.algorithms.settings import HIDDEN, Setting, find_problems, flatten, has_secret_name, is_secret, read
+from src.clients.config import FILE as CLIENTS
+from src.clients.config import Clients, load_clients
+from src.clients.ssh import fingerprint as host_key_fingerprint
 from src.config.loader import ConfigError, load_runtime_config
 from src.dispatch.routes import RoutesConfigError, load_route, load_routes_toml
 from src.setup.general import GENERAL, GeneralValue
@@ -62,6 +65,20 @@ class Folder:
     version: str | None = None
     file: str | None = None
     settings: list[SettingValue] = field(default_factory=list)
+    client: str | None = None  # the device it is on; then ``path`` is where the copies are
+    remote_path: str | None = None
+
+
+@dataclass(frozen=True)
+class KnownClient:
+    """Another device, and the folders that are watched there."""
+
+    name: str
+    address: str
+    port: int
+    user: str
+    fingerprint: str
+    folders: list[str]
 
 
 @dataclass(frozen=True)
@@ -81,6 +98,7 @@ class Review:
 
     folders: list[Folder]
     processors: list[AvailableProcessor]
+    clients: list[KnownClient]
     general: list[GeneralValue]
     problems: list[Problem]
     notes: list[Problem]
@@ -128,13 +146,41 @@ class _Reader:
     def read(self) -> Review:
         paths = self._paths()
         routes = self._routes()
-        folders = [self._folder(key, path, routes) for key, path in (paths or {}).items()]
+        clients = self._clients()
+        folders = [self._on_client(self._folder(key, path, routes), clients) for key, path in (paths or {}).items()]
         if paths is not None:
             for key in (routes or {}).keys() - paths.keys():
                 self._notes.append(
                     Problem(ROUTES, f"[route.{key}] is not used: {PIPELINE} has no folder {key}"),
                 )
-        return Review(folders, self._processors(folders), self._general(), self._problems, self._notes)
+            for folder in clients.folders.values():
+                if folder.key not in paths:
+                    text = f"The folder {folder.key} of the client {folder.client} is missing under [directories]"
+                    self._problems.append(Problem(PIPELINE, text))
+        known = [
+            KnownClient(
+                client.name,
+                client.address,
+                client.port,
+                client.user,
+                host_key_fingerprint(client.host_key),
+                [folder.key for folder in clients.folders.values() if folder.client == client.name],
+            )
+            for client in clients.clients.values()
+        ]
+        return Review(folders, self._processors(folders), known, self._general(), self._problems, self._notes)
+
+    def _clients(self) -> Clients:
+        try:
+            return load_clients(self._root / CLIENTS)
+        except ValueError as error:
+            self._problem(CLIENTS, error)
+            return Clients({}, {})
+
+    @staticmethod
+    def _on_client(folder: Folder, clients: Clients) -> Folder:
+        remote = clients.folders.get(folder.key)
+        return replace(folder, client=remote.client, remote_path=remote.path) if remote else folder
 
     def _paths(self) -> dict[str, str] | None:
         try:

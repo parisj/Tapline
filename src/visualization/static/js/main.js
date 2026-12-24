@@ -4,14 +4,16 @@ import { failure, get } from "./api.js";
 import { h } from "./dom.js";
 import { breakable, refreshTimes } from "./parts.js";
 import { address, parse } from "./router.js";
-import { CHANGED, currentUser } from "./session.js";
+import { CHANGED, ROLES, currentUser, includes } from "./session.js";
 import * as account from "./views/account.js";
+import * as log from "./views/log.js";
 import * as metrics from "./views/metrics.js";
 import * as overview from "./views/overview.js";
+import * as pipeline from "./views/pipeline.js";
 import * as processors from "./views/processors.js";
-import * as setup from "./views/setup.js";
 import * as system from "./views/system.js";
 import * as tasks from "./views/tasks.js";
+import * as users from "./views/users.js";
 
 /**
  * Each page has
@@ -19,7 +21,7 @@ import * as tasks from "./views/tasks.js";
  *   render(parts, params) -> nodes; a part that is still loading is undefined
  *   title(params)         -> text
  */
-const VIEWS = { overview, tasks, metrics, processors, setup, system, account };
+const VIEWS = { overview, tasks, metrics, processors, pipeline, log, users, system, account };
 const REFRESH_MS = 30_000;
 const PATIENCE_MS = 200;
 const CHOOSING_MS = 60_000;
@@ -29,6 +31,7 @@ const main = document.getElementById("main");
 const health = document.getElementById("health");
 const sources = document.getElementById("sources");
 const accountLink = document.getElementById("account");
+const menu = document.getElementById("menu");
 let visit = { page: null, params: {} };
 let choosingSince = null;
 let names = [];
@@ -46,7 +49,7 @@ function open() {
 function markPlace() {
   const mark = (item, isHere) => (isHere ? item.setAttribute("aria-current", "page") : item.removeAttribute("aria-current"));
   const source = visit.page === "processors" ? visit.params.processor : null;
-  for (const item of document.querySelectorAll(".pages a")) mark(item, parse(item.hash).page === visit.page && !source);
+  for (const item of document.querySelectorAll(".pages > a")) mark(item, parse(item.hash).page === visit.page && !source);
   for (const item of sources.querySelectorAll("a")) mark(item, parse(item.hash).params.processor === source);
 }
 
@@ -145,8 +148,9 @@ async function showHealth() {
 
 async function showUser() {
   const user = await currentUser();
-  accountLink.textContent = user ? user.name : "Sign in";
+  accountLink.replaceChildren(...(user ? [h("span", null, user.name), h("span", { class: "muted" }, ROLES[user.role])] : ["Sign in"]));
   accountLink.title = user ? "Your account" : "";
+  for (const item of document.querySelectorAll("[data-for]")) item.hidden = !includes(user, item.dataset.for);
 }
 
 function summarize(services) {
@@ -175,7 +179,6 @@ async function loadProcessors() {
   if (!ok || data.names.join() === names.join()) return;
   names = data.names;
   sources.replaceChildren(
-    h("h2", null, "Processors"),
     ...names.map((name) => h("a", { href: address("processors", { processor: name }), title: name }, h("span", null, breakable(name)))),
   );
   markPlace();
@@ -193,7 +196,15 @@ document.getElementById("skip").addEventListener("click", (event) => {
   main.focus();
 });
 
-addEventListener("hashchange", open);
+/** On a phone the navigation is behind a button. */
+const showMenu = (isOpen) => menu.setAttribute("aria-expanded", String(isOpen));
+menu.addEventListener("click", () => showMenu(menu.getAttribute("aria-expanded") !== "true"));
+addEventListener("keydown", ({ key }) => key === "Escape" && showMenu(false));
+
+addEventListener("hashchange", () => {
+  showMenu(false);
+  open();
+});
 addEventListener(CHANGED, () => {
   showUser();
   visit.drawn = ""; // Draw again even when the answers are the same.

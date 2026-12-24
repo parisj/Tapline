@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any
 import cv2
 import numpy as np
 
-from src.access.accounts import COMMAND_LINE, Role
+from src.access.accounts import COMMAND_LINE, Caller, Role
 from src.config.loader import load_runtime_config
 from src.dispatch.routes import load_routes_toml
 from src.setup.edit import Change
@@ -168,6 +168,50 @@ class DemoPrometheus:
         return PrometheusQueryResult(success=True, data={"status": "success", "data": {"result": result}})
 
 
+def _picture(rng: np.random.Generator, objects: int) -> bytes:
+    """Draw dark round parts on a light ground, as a camera above a belt would see them."""
+    image = np.full((240, 360, 3), 235, np.uint8)
+    for _ in range(objects):
+        center = (int(rng.integers(20, 340)), int(rng.integers(20, 220)))
+        cv2.circle(image, center, int(rng.integers(5, 18)), (90, 80, 70), -1, cv2.LINE_AA)
+    png: bytes = cv2.imencode(".png", image)[1].tobytes()
+    return png
+
+
+def _marked(png: bytes, processor: str) -> bytes:
+    """Show in the picture what a processor found, as the overlay of a real one does."""
+    image = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_COLOR)
+    if image is None:
+        raise ValueError
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    if processor == "edge_detection":
+        image = cv2.addWeighted(image, 0.35, np.full_like(image, 255), 0.65, 0)
+        image[cv2.dilate(cv2.Canny(gray, 60, 160), np.ones((2, 2), np.uint8)) > 0] = (60, 60, 200)
+    else:
+        found, _ = cv2.findContours((gray < 160).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        for outline in found:
+            (x, y), radius = cv2.minEnclosingCircle(outline)
+            cv2.circle(image, (round(x), round(y)), round(radius) + 4, (208, 120, 75), 2, cv2.LINE_AA)
+    marked: bytes = cv2.imencode(".png", image)[1].tobytes()
+    return marked
+
+
+def _report(processor: str, objects: int, rng: np.random.Generator) -> dict[str, Any]:
+    """Return what the processor would write about one file."""
+    reports: dict[str, dict[str, Any]] = {
+        "blob_detection": {"blob_count": objects, "avg_blob_size": round(float(rng.normal(22, 4)), 1), "passed": True},
+        "edge_detection": {"edge_density": round(float(rng.beta(2, 9)), 3), "dominant_direction": "horizontal"},
+        "image_quality": {
+            "sharpness": round(float(rng.gamma(9, 14)), 1),
+            "brightness": round(float(rng.normal(180, 12)), 1),
+            "in_focus": True,
+        },
+        "histogram_analysis": {"mean_intensity": round(float(rng.normal(128, 9)), 1), "peaks": 2},
+        "contour_analysis": {"contours": objects, "shape": str(rng.choice(["round", "oval", "open"]))},
+    }
+    return reports[processor]
+
+
 def _fill(storage: DemoStorage, now: float) -> None:
     rng = np.random.default_rng(7)
     for i in range(60):
@@ -176,17 +220,14 @@ def _fill(storage: DemoStorage, now: float) -> None:
         at = now - 40 - i * 95
         labels = {"task_id": task_id, "processor_name": processor, "processor_version": "1.0.0"}
         objects = int(rng.integers(3, 19))
-        report = {"source": f"frame_{i:04}.png", "objects": objects, "mean_area": 412.5}
+        source = _picture(rng, objects)
+        report = {"file": f"frame_{i:04}.png", **_report(processor, objects, rng)}
         storage.put(
             "artifacts", f"{i:02x}/a/{task_id}r", json.dumps(report).encode(), "application/json", at,
             name="report.json", **labels,
         )  # fmt: skip
         if processor in {"blob_detection", "edge_detection"}:
-            image = np.full((240, 360, 3), 235, np.uint8)
-            for _ in range(objects):
-                center = (int(rng.integers(20, 340)), int(rng.integers(20, 220)))
-                cv2.circle(image, center, int(rng.integers(5, 18)), (90, 80, 70), -1, cv2.LINE_AA)
-            png = cv2.imencode(".png", image)[1].tobytes()
+            png = _marked(source, processor)
             storage.put("artifacts", f"{i:02x}/b/{task_id}i", png, "image/png", at, name="overlay.png", **labels)
 
     metrics: tuple[tuple[str, str, int, Any], ...] = (
@@ -230,13 +271,21 @@ def _prepared() -> Path:
     """Return a copy of the shipped settings, which the demo may change, with one user per role and a short history."""
     place = Path(tempfile.mkdtemp(prefix="tapline-demo-"))
     atexit.register(shutil.rmtree, place, ignore_errors=True)
-    shutil.copytree(api_server.CONFIG_ROOT, place / "config", ignore=shutil.ignore_patterns("*.py", "__pycache__"))
-    access = open_access(place / "data/dashboard.db", place / "config")
+    shutil.copytree(api_server.CONFIG_ROOT, place / "src/config", ignore=shutil.ignore_patterns("*.py", "__pycache__"))
+    shutil.copytree("src/algorithms", place / "src/algorithms", ignore=shutil.ignore_patterns("__pycache__"))  # to read
+    rng = np.random.default_rng(3)
+    for name in PROCESSORS:  # to try settings with
+        folder = place / "input" / name
+        folder.mkdir(parents=True)
+        for i in range(6):
+            (folder / f"frame_{i:04}.png").write_bytes(_picture(rng, int(rng.integers(3, 14))))
+    access = open_access(place / "data/dashboard.db", place / "src/config", allow_clients=False)
     for role in Role:
         access.accounts.create(role.value, role, COMMAND_LINE, PASSWORD)
+    editor = Caller("editor", Role.EDITOR)
     setting = ("algorithms/image_quality.toml", "thresholds.min_sharpness")
-    access.editor.apply([Change(*setting, 100.0, 140.0)], "editor", "Blurred images passed")
-    access.editor.apply([Change(*setting, 140.0, 100.0)], "editor", "Good images of dark parts were rejected")
+    access.editor.apply([Change(*setting, 100.0, 140.0)], editor, "Blurred images passed")
+    access.editor.apply([Change(*setting, 140.0, 100.0)], editor, "Good images of dark parts were rejected")
     return place
 
 
@@ -248,7 +297,7 @@ def create_demo(state: str) -> Flask:
     place = Path(tempfile.mkdtemp(prefix="tapline-demo-"))
     atexit.register(shutil.rmtree, place, ignore_errors=True)
     shutil.copytree(_prepared(), place, dirs_exist_ok=True)
-    config = place / "config"
+    config = place / "src/config"
     runtime = load_runtime_config(config / "pipeline.toml")
     routes = load_routes_toml(config / "routes.toml", config_root=config)
     discovery = DiscoveryService(runtime, routes, storage)
@@ -274,7 +323,7 @@ def create_demo(state: str) -> Flask:
         for name, detail in services.items()
     ]
     prometheus: Any = DemoPrometheus(state, fingerprint(config))
-    api_server.app.extensions[ACCESS_KEY] = open_access(place / "data/dashboard.db", config)
+    api_server.app.extensions[ACCESS_KEY] = open_access(place / "data/dashboard.db", config, allow_clients=False)
     api_server.app.extensions[EXTENSION_KEY] = PipelineServices(
         stats=PipelineStats(prometheus),
         status=StatusService(checks),

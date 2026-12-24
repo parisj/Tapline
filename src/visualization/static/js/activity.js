@@ -48,12 +48,17 @@ export function activity(steps, { times, seconds, top, label }) {
   );
 }
 
+/** Where the bars begin and end. A day later the clock shows the same time again. */
+export const ends = (times, seconds) => {
+  const start = clock(times[0] - seconds);
+  return [times.at(-1) - times[0] + seconds >= DAY ? `yesterday ${start}` : start, clock(times.at(-1))];
+};
+
 /** Says what a column of bars shows: the time it covers, and what the highest bar stands for. */
 export const activityHeading = (times, seconds, top) =>
   h(
     "span",
     { class: "scale" },
     h("span", null, seconds === 60 ? "Files per minute" : `Files per ${seconds / 60} minutes`, `, highest bar ${count(top)}`),
-    h("span", null, times.at(-1) - times[0] + seconds >= DAY ? `yesterday ${clock(times[0] - seconds)}` : clock(times[0] - seconds)),
-    h("span", null, clock(times.at(-1))),
+    ends(times, seconds).map((text) => h("span", null, text)),
   );

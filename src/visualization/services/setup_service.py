@@ -48,12 +48,21 @@ class SetupService:
         for processor, shown in zip(found.processors, answer["processors"], strict=True):
             shown["settings"] = [_with_limits(value) for value in processor.settings]
         answer["general"] = [_with_limits(value) for value in found.general]
+        is_up = self._clients_up() if found.clients else {}
+        for client in answer["clients"]:
+            client["is_up"] = is_up.get(client["name"])  # None: nobody says
         return answer
 
     def _keep_folders(self, found: Review) -> None:
         routed = [folder for folder in found.folders if folder.processor]
         if not found.problems or not self._folders:
             self._folders = routed
+
+    def _clients_up(self) -> dict[str, bool]:
+        result = self._prometheus.query("tapline_client_up")
+        if not result.success or result.data.get("status") != "success":
+            return {}
+        return {row["metric"].get("client", ""): row["value"][1] == "1" for row in result.data["data"]["result"]}
 
     def _state(self, found: Review) -> str:
         if found.problems:

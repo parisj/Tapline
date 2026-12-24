@@ -1,10 +1,10 @@
 /** What did the processors measure? A list of metrics, and one metric in detail. */
 
 import { failure, get } from "../api.js";
-import { bars, heatmap, line, scatter, sparkline } from "../charts.js";
+import { bars, course, heatmap, line, scatter } from "../charts.js";
 import { h } from "../dom.js";
-import { UNKNOWN, axis, count, number, percent } from "../format.js";
-import { INCOMPLETE, block, breakable, choice, empty, figures, heading, link, loading, notice, processorLink, select, table } from "../parts.js";
+import { UNKNOWN, axis, count, number, percent, plural, timeAxis } from "../format.js";
+import { INCOMPLETE, block, breakable, choice, empty, figures, heading, loading, notice, processorLink, select } from "../parts.js";
 import { address } from "../router.js";
 
 const RANGES = [["60", "1 hour"], ["1440", "24 hours"], ["", "All"]];
@@ -18,15 +18,28 @@ export function load({ metric, processor, version, range = "" }) {
     const query = { algorithm: processor, version, time_range: range };
     return { metric: get(`metrics/${encodeURIComponent(metric)}/data`, query) };
   }
-  return { metrics: get("metrics", { refresh: "true", time_range: range }) };
+  const metrics = get("metrics", { refresh: "true", time_range: range });
+  return { metrics, details: metrics.then((answer) => drawings(answer, processor, range)) };
 }
 
-export const render = ({ metric, metrics }, params) => (params.metric ? detail(metric, params) : list(metrics, params));
+const keyOf = ({ metric_name: name, processor_name: processor, processor_version: version }) => JSON.stringify([processor, version, name]);
+
+/** The list has all numbers. What is drawn from single values, such as positions, has to be asked for. */
+async function drawings({ data }, processor, range) {
+  const wanted = (data?.metrics ?? []).filter((metric) => !isNumeric(metric) && (!processor || metric.processor_name === processor));
+  const answers = wanted.map(async (metric) => {
+    const query = { algorithm: metric.processor_name, version: metric.processor_version, time_range: range };
+    return [keyOf(metric), await get(`metrics/${encodeURIComponent(metric.metric_name)}/data`, query)];
+  });
+  return Object.fromEntries(await Promise.all(answers));
+}
+
+export const render = ({ metric, metrics, details }, params) => (params.metric ? detail(metric, params) : list(metrics, details, params));
 
 const ranges = (params) =>
   choice("Time range", RANGES, params.range ?? "", (range) => address("metrics", { ...params, range }));
 
-function list(result, params) {
+function list(result, details, params) {
   const names = [...new Set((result?.data?.metrics ?? []).map((metric) => metric.processor_name))].sort();
   const filter = select("processor", "Processor", [["", "All processors"], ...names.map((name) => [name, name])], params.processor ?? "", (processor) => {
     location.hash = address("metrics", { ...params, processor });
@@ -48,25 +61,72 @@ function list(result, params) {
     head,
     !data.complete && notice(INCOMPLETE),
     rows.length
-      ? block(
-          null,
-          table(
-            "Metrics",
-            [
-              { name: "Metric", cell: (metric) => link("metrics", open(metric), breakable(metric.metric_name)) },
-              { name: "Processor", cell: (metric) => processorLink(metric.processor_name) },
-              { name: "Mean over time", wide: true, cell: (metric) => sparkline(metric.trend, `Course of ${metric.metric_name}`) },
-              { name: "Values", num: true, wide: true, cell: (metric) => count(metric.count) },
-              { name: "Mean", num: true, cell: (metric) => number(metric.avg) },
-              { name: "Min", num: true, wide: true, cell: (metric) => number(metric.min) },
-              { name: "Max", num: true, wide: true, cell: (metric) => number(metric.max) },
-            ],
-            rows,
-          ),
-        )
+      ? h("div", { class: "panels" }, rows.map((metric) => panel(metric, open(metric), details?.[keyOf(metric)])))
       : empty("No metrics in this period."),
   ];
 }
+
+/** One metric with everything that belongs to it. The drawing depends on what the metric is. */
+function panel(metric, params, more) {
+  const { metric_name: name, processor_name: processor, count: all } = metric;
+  return h(
+    "section",
+    { class: "panel", "aria-label": `${name} of ${processor}` },
+    h("header", null, h("h2", null, h("a", { href: address("metrics", params) }, breakable(name))), h("span", { class: "muted" }, breakable(processor)), h("span", { class: "muted" }, plural(all, "value"))),
+    isNumeric(metric) ? numeric(metric) : drawn(metric, more),
+  );
+}
+
+const isNumeric = ({ avg }) => avg !== null && avg !== undefined;
+const isRate = ({ aggregation_types: types }) => types.includes("RATE") && !types.includes("STATS");
+
+function numeric(metric) {
+  const { metric_name: name, processor_name: processor, trend: steps, avg, min, max } = metric;
+  const latest = steps.findLast((step) => step.avg !== null)?.avg;
+  const rate = isRate(metric);
+  const show = rate ? percent : number;
+  return [
+    facts([["Latest", show(latest)], [rate ? "Yes, in total" : "Mean", show(avg)], ...(rate ? [] : [["Lowest", show(min)], ["Highest", show(max)]])]),
+    steps.length > 1 &&
+      course({
+        label: `${name} of ${processor}`,
+        steps: rate ? steps.map(({ time, avg: share }) => ({ time, avg: share, min: share, max: share })) : steps,
+        formatX: timeAxis(steps.map(({ time }) => time)),
+        formatY: rate ? percent : undefined,
+      }),
+  ];
+}
+
+/** What is no number: places as a map, categories with their shares. */
+function drawn({ metric_name: name, processor_name: processor }, more) {
+  if (!more) return loading();
+  if (!more.ok) return notice(failure(more, "The values are"));
+  const { ellipse, categories } = more.data.artifacts ?? {};
+  if (categories) return shares(categories);
+  if (!ellipse) return h("p", { class: "muted" }, "No drawing for this kind of value.");
+  return [
+    facts([["Centre", `${number(ellipse.center_x)}, ${number(ellipse.center_y)}`], ["Spread", `${number(ellipse.semi_major / 2)} by ${number(ellipse.semi_minor / 2)}`]]),
+    scatter({ label: `${name} of ${processor}`, points: ellipse.points.slice(-LATEST), outline: ellipseOutline(ellipse), hasTable: false }),
+  ];
+}
+
+const MOST_CATEGORIES = 7;
+
+function shares(categories) {
+  const sorted = Object.entries(categories).sort((a, b) => b[1] - a[1]);
+  const total = sorted.reduce((sum, [, n]) => sum + n, 0);
+  const rest = sorted.slice(MOST_CATEGORIES);
+  const shown = [...sorted.slice(0, MOST_CATEGORIES), ...(rest.length ? [[`${rest.length} others`, rest.reduce((sum, [, n]) => sum + n, 0)]] : [])];
+  return h(
+    "dl",
+    { class: "shares" },
+    shown.map(([name, n]) =>
+      h("div", null, h("dt", null, breakable(name)), h("dd", null, percent(n / total)), h("dd", { class: "muted" }, count(n)), h("progress", { max: total, value: n, "aria-hidden": "true" })),
+    ),
+  );
+}
+
+const facts = (rows) => h("dl", { class: "readout" }, rows.map(([name, value]) => h("div", null, h("dt", null, name), h("dd", null, value))));
 
 function detail(result, params) {
   const parent = h("a", { href: address("metrics", { range: params.range }) }, "Metrics");

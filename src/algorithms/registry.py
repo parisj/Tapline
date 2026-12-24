@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable
 from functools import partial
-from importlib import import_module
+from importlib import import_module, invalidate_caches, reload
+from importlib.util import find_spec
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from src.utils.logging import get_logger
@@ -73,6 +76,18 @@ def build_default_registry() -> ProcessorRegistry:
     for (name, version), location in PROCESSORS.items():
         registry.register(name, version, partial(_load, location))
     return registry
+
+
+def forget_loaded(module: str) -> None:
+    """Read this file and the module of a processor again, after both were changed."""
+    invalidate_caches()
+    for name in (module, __name__):
+        # Python takes the compiled file for current when a change has the same size and second as the one before.
+        spec = find_spec(name)
+        if spec and spec.cached:
+            Path(spec.cached).unlink(missing_ok=True)
+    sys.modules.pop(module, None)
+    reload(sys.modules[__name__])
 
 
 # Backwards compatibility aliases (deprecated)

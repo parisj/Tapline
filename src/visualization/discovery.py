@@ -13,6 +13,7 @@ from minio.error import S3Error
 from src.domain.evaluation import mask_to_kind_names
 from src.utils.logging import get_logger
 from src.visualization.constants import MINIO_MAX_OBJECTS, get_mime_from_extension
+from src.visualization.course import course
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -22,8 +23,6 @@ if TYPE_CHECKING:
     from src.storage.minio_service import MinioStorageService
 
 logger = get_logger(__name__)
-
-MAX_TREND = 60  # windows shown in the list of metrics
 
 
 @dataclass(frozen=True)
@@ -138,6 +137,7 @@ class DiscoveryService:
             return self._metrics_cache[cache_key]
 
         metrics: dict[tuple[str, str, str], MetricInfo] = {}
+        windows: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
         for key, doc in self._documents("aggregates", time_range_minutes):
             identity = (doc.get("processor_name", ""), doc.get("processor_version", ""), doc.get("metric_name", ""))
             name, version, metric_name = identity
@@ -158,12 +158,14 @@ class DiscoveryService:
                         "avg": None,
                         "min": None,
                         "max": None,
-                        "trend": [],
                     },
                 )
             metrics[identity].artifact_key = key
             _merge_summary(metrics[identity].summary, doc.get("summary", {}))
+            windows.setdefault(identity, []).append(_window(doc))
 
+        for identity, metric in metrics.items():
+            metric.summary["trend"] = course(windows[identity])
         found = list(metrics.values())
         self._metrics_cache[cache_key] = found
         return found
@@ -353,6 +355,21 @@ class DiscoveryService:
         return get_mime_from_extension(filename)
 
 
+def _window(document: dict[str, Any]) -> dict[str, Any]:
+    """Return what the course of a metric needs of one document. A window without a sum has no numbers in it."""
+    summary = document.get("summary", {})
+    numbers = summary.get("numeric_count", summary.get("count")) or 0
+    is_known = None not in (summary.get("sum"), summary.get("min"), summary.get("max"))
+    return {
+        "start": document.get("window_start_unix"),
+        "end": document.get("window_end_unix"),
+        "numbers": numbers if is_known else 0,
+        "sum": summary.get("sum"),
+        "min": summary.get("min"),
+        "max": summary.get("max"),
+    }
+
+
 def _merge_summary(total: dict[str, Any], window: dict[str, Any]) -> None:
     """Add one window to a running summary.
 
@@ -364,8 +381,6 @@ def _merge_summary(total: dict[str, Any], window: dict[str, Any]) -> None:
     if numbers == 0:
         return
     total["numeric_count"] += numbers
-    if window.get("sum") is not None:
-        total["trend"] = [*total["trend"], window["sum"] / numbers][-MAX_TREND:]
     for key, choose in (("sum", sum), ("min", min), ("max", max)):
         known = [value for value in (total[key], window.get(key)) if value is not None]
         total[key] = choose(known) if known else None
