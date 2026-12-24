@@ -49,11 +49,12 @@ Everybody can look around. To change settings, sign in as `editor` with the pass
 
 ## Run it
 
-You need [Kafka](https://kafka.apache.org), [MinIO](https://min.io) and [Prometheus](https://prometheus.io). They are
-not part of this repository.
+You need Linux, and Docker or Podman with Compose. They run [Kafka](https://kafka.apache.org),
+[SeaweedFS](https://github.com/seaweedfs/seaweedfs) and [Prometheus](https://prometheus.io) for you, on your own machine.
 
 ```bash
-cp .env.example .env                    # addresses, and the keys of MinIO
+cp .env.example .env                    # then fill in the two keys and the password
+pixi run services                       # Kafka, SeaweedFS and Prometheus
 mkdir -p input/{blob,edge}_detection input/{histogram,contour}_analysis input/image_quality
 pixi run check-setup                    # is everything configured right?
 pixi run user add ada --role admin      # the first administrator, with a first password
@@ -187,7 +188,7 @@ where the dashboard runs. More: [docs/operations.md](docs/operations.md#claude).
 <p>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-dark.svg">
-  <img src="docs/images/architecture-light.svg" alt="Directories, Kafka, Workers, MinIO and Dashboard in a row. Workers also feed Prometheus, which the dashboard reads, and the aggregation, which writes to MinIO." width="100%">
+  <img src="docs/images/architecture-light.svg" alt="Directories, Kafka, Workers, Storage and Dashboard in a row. Workers also feed Prometheus, which the dashboard reads, and the aggregation, which writes to the storage." width="100%">
 </picture>
 </p>
 
@@ -196,9 +197,9 @@ where the dashboard runs. More: [docs/operations.md](docs/operations.md#claude).
 | **Directories** | A file that has stopped growing becomes a task. The directory decides which processor runs | [`src/ingest`](src/ingest), [`src/dispatch`](src/dispatch) |
 | **Kafka** | Tasks, results and measurements are events that wait until someone has time for them | [`src/streaming`](src/streaming) |
 | **Workers** | A pool of threads runs the processors | [`src/workers`](src/workers), [`src/algorithms`](src/algorithms) |
-| **MinIO** | Files are stored under the hash of their content, so the same result is kept once | [`src/storage`](src/storage) |
+| **Storage** | [SeaweedFS](https://github.com/seaweedfs/seaweedfs), or another S3 server. Files are stored under the hash of their content, so the same result is kept once | [`src/storage`](src/storage) |
 | **Aggregation** | Measurements become one summary per metric and minute | [`src/app/flink_aggregation.py`](src/app/flink_aggregation.py) |
-| **Dashboard** | Shows what MinIO and Prometheus hold | [`src/visualization`](src/visualization) |
+| **Dashboard** | Shows what the storage and Prometheus hold | [`src/visualization`](src/visualization) |
 
 Every part can stop and start on its own; what was not finished is done again. More:
 [docs/architecture.md](docs/architecture.md).

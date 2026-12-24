@@ -5,11 +5,24 @@
 | Service | Default address | Needed for |
 |---|---|---|
 | Kafka | `localhost:9092` | Everything |
-| MinIO, or another S3 storage | `localhost:9000` | Everything |
+| SeaweedFS, or another S3 storage | `localhost:9000` | Everything |
 | Prometheus | `localhost:9091` | Figures and history in the dashboard |
-| Grafana, Loki, Jaeger | | Optional. Dashboards and settings are in [`observability/`](../observability) |
+| Grafana | `localhost:3000` | Optional. More detail over a longer time |
 
-Let Prometheus read the pipeline on port 8000 and the aggregation on port 8001.
+[`compose.yaml`](../compose.yaml) starts them on a machine with Linux, with Docker (Compose 2 or later) or with Podman
+and podman-compose 1.6 or later:
+
+| Command | Does |
+|---|---|
+| `pixi run services` | Starts Kafka, SeaweedFS and Prometheus, and waits until they work |
+| `pixi run services --profile observability` | Also starts Grafana. Sign in as `admin` |
+| `pixi run services-down` | Stops them all. The data stays in the volumes `tapline_*` |
+
+It takes the keys of the storage and the password of Grafana from `.env` and starts nothing while one is missing. Only this
+machine reaches the services. One node of Kafka and one disk are no protection against a broken machine: use services
+of your own when you need that. How the storage is set up, and how to move to it from MinIO: [Storage](#storage).
+
+With services of your own, let Prometheus read the pipeline on port 8000 and the aggregation on port 8001.
 
 At its start the pipeline waits for Kafka and creates the topics that are missing, with the partitions in `kafka.toml`.
 A partition is read by one worker, so the topic of the tasks needs at least as many partitions as there are workers. A
@@ -18,6 +31,47 @@ topic that exists is never changed. When it has too few partitions, the log says
 ```bash
 kafka-topics.sh --bootstrap-server localhost:9092 --alter --topic tapline.tasks --partitions 32
 ```
+
+## Storage
+
+Tapline ships with [SeaweedFS](https://github.com/seaweedfs/seaweedfs) (Apache 2.0). Every S3 server that supports
+conditional writes (`If-Match`, `If-None-Match`) works. An existing MinIO keeps working, but it has not been developed
+since April 2026. The settings are called `MINIO_…` and `minio.toml` for all of them.
+
+What `compose.yaml` does with SeaweedFS:
+
+- **Only its S3 port can be reached**, from this machine and with the keys. Its other parts, master, volume and filer,
+  ask nobody for a password, so they listen inside the container only. Do not publish their ports, 9333, 8080, 8888 and
+  the same plus 10000.
+- **What is confirmed is on the disk.** SeaweedFS leaves that to the operating system unless told otherwise, and a power
+  cut could take results of files Tapline counts as done. The service switches it on for all buckets at every start. With
+  a SeaweedFS of your own, run once in `weed shell`: `fs.configure -locationPrefix=/buckets/ -fsync -apply`.
+- It sends no usage statistics to its makers.
+- Its own metrics are not collected: their port has no password either. Trouble with the storage shows as failed tasks.
+
+### Move from MinIO
+
+This copies everything with [rclone](https://rclone.org) and changes nothing in MinIO:
+
+1. Stop the pipeline and the dashboard. When MinIO runs on port 9000 of this machine, start it on another one, here 9100.
+2. Fill `.env` with the keys for the new storage, and `pixi run services`.
+3. Copy, with the keys of both:
+
+   ```bash
+   export RCLONE_CONFIG_OLD_TYPE=s3 RCLONE_CONFIG_OLD_PROVIDER=Minio RCLONE_CONFIG_OLD_ENDPOINT=http://localhost:9100
+   export RCLONE_CONFIG_OLD_ACCESS_KEY_ID=... RCLONE_CONFIG_OLD_SECRET_ACCESS_KEY=...
+   export RCLONE_CONFIG_NEW_TYPE=s3 RCLONE_CONFIG_NEW_PROVIDER=SeaweedFS RCLONE_CONFIG_NEW_ENDPOINT=http://localhost:9000
+   export RCLONE_CONFIG_NEW_ACCESS_KEY_ID=... RCLONE_CONFIG_NEW_SECRET_ACCESS_KEY=...
+   pixi exec rclone copy old: new: --metadata --checksum --progress
+   pixi exec rclone check old: new: --one-way
+   ```
+
+   `--metadata` is needed: it takes along which task and processor a file belongs to. The first command can be repeated;
+   it copies only what is missing.
+4. Start the pipeline and the dashboard. Keep MinIO until you have seen your tasks and metrics.
+
+The storage dates every object with the time of the copy, so *Tasks* shows that time for older tasks. Metrics keep
+theirs.
 
 ## Maintenance
 
@@ -110,7 +164,7 @@ and length of a window. Comments in the files stay; a list with comments between
 values of a form are written, or none when one is wrong. Someone else's change in the meantime is not overwritten.
 
 Folders and clients need the role `developer`, because whoever adds one decides which files are read. Addresses and
-sign-ins of Kafka and MinIO can only be changed in the files: whoever changes one decides where passwords are sent. The
+sign-ins of Kafka and the storage can only be changed in the files: whoever changes one decides where passwords are sent. The
 same holds for the model files of `model_yolo_segmentation` and `model_inference`, because such a file can contain code,
 and for texts a processor did not declare. Processors of your own mark such settings with `only_in_file=True`.
 
@@ -279,7 +333,7 @@ only. The pipeline submits the job `tapline-metric-aggregation` when it starts, 
 - **Code from the dashboard is off** unless `DASHBOARD_ALLOW_CODE` says otherwise. See [Claude](#claude).
 - It runs on the server waitress, with 32 requests at the same time. When it is stopped, running requests have 5 seconds
   to finish.
-- Use TLS and SASL for Kafka and HTTPS for MinIO outside of a trusted network. Whoever can write to the task topic can
+- Use TLS and SASL for Kafka and HTTPS for the storage outside of a trusted network. Whoever can write to the task topic can
   make a worker process any file in the watched folders, but no other: a path that leads out of the folder of its task,
   also through a link, fails with `OutsideFolderError`.
 - The metrics on ports 8000 and 8001 are open to the network.
@@ -296,15 +350,33 @@ only. The pipeline submits the job `tapline-metric-aggregation` when it starts, 
 | `tapline_kafka_consume_errors_total` | Messages that could not be read |
 | `tapline_kafka_produce_errors_total` | Events Kafka did not take |
 
-Run the pipeline under a supervisor that restarts it, such as systemd. It ends with an error when it cannot do its
-work, and starts again where it left off.
+The rules in [`observability/alerts.yml`](../observability/alerts.yml) watch the first four of them:
+
+| Alert | Fires when |
+|---|---|
+| `TaplinePipelineSilent` | The pipeline has not reported for 2 minutes |
+| `TaplineTasksFail` | A task failed in the last 10 minutes |
+| `TaplineTasksPileUp` | The number of waiting tasks has been rising for 15 minutes |
+| `TaplineTasksStuck` | Tasks wait, and none has been finished for 20 minutes |
+| `TaplineClientUnreachable` | A device could not be read for 5 minutes |
+
+The Prometheus of `compose.yaml` uses them and shows them at `http://localhost:9091/alerts`. **It sends no messages.**
+For that, connect an [Alertmanager](https://prometheus.io/docs/alerting/latest/alertmanager/) in
+`observability/prometheus.yml`. The number of waiting tasks counts from the start of the pipeline, so it is too low when
+tasks from an earlier run were still waiting then.
+
+Grafana has one dashboard, *Tapline*: tasks, failures, durations, Kafka, the aggregation and other devices.
+
+Run the pipeline under a supervisor that restarts it, such as systemd. When it cannot do its work, it stops all its
+processes, shows its last output and ends with an error. After a restart it goes on where it left off. It ends with 0
+only when it was asked to stop.
 
 ## When something is wrong
 
 | You see | It means | Do |
 |---|---|---|
 | "Prometheus does not answer, so the figures are unknown" | Figures cannot be read. Tasks may run normally | Check Prometheus |
-| "The storage does not answer" | MinIO is away. Aggregation waits, tasks with files fail | Start MinIO. The aggregation catches up. `pixi run reprocess <folder key>` runs the whole folder again, also the failed files |
+| "The storage does not answer" | It is away. Aggregation waits, tasks with files fail | Start it. The aggregation catches up. `pixi run reprocess <folder key>` runs the whole folder again, also the failed files |
 | Pipeline is "Down", "Not reporting" | The process does not run, or Prometheus does not read port 8000 | Check the process, then the target in Prometheus |
 | The pipeline ends right after the start | The setup is wrong, and the log names what | `pixi run check-setup`, and fix what it lists |
 | Saving says the file cannot be written | The dashboard may not write to `src/config` | Change the permissions, or edit the file |

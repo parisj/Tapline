@@ -26,7 +26,6 @@ from src.observability.metrics import (
     JOBS_CREATED,
     JOBS_FAILED,
     JOBS_IN_PROGRESS,
-    KAFKA_CONSUMER_LAG,
     KAFKA_MESSAGES_CONSUMED,
     KAFKA_MESSAGES_PRODUCED,
     MINIO_OBJECTS_STORED,
@@ -101,10 +100,6 @@ class TestMetricTypesAndMetadata:
     def test_pipeline_up_is_unlabeled_gauge(self) -> None:
         assert isinstance(PIPELINE_UP, Gauge)
         assert PIPELINE_UP._labelnames == ()
-
-    def test_kafka_consumer_lag_labels(self) -> None:
-        assert isinstance(KAFKA_CONSUMER_LAG, Gauge)
-        assert KAFKA_CONSUMER_LAG._labelnames == ("topic", "partition", "consumer_group")
 
     def test_flink_aggregations_produced_is_unlabeled_counter(self) -> None:
         assert isinstance(FLINK_AGGREGATIONS_PRODUCED, Counter)

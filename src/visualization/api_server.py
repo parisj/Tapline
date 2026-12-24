@@ -106,7 +106,7 @@ def build_checks(
             lambda: check_kafka(kafka.bootstrap_servers, build_security_config(kafka)),
             links.get("kafka"),
         ),
-        ServiceCheck("MinIO", lambda: check_minio(minio), links.get("minio")),
+        ServiceCheck("Storage", lambda: check_minio(minio), links.get("minio")),
         ServiceCheck("Prometheus", lambda: check_prometheus(prometheus), links.get("prometheus")),
     ]
 
@@ -150,7 +150,7 @@ def connect_prometheus() -> PrometheusService:
 def connect_storage(
     minio: MinioConfig, runtime: RuntimeConfig, routes: dict[str, LoadedRoute], prometheus: PrometheusService
 ) -> None:
-    """Connect to MinIO and give the endpoints that read stored data what they need."""
+    """Connect to the storage and give the endpoints that read stored data what they need."""
     storage = MinioStorageService(minio, impatient_client(read_timeout=5.0))
     discovery = DiscoveryService(runtime, routes, storage)
     init_metrics_bp(storage, discovery, ArtifactComputer())
@@ -162,11 +162,11 @@ def connect_storage(
 
 
 def keep_trying(connect: Callable[[], None], wait: Callable[[float], None] = time.sleep) -> None:
-    """Call ``connect`` until it succeeds, so that the dashboard may start before MinIO."""
+    """Call ``connect`` until it succeeds, so that the dashboard may start before the storage."""
     while True:
         try:
             connect()
-        except Exception as error:  # MinIO raises urllib3, S3 and socket errors here; all mean "not yet".
+        except Exception as error:  # The client raises urllib3, S3 and socket errors here; all mean "not yet".
             logger.warning("Storage is not available, trying again in %.0f s: %s", _RETRY_SECONDS, error)
             wait(_RETRY_SECONDS)
         else:

@@ -13,5 +13,5 @@ reading = "auto"
 [links]
 pipeline = "http://localhost:3000"      # Grafana
 kafka = ""
-minio = "http://localhost:9001"         # MinIO console
+minio = ""                              # The storage. SeaweedFS has no page that is safe to open to others
 prometheus = "http://localhost:9091"

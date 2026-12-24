@@ -26,6 +26,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A processor has the tabs *Results*, *Settings* and *Code*. *Try it* compares other settings on the newest files before they are saved
 - Metrics stand below their processor, the log is grouped by day and shows changed lines of code, and *Tasks* opens the newest result right away
 
+### Services
+
+- `pixi run services` starts Kafka, SeaweedFS and Prometheus with Docker or Podman, and Grafana on request
+- **SeaweedFS is the storage Tapline ships with**, because MinIO is not maintained any more. An existing MinIO keeps working, and [Operations](docs/operations.md#storage) says how to move
+- One Grafana dashboard with metrics that exist, and alerts for Prometheus. The files for Loki, Promtail and Jaeger are gone, and so are metrics that never counted anything
+- When the pipeline crashes, the runner shows its last output and ends with an error. The aggregation and the collector are started again after pauses that get longer
+- Tracing is off until something receives the traces
+- `SECURITY.md` says how to report a problem. CI runs the integration and end-to-end tests against real services
+
 ### Security
 
 - New page *Security*: whether stored files, the history of events and the log of changes are still what was written, checked by their SHA-256 hashes. The same at `GET /api/integrity`, and for Claude as `check_integrity`

@@ -1,0 +1,14 @@
+# Updates of the actions CI uses and of the services in compose.yaml. Dependabot cannot read pixi.lock, so the packages are updated by hand: pixi update.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly

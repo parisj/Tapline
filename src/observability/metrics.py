@@ -94,12 +94,6 @@ KAFKA_CONSUME_ERRORS = Counter(
     ["topic", "error_type"],
 )
 
-KAFKA_CONSUMER_LAG = Gauge(
-    "tapline_kafka_consumer_lag",
-    "Kafka consumer lag (messages behind)",
-    ["topic", "partition", "consumer_group"],
-)
-
 KAFKA_PRODUCE_LATENCY = Histogram(
     "tapline_kafka_produce_latency_seconds",
     "Kafka message produce latency",
@@ -131,22 +125,10 @@ MINIO_OBJECTS_STORED = Counter(
     ["bucket"],
 )
 
-MINIO_BYTES_STORED = Counter(
-    "tapline_minio_bytes_stored_total",
-    "Total bytes stored in MinIO",
-    ["bucket"],
-)
-
 MINIO_DEDUP_HITS = Counter(
     "tapline_minio_dedup_hits_total",
     "Objects deduplicated (already existed)",
     ["bucket"],
-)
-
-MINIO_ERRORS = Counter(
-    "tapline_minio_errors_total",
-    "MinIO operation errors",
-    ["bucket", "operation", "error_type"],
 )
 
 # =============================================================================
@@ -156,11 +138,6 @@ MINIO_ERRORS = Counter(
 FLINK_AGGREGATIONS_PRODUCED = Counter(
     "tapline_flink_aggregations_produced_total",
     "Total metric aggregations produced",
-)
-
-FLINK_EVENTS_PROCESSED = Counter(
-    "tapline_flink_events_processed_total",
-    "Total events processed by Flink aggregation",
 )
 
 # =============================================================================
@@ -187,18 +164,6 @@ WORKER_POOL_SIZE = Gauge(
 # Ingest Metrics
 # =============================================================================
 
-FILES_DISCOVERED = Counter(
-    "tapline_files_discovered_total",
-    "Total files discovered by observer",
-    ["directory_key"],
-)
-
-FILES_READY = Counter(
-    "tapline_files_ready_total",
-    "Files that passed readiness check",
-    ["directory_key"],
-)
-
 CLIENT_UP = Gauge(
     "tapline_client_up",
     "Whether another device could be read at the last look (1=yes, 0=no)",
@@ -209,11 +174,6 @@ CLIENT_FILES = Counter(
     "tapline_client_files_total",
     "Files copied from other devices",
     ["client", "directory_key"],
-)
-
-INGEST_QUEUE_SIZE = Gauge(
-    "tapline_ingest_queue_size",
-    "Current size of the ingest queue",
 )
 
 # =============================================================================

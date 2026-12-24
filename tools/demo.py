@@ -1,4 +1,4 @@
-"""Run the dashboard with made-up data, without Kafka, MinIO or Prometheus.
+"""Run the dashboard with made-up data, without Kafka, a storage or Prometheus.
 
 pixi run demo                    a pipeline with results
 pixi run demo --state empty      a new installation
@@ -388,13 +388,10 @@ def create_demo(state: str) -> Flask:
     services = {
         "Pipeline": "Running",
         "Kafka": "1 broker, 4 topics",
-        "MinIO": "4 buckets",
+        "Storage": "5 buckets",
         "Prometheus": "Healthy",
     }
-    checks = [
-        ServiceCheck(name, partial(answer, name, detail), "http://localhost:9001" if name == "MinIO" else None)
-        for name, detail in services.items()
-    ]
+    checks = [ServiceCheck(name, partial(answer, name, detail), None) for name, detail in services.items()]
     prometheus: Any = DemoPrometheus(state, fingerprint(config))
     api_server.app.extensions[ACCESS_KEY] = open_access(place / "data/dashboard.db", config, allow_clients=False)
     api_server.app.extensions[SIGN_IN_KEY] = False  # On purpose, for every address: there is nothing real to see.

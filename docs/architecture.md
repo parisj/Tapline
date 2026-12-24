@@ -1,14 +1,14 @@
 # Architecture
 
 Tapline turns files into results and measurements. Three processes and a dashboard share the work. They talk through
-Kafka and MinIO, never directly, so each can stop and start without the others.
+Kafka and the storage, never directly, so each can stop and start without the others.
 
 | Process | Module | Does |
 |---|---|---|
 | Pipeline | `src.app.main` | Watches the directories and runs the processors |
 | Aggregation | `src.app.flink_aggregation` | Sums up measurements per metric and minute |
 | Collector | `src.app.aggregate_sink` | Stores the raw values of the measurements, and the history of events |
-| Dashboard | `src.visualization.api_server` | Shows what MinIO and Prometheus hold |
+| Dashboard | `src.visualization.api_server` | Shows what the storage and Prometheus hold |
 
 `pixi run pipeline` starts the first three through a runner (`src.app.pipeline_runner`). The dashboard is started on
 its own.
@@ -25,7 +25,7 @@ its own.
    directory.
 3. A **worker** (`src/workers`) takes the task, reads the file and runs the processor. The file has to be inside the
    folder of the task and have the content it was found with.
-4. It stores the files the processor returned in MinIO, and publishes the result, one event per measurement, and
+4. It stores the files the processor returned in the storage, and publishes the result, one event per measurement, and
    `TASK_COMPLETED`. If anything fails on the way, it publishes `TASK_FAILED` with the original error instead.
 5. Once Kafka has confirmed all events of the task, the worker marks the task as done.
 6. The **aggregation** collects the measurements of a minute and stores one summary per metric. The **collector**
@@ -91,7 +91,7 @@ characters after that is cut and ends with its hash; the document has all of it.
 - Which metrics exist: the folders of the first three levels. No object is listed or read.
 - One metric: its prefix. A time range: what began in it or up to an hour before, or a day before when windows are
   longer than an hour.
-- The numbers in the list of metrics (count, sum, minimum, maximum) are metadata of the objects as well. MinIO returns
+- The numbers in the list of metrics (count, sum, minimum, maximum) are metadata of the objects as well. SeaweedFS and MinIO return
   them with the listing, so the list reads no document. Another S3 storage does not; there the dashboard reads each
   document once and remembers the numbers.
 
@@ -146,12 +146,12 @@ without it.
 ## Dashboard
 
 A Flask application on the server waitress, with a JSON interface and a page of plain ES modules, without a build step. Figures about tasks
-come from Prometheus, stored results from MinIO. A value that cannot be read is `null` in the interface and a dash on
+come from Prometheus, stored results from the storage. A value that cannot be read is `null` in the interface and a dash on
 the page. The page loads nothing from other servers and allows no inline script.
 
 | Endpoint | Returns |
 |---|---|
-| `GET /api/status` | State of the pipeline, Kafka, MinIO and Prometheus, each asked directly |
+| `GET /api/status` | State of the pipeline, Kafka, the storage and Prometheus, each asked directly |
 | `GET /api/overview?range=1h` | Figures and time series, in total and per processor (`1h`, `6h`, `24h`) |
 | `GET /api/pipeline/processors?range=24h` | Processors with their directories and results |
 | `GET /api/setup` | Folders, processors and settings as the files have them, what is wrong with them, and whether the pipeline uses them |
@@ -203,7 +203,8 @@ own, and `src/setup/code.py` writes code, registry, routes and settings as one c
 
 ## Why these parts
 
-**Kafka** keeps tasks and measurements until someone has worked on them, and shares them between workers. **MinIO**
-stores files of any size, speaks the S3 protocol and runs anywhere. **A small Python aggregation** handles every type
+**Kafka** keeps tasks and measurements until someone has worked on them, and shares them between workers. **SeaweedFS**
+stores files of any size, runs as one process and is free software under development. Tapline only speaks S3 with it,
+so another server can take its place. **A small Python aggregation** handles every type
 of measurement and needs no cluster; Flink SQL can replace it for numbers only (`TAPLINE_USE_FLINK_SQL=true`,
 experimental).

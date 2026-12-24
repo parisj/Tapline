@@ -1,0 +1,138 @@
+# What the alerts do, played through by Prometheus itself: promtool test rules observability/alerts.test.yml
+#
+# Four samples a minute. "start+stepxN" are N+1 samples, "_xN" is no sample N times, "stale" a failed scrape.
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 15s
+
+tests:
+  - name: a pipeline that works is quiet
+    interval: 15s
+    input_series:
+      - {series: 'tapline_pipeline_up{instance="p", job="tapline"}', values: "1x480"}
+      - {series: 'tapline_pipeline_up{instance="a", job="tapline"}', values: "0x480"}
+      - {series: 'tapline_tasks_created_total{instance="p", job="tapline", directory_key="blob"}', values: "3+1x480"}
+      - {series: 'tapline_tasks_completed_total{instance="p", job="tapline", processor_name="blob"}', values: "2+1x480"}
+      - {series: 'tapline_tasks_failed_total{instance="p", job="tapline", processor_name="blob", error_type="E"}', values: "1x480"}
+      - {series: 'tapline_client_up{instance="p", job="tapline", client="line_pc"}', values: "1x480"}
+    alert_rule_test:
+      - {eval_time: 60m, alertname: TaplinePipelineSilent}
+      - {eval_time: 60m, alertname: TaplineTasksFail}
+      - {eval_time: 60m, alertname: TaplineTasksPileUp}
+      - {eval_time: 60m, alertname: TaplineTasksStuck}
+      - {eval_time: 60m, alertname: TaplineClientUnreachable}
+
+  - name: the pipeline ends, the aggregation goes on
+    interval: 15s
+    input_series:
+      - {series: 'tapline_pipeline_up{instance="p", job="tapline"}', values: "1x40 stale"}
+      - {series: 'tapline_pipeline_up{instance="a", job="tapline"}', values: "0x120"}
+    alert_rule_test:
+      - {eval_time: 10m, alertname: TaplinePipelineSilent}
+      - {eval_time: 12m, alertname: TaplinePipelineSilent}
+      - eval_time: 13m
+        alertname: TaplinePipelineSilent
+        exp_alerts: &silent
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: The pipeline does not report
+              description: It does not run, or Prometheus cannot read port 8000. New files are not processed while it is down.
+
+  - name: nothing reports at all
+    interval: 15s
+    input_series: []
+    alert_rule_test:
+      - {eval_time: 3m, alertname: TaplinePipelineSilent, exp_alerts: *silent}
+
+  - name: the first failure of a processor
+    interval: 15s
+    input_series:
+      - {series: 'tapline_pipeline_up{instance="p", job="tapline"}', values: "1x240"}
+      - {series: 'tapline_tasks_failed_total{instance="p", job="tapline", processor_name="blob", error_type="E"}', values: "_x120 1x120"}
+    alert_rule_test:
+      - {eval_time: 29m, alertname: TaplineTasksFail}
+      - eval_time: 31m
+        alertname: TaplineTasksFail
+        exp_alerts: &fails
+          - exp_labels: {severity: warning, processor_name: blob}
+            exp_annotations:
+              summary: blob fails tasks
+              description: At least one task failed in the last 10 minutes. The log of the pipeline says why.
+      - {eval_time: 45m, alertname: TaplineTasksFail}
+
+  - name: one more failure
+    interval: 15s
+    input_series:
+      - {series: 'tapline_pipeline_up{instance="p", job="tapline"}', values: "1x240"}
+      - {series: 'tapline_tasks_failed_total{instance="p", job="tapline", processor_name="blob", error_type="E"}', values: "7x120 8x120"}
+    alert_rule_test:
+      - {eval_time: 29m, alertname: TaplineTasksFail}
+      - {eval_time: 32m, alertname: TaplineTasksFail, exp_alerts: *fails}
+      - {eval_time: 45m, alertname: TaplineTasksFail}
+
+  - name: Prometheus starts long after the failures
+    interval: 15s
+    input_series:
+      - {series: 'tapline_pipeline_up{instance="p", job="tapline"}', values: "_x120 1x240"}
+      - {series: 'tapline_tasks_failed_total{instance="p", job="tapline", processor_name="blob", error_type="E"}', values: "_x120 7x240"}
+    alert_rule_test:
+      - {eval_time: 31m, alertname: TaplineTasksFail}
+      - {eval_time: 41m, alertname: TaplineTasksFail}
+
+  - name: more files than the workers can do
+    interval: 15s
+    input_series:
+      - {series: 'tapline_tasks_created_total{instance="p", job="tapline", directory_key="blob"}', values: "0+3x240"}
+      - {series: 'tapline_tasks_completed_total{instance="p", job="tapline", processor_name="blob"}', values: "0+1x240"}
+    alert_rule_test:
+      - {eval_time: 20m, alertname: TaplineTasksPileUp}
+      - eval_time: 40m
+        alertname: TaplineTasksPileUp
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: Files come faster than they are processed
+              description: More tasks wait than 10 minutes before, for 15 minutes now.
+      - {eval_time: 40m, alertname: TaplineTasksStuck}
+    promql_expr_test:
+      - {expr: "tapline:tasks_waiting", eval_time: 40m, exp_samples: [{labels: "tapline:tasks_waiting", value: 320}]}
+
+  - name: many files at once, which are worked off
+    interval: 15s
+    input_series:
+      - {series: 'tapline_tasks_created_total{instance="p", job="tapline", directory_key="blob"}', values: "0x40 1000x400"}
+      - {series: 'tapline_tasks_completed_total{instance="p", job="tapline", processor_name="blob"}', values: "0x40 0+2.5x400"}
+    alert_rule_test:
+      - {eval_time: 15m, alertname: TaplineTasksPileUp}
+      - {eval_time: 30m, alertname: TaplineTasksPileUp}
+      - {eval_time: 30m, alertname: TaplineTasksStuck}
+
+  - name: three tasks, and none is ever finished
+    interval: 15s
+    input_series:
+      - {series: 'tapline_tasks_created_total{instance="p", job="tapline", directory_key="blob"}', values: "3x240"}
+    alert_rule_test:
+      - {eval_time: 9m, alertname: TaplineTasksStuck}
+      - eval_time: 25m
+        alertname: TaplineTasksStuck
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: Tasks wait and none is finished
+              description: No task was finished for 10 minutes, although some wait.
+
+  - name: a device is switched off
+    interval: 15s
+    input_series:
+      - {series: 'tapline_client_up{instance="p", job="tapline", client="line_pc"}', values: "1x40 0x80"}
+      - {series: 'tapline_client_up{instance="p", job="tapline", client="other"}', values: "1x120"}
+    alert_rule_test:
+      - {eval_time: 14m, alertname: TaplineClientUnreachable}
+      - eval_time: 16m
+        alertname: TaplineClientUnreachable
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: p, job: tapline, client: line_pc}
+            exp_annotations:
+              summary: line_pc cannot be read
+              description: Its new files are fetched once it answers again. The page Pipeline of the dashboard says why it fails.

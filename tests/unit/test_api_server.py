@@ -141,7 +141,7 @@ class TestAddress:
 
 class TestChecks:
     def test_every_service_is_asked_with_its_own_check(self) -> None:
-        names = {"Pipeline": "check_pipeline", "Kafka": "check_kafka", "MinIO": "check_minio"}
+        names = {"Pipeline": "check_pipeline", "Kafka": "check_kafka", "Storage": "check_minio"}
         names["Prometheus"] = "check_prometheus"
         for name, function in names.items():
             with patch.object(api_server, function, return_value=("up", function)) as asked:

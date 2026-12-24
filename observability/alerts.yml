@@ -1,0 +1,75 @@
+# Alerts for Tapline. The page "Alerts" of Prometheus shows them. Nobody gets a message before an Alertmanager is
+# connected, see "Watch it" in docs/operations.md.
+#
+# Check a change with: promtool test rules observability/alerts.test.yml
+groups:
+  - name: tapline
+    rules:
+      # Tasks this run of the pipeline created and has not finished. It can be too low, also below zero, after a
+      # restart: then tasks are finished that an earlier run created. A counter with labels is missing until it first
+      # counts, hence "or 0 * ...".
+      - record: tapline:tasks_waiting
+        expr: >-
+          sum(tapline_tasks_created_total)
+          - (sum(tapline_tasks_completed_total) or 0 * sum(tapline_tasks_created_total))
+          - (sum(tapline_tasks_failed_total) or 0 * sum(tapline_tasks_created_total))
+
+      # The aggregation exports the same metric and leaves it at 0, so only a 1 says that the pipeline runs.
+      - alert: TaplinePipelineSilent
+        expr: absent(tapline_pipeline_up == 1)
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: The pipeline does not report
+          description: >-
+            It does not run, or Prometheus cannot read port 8000. New files are not processed while it is down.
+
+      # A counter with labels is born with its first failure, which increase() does not see. The second part finds it.
+      # It asks whether the pipeline was already seen 10 minutes ago, so that old failures do not count as new when it
+      # is Prometheus that has just started.
+      - alert: TaplineTasksFail
+        expr: >-
+          sum by (processor_name) (
+            increase(tapline_tasks_failed_total[10m]) > 0
+            or (
+              tapline_tasks_failed_total unless tapline_tasks_failed_total offset 10m
+              and on (instance, job) tapline_pipeline_up offset 10m
+            )
+          )
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.processor_name }} fails tasks"
+          description: At least one task failed in the last 10 minutes. The log of the pipeline says why.
+
+      - alert: TaplineTasksPileUp
+        expr: >-
+          tapline:tasks_waiting > tapline:tasks_waiting offset 10m
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: Files come faster than they are processed
+          description: More tasks wait than 10 minutes before, for 15 minutes now.
+
+      - alert: TaplineTasksStuck
+        expr: >-
+          tapline:tasks_waiting > 0
+          unless (sum(increase(tapline_tasks_completed_total[10m])) > 0)
+          unless (sum(increase(tapline_tasks_failed_total[10m])) > 0)
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: Tasks wait and none is finished
+          description: No task was finished for 10 minutes, although some wait.
+
+      - alert: TaplineClientUnreachable
+        expr: tapline_client_up == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.client }} cannot be read"
+          description: Its new files are fetched once it answers again. The page Pipeline of the dashboard says why it fails.
