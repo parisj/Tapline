@@ -15,7 +15,7 @@ MAX_PIXELS = 50_000_000
 _decoding = threading.Lock()
 
 
-def thumbnail(data: bytes) -> bytes | None:
+def thumbnail(data: bytes, side: int = MAX_SIDE) -> bytes | None:
     """Return a PNG or JPEG as a small WebP, or None when it is something else, damaged or too large."""
     size = _size(data)
     if size is None or size[0] * size[1] > MAX_PIXELS:
@@ -25,7 +25,7 @@ def thumbnail(data: bytes) -> bytes | None:
     if image is None:
         return None
     height, width = image.shape[:2]
-    scale = min(1.0, MAX_SIDE / max(height, width))
+    scale = min(1.0, side / max(height, width))
     target = (max(1, round(width * scale)), max(1, round(height * scale)))
     small = cv2.resize(image, target, interpolation=cv2.INTER_AREA)
     return cv2.imencode(".webp", small, [cv2.IMWRITE_WEBP_QUALITY, 82])[1].tobytes()

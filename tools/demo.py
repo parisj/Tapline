@@ -17,13 +17,14 @@ import shutil
 import tempfile
 import threading
 import time
+import zlib
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import lru_cache, partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
-import cv2
 import numpy as np
 
 from src.access.accounts import COMMAND_LINE, Caller, Role
@@ -44,16 +45,20 @@ from src.visualization.reading import SIGN_IN_KEY
 from src.visualization.routes.access import ACCESS_KEY, open_access
 from src.visualization.routes.artifacts import init_blueprint as init_artifacts_bp
 from src.visualization.routes.audit import init_blueprint as init_audit_bp
+from src.visualization.routes.files import FILES_KEY, ORIGINALS_KEY
 from src.visualization.routes.integrity import INTEGRITY_KEY, IntegrityServices
 from src.visualization.routes.metrics import init_blueprint as init_metrics_bp
 from src.visualization.routes.pipeline import EXTENSION_KEY, PipelineServices
 from src.visualization.server import serve
 from src.visualization.services import ArtifactComputer
+from src.visualization.services.file_history import FileHistory
+from src.visualization.services.originals import Originals
 from src.visualization.services.pipeline_stats import PipelineStats
 from src.visualization.services.prometheus_service import PrometheusQueryResult
 from src.visualization.services.setup_service import SetupService
 from src.visualization.services.status_service import ServiceCheck, ServiceState, StatusService
 from src.visualization.viewers import get_default_viewer_registry
+from tools.demo_pictures import VARIANTS, marked, picture
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -67,7 +72,10 @@ STATES = ("data", "empty", "down")
 PASSWORD = "tapline-demo"  # noqa: S105  it opens nothing but the demo
 PROCESSORS = ("blob_detection", "edge_detection", "image_quality", "histogram_analysis", "contour_analysis")
 _SECONDS_PER_FILE = dict(zip(PROCESSORS, (0.018, 0.043, 0.007, 0.061, 0.24), strict=True))
+NEWEST = hashlib.sha256(b"demo 0").hexdigest()  # the task of the newest file of the first processor, for links to it
 _MINUTE = 60
+_NAMES = dict(zip(PROCESSORS, ("washer", "seam", "label", "film", "seal"), strict=True))
+_FAILURES = ("No edge is stronger than the threshold 150", "The seam touches the border of the picture")
 
 
 def _etag(data: bytes) -> str:
@@ -223,34 +231,6 @@ class DemoPrometheus:
         return PrometheusQueryResult(success=True, data={"status": "success", "data": {"result": result}})
 
 
-def _picture(rng: np.random.Generator, objects: int) -> bytes:
-    """Draw dark round parts on a light ground, as a camera above a belt would see them."""
-    image = np.full((240, 360, 3), 235, np.uint8)
-    for _ in range(objects):
-        center = (int(rng.integers(20, 340)), int(rng.integers(20, 220)))
-        cv2.circle(image, center, int(rng.integers(5, 18)), (90, 80, 70), -1, cv2.LINE_AA)
-    png: bytes = cv2.imencode(".png", image)[1].tobytes()
-    return png
-
-
-def _marked(png: bytes, processor: str) -> bytes:
-    """Show in the picture what a processor found, as the overlay of a real one does."""
-    image = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_COLOR)
-    if image is None:
-        raise ValueError
-    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    if processor == "edge_detection":
-        image = cv2.addWeighted(image, 0.35, np.full_like(image, 255), 0.65, 0)
-        image[cv2.dilate(cv2.Canny(gray, 60, 160), np.ones((2, 2), np.uint8)) > 0] = (60, 60, 200)
-    else:
-        found, _ = cv2.findContours((gray < 160).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        for outline in found:
-            (x, y), radius = cv2.minEnclosingCircle(outline)
-            cv2.circle(image, (round(x), round(y)), round(radius) + 4, (208, 120, 75), 2, cv2.LINE_AA)
-    marked: bytes = cv2.imencode(".png", image)[1].tobytes()
-    return marked
-
-
 def _report(processor: str, objects: int, rng: np.random.Generator) -> dict[str, Any]:
     """Return what the processor would write about one file."""
     reports: dict[str, dict[str, Any]] = {
@@ -267,37 +247,104 @@ def _report(processor: str, objects: int, rng: np.random.Generator) -> dict[str,
     return reports[processor]
 
 
-def _put_file(storage: DemoStorage, data: bytes, mime: str, at: float, **labels: str) -> None:
+def _put_file(storage: DemoStorage, data: bytes, mime: str, at: float, **labels: str) -> dict[str, Any]:
     """Store a file under the hash of its content, as a worker does, so that its check is a real one."""
-    storage.put("artifacts", hash_to_key(hashlib.sha256(data).hexdigest()), data, mime, at, **labels)
+    key = hash_to_key(hashlib.sha256(data).hexdigest())
+    storage.put("artifacts", key, data, mime, at, **labels)
+    return {"bucket": "artifacts", "key": key, "size": len(data), "mime": mime}
 
 
-def _record(log: AuditLog, task_id: str, processor: str, at: float) -> None:
-    """Add the events of a task to the history, as the recorder does."""
-    for event_type in (EventType.TASK_CREATED, EventType.TASK_STARTED, EventType.TASK_COMPLETED):
+@lru_cache(maxsize=1)
+def _folders() -> dict[str, Path]:
+    """Return the watched folders with every picture there is once. The files of the demo are links to these."""
+    place = Path(tempfile.mkdtemp(prefix="tapline-demo-files-"))
+    atexit.register(shutil.rmtree, place, ignore_errors=True)
+    folders = {name: place / name for name in PROCESSORS}
+    for name, folder in folders.items():
+        folder.mkdir()
+        for variant in range(VARIANTS):
+            (folder / f".{variant}.jpg").write_bytes(picture(name, variant)[0])
+    return folders
+
+
+@dataclass(frozen=True)
+class _DemoFile:
+    processor: str
+    path: Path
+    variant: int
+    at: float
+    failed: bool
+    task_id: str
+
+
+def _files_since(start: float, now: float) -> list[_DemoFile]:
+    """Return the files DemoPrometheus counts, in the order they came."""
+    found = []
+    for minute in range(int(start) // _MINUTE, int(now) // _MINUTE):
+        for processor in PROCESSORS:
+            completed, failed = _files(processor, minute)
+            for i in range(completed + failed):
+                name = f"{_NAMES[processor]}_{minute % 100_000:05}{i}.jpg"
+                variant = zlib.crc32(name.encode()) % VARIANTS
+                path = _folders()[processor] / name
+                if not path.exists():
+                    path.hardlink_to(path.with_name(f".{variant}.jpg"))
+                # At the end of the minute, because a bar covers what lies before its time.
+                at = (minute + 1) * _MINUTE - (i + 1) / 100
+                task_id = hashlib.sha256(name.encode()).hexdigest()  # as long as a real one
+                found.append(_DemoFile(processor, path, variant, at, i < failed, task_id))
+    found.sort(key=lambda file: file.at)
+    newest = max(i for i, file in enumerate(found) if file.processor == PROCESSORS[0])
+    found[newest] = replace(found[newest], task_id=NEWEST)
+    return found
+
+
+def _record(log: AuditLog, file: _DemoFile, artifacts: list[dict[str, Any]]) -> None:
+    """Add the events of a file to the history, as the recorder does."""
+    who = {"task_id": file.task_id, "processor_name": file.processor, "processor_version": "1.0.0"}
+    came = {
+        "task_id": file.task_id,
+        "directory_key": file.processor,
+        "path": str(file.path),
+        "fingerprint": "demo",
+        "file_hash": _hash_of(file.processor, file.variant),
+    }
+    seconds = _SECONDS_PER_FILE[file.processor] * (0.8 + file.variant / 20)
+    events: list[tuple[EventType, dict[str, Any]]] = [
+        (EventType.TASK_CREATED, came),
+        (EventType.TASK_STARTED, who),
+        *((EventType.ARTIFACT_STORED, {"source_task_id": file.task_id, **artifact}) for artifact in artifacts),
+        (EventType.TASK_FAILED, {**who, "error": _FAILURES[file.variant % 2], "error_type": "ProcessingError"})
+        if file.failed
+        else (EventType.TASK_COMPLETED, {**who, "duration_ms": seconds * 1000}),
+    ]
+    for event_type, payload in events:
         event = EventEnvelope.create(
-            event_type, processor, {"task_id": task_id}, timestamp=datetime.fromtimestamp(at, UTC)
+            event_type, file.processor, payload, timestamp=datetime.fromtimestamp(file.at, UTC)
         )
         last = log.positions.get(0)
         log.add(0, last.offset + 1 if last else 0, event.to_json().encode())
 
 
-def _fill(storage: DemoStorage, now: float) -> None:
+@lru_cache(maxsize=len(PROCESSORS) * VARIANTS)
+def _hash_of(processor: str, variant: int) -> str:
+    return hashlib.sha256(picture(processor, variant)[0]).hexdigest()
+
+
+def _fill(storage: DemoStorage, now: float, seconds: int) -> None:
     rng = np.random.default_rng(7)
     log = AuditLog.open(cast("MinioStorageService", storage))
-    for i in reversed(range(60)):  # the oldest first, as they happened
-        processor = PROCESSORS[i % len(PROCESSORS)]
-        task_id = hashlib.sha256(f"demo {i}".encode()).hexdigest()  # as long as a real one
-        at = now - 40 - i * 95
-        labels = {"task_id": task_id, "processor_name": processor, "processor_version": "1.0.0"}
-        objects = int(rng.integers(3, 19))
-        source = _picture(rng, objects)
-        _record(log, task_id, processor, at)
-        report = {"file": f"frame_{i:04}.png", **_report(processor, objects, rng)}
-        _put_file(storage, json.dumps(report).encode(), "application/json", at, name="report.json", **labels)
-        if processor in {"blob_detection", "edge_detection"}:
-            png = _marked(source, processor)
-            _put_file(storage, png, "image/png", at, name="overlay.png", **labels)
+    for file in _files_since(now - seconds, now):
+        labels = {"task_id": file.task_id, "processor_name": file.processor, "processor_version": "1.0.0"}
+        stored = []
+        if not file.failed:
+            report = {"at": round(file.at), **_report(file.processor, picture(file.processor, file.variant)[1], rng)}
+            content = json.dumps(report).encode()
+            stored.append(_put_file(storage, content, "application/json", file.at, name="report.json", **labels))
+        if not file.failed and file.processor in {"blob_detection", "edge_detection"}:
+            png = marked(file.processor, file.variant)
+            stored.append(_put_file(storage, png, "image/png", file.at, name="overlay.png", **labels))
+        _record(log, file, stored)
     log.save()
 
     metrics: tuple[tuple[str, str, int, Any], ...] = (
@@ -344,12 +391,11 @@ def _prepared() -> Path:
     atexit.register(shutil.rmtree, place, ignore_errors=True)
     shutil.copytree(api_server.CONFIG_ROOT, place / "src/config", ignore=shutil.ignore_patterns("*.py", "__pycache__"))
     shutil.copytree("src/algorithms", place / "src/algorithms", ignore=shutil.ignore_patterns("__pycache__"))  # to read
-    rng = np.random.default_rng(3)
     for name in PROCESSORS:  # to try settings with
         folder = place / "input" / name
         folder.mkdir(parents=True)
-        for i in range(6):
-            (folder / f"frame_{i:04}.png").write_bytes(_picture(rng, int(rng.integers(3, 14))))
+        for variant in range(6):
+            (folder / f"{_NAMES[name]}_{variant:04}.jpg").write_bytes(picture(name, variant)[0])
     access = open_access(place / "data/dashboard.db", place / "src/config", allow_clients=False)
     for role in Role:
         access.accounts.create(role.value, role, COMMAND_LINE, PASSWORD)
@@ -360,11 +406,11 @@ def _prepared() -> Path:
     return place
 
 
-def create_demo(state: str) -> Flask:
-    """Wire the real application to made-up services."""
+def create_demo(state: str, seconds: int = 4000) -> Flask:
+    """Wire the real application to made-up services. There are single files for this many seconds."""
     storage: Any = DemoStorage(reachable=state != "down")
     if state == "data":
-        _fill(storage, time.time())
+        _fill(storage, time.time(), seconds)
     place = Path(tempfile.mkdtemp(prefix="tapline-demo-"))
     atexit.register(shutil.rmtree, place, ignore_errors=True)
     shutil.copytree(_prepared(), place, dirs_exist_ok=True)
@@ -377,6 +423,9 @@ def create_demo(state: str) -> Flask:
     integrity = IntegrityServices(LogCheck(storage), FileCheck(storage))
     init_audit_bp(storage, check=integrity.events)  # Prometheus is not asked: the demo has no Kafka.
     api_server.app.extensions[INTEGRITY_KEY] = integrity
+    history = FileHistory(storage, {key: route.algorithm for key, route in routes.items()})
+    api_server.app.extensions[FILES_KEY] = history
+    api_server.app.extensions[ORIGINALS_KEY] = Originals(history, _folders())
 
     def answer(name: str, detail: str) -> tuple[ServiceState, str]:
         if state == "down" and name == "Pipeline":
@@ -410,7 +459,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--host", default="127.0.0.1", help="address to listen on, for example to open it on a phone")
     parser.add_argument("--port", type=int, default=api_server.PORT)
     args = parser.parse_args(argv)
-    app = create_demo(args.state)
+    app = create_demo(args.state, seconds=24 * 3600)
     print(f"The demo: http://{args.host}:{args.port}", flush=True)  # noqa: T201
     print(f"Sign in as viewer, editor or admin with the password {PASSWORD}", flush=True)  # noqa: T201
     serve(app, args.host, args.port)
