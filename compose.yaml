@@ -1,0 +1,112 @@
+# The services Tapline needs, for one machine with Linux: Kafka, MinIO and Prometheus.
+#
+#   pixi run services                            start them and wait until they work
+#   pixi run services --profile observability    also Grafana, with the dashboard of Tapline
+#   pixi run services-down                       stop them; the data stays in the volumes
+#
+# The pipeline and the dashboard run outside, with pixi. Every port is open to this machine only.
+# Images are named with their registry, because Podman does not guess it.
+# Passwords come from .env, see .env.example. Compose does not start anything while one is missing.
+
+name: tapline
+
+services:
+  kafka:
+    image: docker.io/apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
+    restart: unless-stopped
+    stop_grace_period: 30s
+    ports:
+      - "127.0.0.1:9092:9092"
+    environment:
+      # One node that is broker and controller. Setting any of these replaces the whole default configuration.
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://127.0.0.1:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://127.0.0.1:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@127.0.0.1:9093
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      # Topics are created on first use. A folder stays on one partition, so this many folders can be worked on at once.
+      KAFKA_NUM_PARTITIONS: "8"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+    volumes:
+      - kafka:/var/lib/kafka/data
+    healthcheck:
+      # Kafka opens this port last, when it takes requests. Its own programs would start Java for every check.
+      test: ["CMD", "nc", "-z", "127.0.0.1", "9092"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
+  minio:
+    # The makers of MinIO publish no images any more. This is their last release, built by the Coolify project.
+    image: docker.io/coollabsio/minio:RELEASE.2025-10-15T17-29-55Z@sha256:69b55a1c1c5dc285ce04db96689f5b2102317fc77a50680a1874ca6efd1c87f9
+    restart: unless-stopped
+    command: ["server", "/data", "--console-address", ":9001"]
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:?Set MINIO_ACCESS_KEY in .env, see .env.example}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:?Set MINIO_SECRET_KEY in .env, see .env.example}
+    volumes:
+      - minio:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  prometheus:
+    image: docker.io/prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+    restart: unless-stopped
+    # In the network of the host, because it reads the pipeline there. A bridge to the host has another address in
+    # Docker than in Podman, and firewalls often block it.
+    network_mode: host
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --web.listen-address=127.0.0.1:9091
+    volumes:
+      # z: lets the container read the files where SELinux is on. It has no effect elsewhere.
+      - ./observability:/etc/prometheus:ro,z
+      - prometheus:/prometheus
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--spider", "http://127.0.0.1:9091/-/ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  grafana:
+    profiles: ["observability"]
+    image: docker.io/grafana/grafana:13.4.1@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7
+    restart: unless-stopped
+    network_mode: host # Prometheus listens there
+    environment:
+      GF_SERVER_HTTP_ADDR: 127.0.0.1
+      GF_SECURITY_ADMIN_USER: admin
+      # Compose checks this also when Grafana is not started. Without the check, Grafana would start with "admin".
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?Set GRAFANA_PASSWORD in .env, see .env.example}
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro,z
+      - ./observability/grafana/dashboards:/etc/grafana/dashboards:ro,z
+      - grafana:/var/lib/grafana
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--spider", "http://127.0.0.1:3000/api/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
+volumes:
+  kafka:
+  minio:
+  prometheus:
+  grafana:

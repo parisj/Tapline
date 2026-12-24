@@ -66,6 +66,8 @@ check = { depends-on = ["lint", "format-check", "typecheck", "test-unit", "bandi
 precommit-install = "pre-commit install"
 precommit-run = "pre-commit run --all-files"
 
+services = "python -m tools.services up"
+services-down = "python -m tools.services down"
 dashboard = "python -m src.visualization.api_server"
 demo = "python -m tools.demo"
 

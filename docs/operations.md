@@ -7,11 +7,25 @@
 | Kafka | `localhost:9092` | Everything |
 | MinIO, or another S3 storage | `localhost:9000` | Everything |
 | Prometheus | `localhost:9091` | Figures and history in the dashboard |
-| Grafana, Loki, Jaeger | | Optional. Dashboards and settings are in [`observability/`](../observability) |
+| Grafana | `localhost:3000` | Optional. More detail over a longer time |
 
-Let Prometheus read the pipeline on port 8000 and the aggregation on port 8001. Kafka creates missing topics with its
-own default number of partitions. Create the topics yourself when more than one worker should share the load; see
-"Limits".
+[`compose.yaml`](../compose.yaml) starts them on a machine with Linux, with Docker (Compose 2 or later) or with Podman
+and podman-compose 1.6 or later:
+
+| Command | Does |
+|---|---|
+| `pixi run services` | Starts Kafka, MinIO and Prometheus, and waits until they work |
+| `pixi run services --profile observability` | Also starts Grafana. Sign in as `admin` |
+| `pixi run services-down` | Stops them all. The data stays in the volumes `tapline_*` |
+
+It takes the keys of MinIO and the password of Grafana from `.env` and starts nothing while one is missing. Only this
+machine reaches the services. One node of Kafka and one disk are no protection against a broken machine: use services
+of your own when you need that. MinIO is no longer developed, and its makers publish no images; the one used here is
+their last release, built by the Coolify project. Any other storage that speaks S3 does as well.
+
+With services of your own, let Prometheus read the pipeline on port 8000 and the aggregation on port 8001. Kafka creates
+missing topics with its own default number of partitions, which is 8 in `compose.yaml`. Create the topics yourself when
+more than one worker should share the load; see "Limits".
 
 ## Maintenance
 
