@@ -9,16 +9,20 @@ from unittest.mock import MagicMock, patch
 import pytest
 from urllib3.exceptions import HTTPError
 
+from src.audit.check import LogCheck
 from src.domain.evaluation import mask_to_kind_names
 from src.visualization import api_server
 from src.visualization.api_server import app
 from src.visualization.constants import ALLOWED_BUCKETS, MAX_TIME_RANGE_MINUTES
+from src.visualization.reading import SIGN_IN_KEY
+from tools.demo import DemoStorage
 
 
 @pytest.fixture
-def client():
-    """Create a test client for the Flask app."""
+def client(monkeypatch):
+    """Create a test client for the Flask app, which everybody may look at."""
     app.config["TESTING"] = True
+    monkeypatch.setitem(app.extensions, SIGN_IN_KEY, value=False)
     with app.test_client() as client:
         yield client
 
@@ -106,17 +110,33 @@ class TestJson:
 
 
 class TestAddress:
-    @pytest.mark.parametrize(("variables", "host"), [({}, "127.0.0.1"), ({"DASHBOARD_HOST": "192.0.2.7"}, "192.0.2.7")])
-    def test_only_the_local_machine_is_served_unless_configured(self, variables: dict[str, str], host: str) -> None:
+    @pytest.mark.parametrize(
+        ("variables", "host", "needs_user"),
+        [
+            ({}, "127.0.0.1", False),
+            ({"DASHBOARD_HOST": ""}, "127.0.0.1", False),
+            ({"DASHBOARD_HOST": "192.0.2.7"}, "192.0.2.7", True),
+            ({"DASHBOARD_BEHIND_PROXY": "true"}, "127.0.0.1", True),
+        ],
+    )
+    def test_only_the_local_machine_is_served_unless_configured_and_others_need_a_user(
+        self, monkeypatch, variables: dict[str, str], host: str, needs_user: bool
+    ) -> None:
+        for name in ("DASHBOARD_HOST", "DASHBOARD_BEHIND_PROXY"):
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setitem(app.extensions, SIGN_IN_KEY, value=None)
         with (
             patch.dict(os.environ, variables),
             patch.object(api_server, "configure"),
             patch.object(api_server, "load_dotenv"),
-            patch.object(api_server.app, "run") as run,
+            patch.object(api_server, "trust_proxy") as trust,
+            patch.object(api_server, "serve") as serve,
         ):
             api_server.main()
 
-        assert run.call_args.kwargs["host"] == host
+        assert serve.call_args.args[1] == host
+        assert app.extensions[SIGN_IN_KEY] is needs_user
+        assert trust.called is serve.call_args.kwargs["behind_proxy"] is ("DASHBOARD_BEHIND_PROXY" in variables)
 
 
 class TestChecks:
@@ -451,16 +471,14 @@ class TestGetArtifactEndpoint:
 
 
 class TestAuditEndpoints:
-    @patch("src.visualization.routes.audit._storage", None)
+    @patch("src.visualization.routes.audit._check", None)
     def test_audit_verify_not_initialized(self, client) -> None:
         response = client.get("/api/audit/verify")
 
         assert response.status_code == 503
 
-    @patch("src.visualization.routes.audit._storage")
-    def test_audit_verify_no_events(self, mock_storage, client) -> None:
-        mock_storage.list_objects.return_value = []
-
+    @patch("src.visualization.routes.audit._check", LogCheck(DemoStorage(reachable=True)))
+    def test_audit_verify_no_events(self, client) -> None:
         response = client.get("/api/audit/verify")
 
         assert response.status_code == 200

@@ -503,6 +503,22 @@ def test_a_service_that_hangs_does_not_hold_up_the_rest(open_page) -> None:
     expect(page.locator(".lanes td.latest")).to_have_text(["Loading"] * 5)
 
 
+def test_the_history_of_events_says_what_is_known_about_it(open_page) -> None:
+    history = open_page("#/system").locator("section[aria-label='Event history']")
+    expect(history).to_contain_text("The stored events match their hashes, and none is missing.")
+    expect(history).to_contain_text("180 events, the newest")
+
+    def damage(body: dict) -> None:
+        body.update(status="invalid", old_events=2, missing_events=1, errors=["Entry 7 was changed"])
+
+    page = open_page("#/system", prepare=lambda page: answer_with(page, "**/api/audit/verify*", damage))
+    history = page.locator("section[aria-label='Event history']")
+    expect(history).to_contain_text("The stored event history was changed or is damaged.")
+    expect(history).to_contain_text("1 event missing")
+    expect(history).to_contain_text("2 events from before this version")
+    expect(history.locator("li")).to_have_text("Entry 7 was changed")
+
+
 def test_going_back_during_a_slow_page_shows_the_first_page_again(open_page) -> None:
     page = open_page("#/system")
     page.route("**/api/tasks*", lambda _route: None)

@@ -1,7 +1,7 @@
 """Kafka producer for event streaming.
 
 The EventProducer provides:
-- Automatic event envelope creation with hash chain
+- Automatic event envelope creation with a hash over all fields
 - Dual-write to operational topic + audit-log
 - Delivery confirmation handling
 - Per-partition ordering guarantees
@@ -17,7 +17,6 @@ from typing import TYPE_CHECKING, Any, Self
 
 from confluent_kafka import Producer
 
-from src.audit.chain import HashChainTracker
 from src.domain.events import EventEnvelope, EventType
 from src.utils.logging import get_logger
 
@@ -143,7 +142,7 @@ class DeliveryReport:
 
 
 class EventProducer:
-    """Kafka producer with hash chain support for audit trail.
+    """Kafka producer that also writes a copy of the task and result events for the audit log.
 
     Usage:
         producer = EventProducer(config)
@@ -165,10 +164,8 @@ class EventProducer:
     def __init__(
         self,
         config: KafkaConfig,
-        chain_tracker: HashChainTracker | None = None,
     ) -> None:
         self._config = config
-        self._chain_tracker = chain_tracker or HashChainTracker()
         self._delivery_report = DeliveryReport()
 
         producer_config: dict[str, str | int | bool] = {
@@ -315,9 +312,6 @@ class EventProducer:
                 headers=kafka_headers if kafka_headers else None,
             )
 
-            # Update chain tracker after successful enqueue
-            self._chain_tracker.update(event.source_id, event.content_hash)
-
             # Trigger delivery of buffered messages
             self._producer.poll(0)
 
@@ -335,8 +329,8 @@ class EventProducer:
     ) -> None:
         """Publish event to operational topic and audit log.
 
-        This dual-write produces a tamper-evident audit trail by
-        maintaining an immutable audit log separate from operational data.
+        The recorder (src/app/audit_recorder.py) reads the audit log and stores it as a chain. The order there is the
+        order in Kafka, so it does not matter how many threads and processes publish at the same time.
 
         Args:
             topic: Operational topic name
@@ -348,7 +342,7 @@ class EventProducer:
         # Publish to operational topic
         self.publish(topic, event, key=key, headers=headers)
 
-        # Dual-write to audit log (no partition key = single partition)
+        # Dual-write to audit log
         audit_headers = {
             "source-topic": topic,
             "source-partition-key": key or event.source_id,
@@ -364,6 +358,7 @@ class EventProducer:
 
         self._produce(
             topic=self._config.topic_audit_log,
+            partition=0,  # Only one has an order. A topic Kafka created by itself can have more.
             value=event.to_json().encode("utf-8"),
             headers=[(k, v.encode("utf-8")) for k, v in audit_headers.items()],
         )
@@ -374,7 +369,7 @@ class EventProducer:
         source_id: str,
         payload: dict[str, Any],
     ) -> EventEnvelope:
-        """Create a new event with proper chain linkage.
+        """Create a new event.
 
         Args:
             event_type: Type of event
@@ -382,15 +377,13 @@ class EventProducer:
             payload: Event data
 
         Returns:
-            EventEnvelope with computed hashes and chain linkage
+            EventEnvelope with its hash
 
         """
-        prev_hash = self._chain_tracker.get_prev_hash(source_id)
         return EventEnvelope.create(
             event_type=event_type,
             source_id=source_id,
             payload=payload,
-            prev_hash=prev_hash,
         )
 
     # Convenience methods for common event types

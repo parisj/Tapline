@@ -26,6 +26,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A processor has the tabs *Results*, *Settings* and *Code*. *Try it* compares other settings on the newest files before they are saved
 - Metrics stand below their processor, the log is grouped by day and shows changed lines of code, and *Tasks* opens the newest result right away
 
+### Security
+
+- New page *Security*: whether stored files, the history of events and the log of changes are still what was written, checked by their SHA-256 hashes. The same at `GET /api/integrity`, and for Claude as `check_integrity`
+- The events of all tasks are kept in the new bucket `audit`, linked by hashes, so that a changed or missing one is noticed. **Create the bucket if the key of Tapline may not, and let no lifecycle rule delete from it**
+- The log of changes is linked in the same way. Entries from before are counted as not covered. **`dashboard.db` is upgraded, and earlier versions cannot open it any more**
+- Looking at the dashboard needs a sign-in once others can reach it: on another address than this machine, or behind a proxy. `[access] reading` in `dashboard.toml` changes that
+- The dashboard runs on waitress, a server made for production
+
 ### Files and tasks
 
 - A file is processed once per folder and content, also after a restart. **The first start after the update processes everything that is still in the folders once more.** A second file with the same content in the same folder is not processed

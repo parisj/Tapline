@@ -16,6 +16,7 @@ const STATES = {
   no_files: ["Nothing stored", ""],
   no_events: ["Nothing stored", ""],
   no_entries: ["Nothing stored", ""],
+  not_covered: ["Without hashes", ""],
 };
 
 export const title = () => "Security";
@@ -60,7 +61,7 @@ const progress = ({ files, checked }) => (files ? h("progress", { max: files, va
 /** The end of a chain stands for everything before it. Noted elsewhere, it shows later whether all of it was replaced. */
 const newest = ({ newest_hash: hash }) => (hash ? h("div", null, h("div", { class: "muted aside" }, "Newest hash, SHA-256"), copyable(hash)) : null);
 
-const taskLink = ({ task_id: task, name }) => (task ? h("a", { href: address("tasks", { task }) }, breakable(name)) : breakable(name));
+const taskLink = ({ task_id: task, name }) => (!name ? "" : task ? h("a", { href: address("tasks", { task }) }, breakable(name)) : breakable(name));
 
 function problems({ files, events, changes }) {
   const rows = [

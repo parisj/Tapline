@@ -18,10 +18,10 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 FILE = "dashboard.db"
-_VERSION = 2
+_VERSION = 3
 _WAIT_SECONDS = 10.0
 
-_SCHEMA = """
+SCHEMA_2 = """
 CREATE TABLE users (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -73,6 +73,14 @@ CREATE TABLE known_settings (
 );
 CREATE TABLE salt (value TEXT NOT NULL);
 """
+# Makes the log a chain, see journal.py. Entries from before have no hash. The last statement notes where the chain
+# begins, so that nobody can pass off a later entry as one of those.
+_TO_3 = """
+ALTER TABLE log ADD COLUMN previous_hash TEXT;
+ALTER TABLE log ADD COLUMN hash TEXT;
+CREATE TABLE log_chain (begins_after INTEGER NOT NULL, newest INTEGER NOT NULL, hash TEXT);
+INSERT INTO log_chain SELECT COALESCE(MAX(id), 0), COALESCE(MAX(id), 0), NULL FROM log;
+"""
 
 
 class Connection(sqlite3.Connection):
@@ -116,9 +124,12 @@ class Store:
         with self.write() as database:
             [version] = database.execute("PRAGMA user_version").fetchone()
             if version == 0:
-                for statement in _statements(_SCHEMA):
+                for statement in _statements(SCHEMA_2):
                     database.execute(statement)
                 database.execute("INSERT INTO salt VALUES (?)", (secrets.token_hex(16),))
+            if version in {0, 2}:
+                for statement in _statements(_TO_3):
+                    database.execute(statement)
                 database.execute(f"PRAGMA user_version = {_VERSION}")
             elif version != _VERSION:
                 msg = f"{path} was written by another version of Tapline (format {version}, not {_VERSION})"

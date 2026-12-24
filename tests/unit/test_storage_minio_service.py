@@ -41,6 +41,7 @@ class MockMinioConfig:
     bucket_inputs: str = "inputs"
     bucket_aggregates: str = "aggregates"
     bucket_metric_values: str = "metric-values"
+    bucket_audit: str = "audit"
     path_prefix_length: int = 4
     max_object_size: int = 104857600
     max_retries: int = 3
@@ -97,16 +98,16 @@ class TestInitAndBucketEnsure:
     def test_init_does_not_make_existing_buckets(self) -> None:
         _, client = _build_service(bucket_exists=True)
 
-        # All four buckets exist, so make_bucket must not be called.
+        # All five buckets exist, so make_bucket must not be called.
         assert client.make_bucket.call_count == 0
         # Existence was probed once per configured bucket.
-        assert client.bucket_exists.call_count == 4
+        assert client.bucket_exists.call_count == 5
 
     def test_init_creates_missing_buckets(self) -> None:
         _, client = _build_service(bucket_exists=False)
 
         created = {call.args[0] for call in client.make_bucket.call_args_list}
-        assert created == {"artifacts", "inputs", "aggregates", "metric-values"}
+        assert created == {"artifacts", "inputs", "aggregates", "metric-values", "audit"}
 
     def test_buckets_property_returns_named_mapping(self) -> None:
         service, _ = _build_service()
@@ -116,6 +117,7 @@ class TestInitAndBucketEnsure:
             "inputs": "inputs",
             "aggregates": "aggregates",
             "metric-values": "metric-values",
+            "audit": "audit",
         }
 
 

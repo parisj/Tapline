@@ -19,6 +19,8 @@ from minio import Minio
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from src.access.store import default_path
+from src.audit.check import LogCheck
+from src.audit.files import FileCheck
 from src.config.base import get_section, load_toml
 from src.config.loader import load_runtime_config
 from src.dispatch.routes import load_routes_toml
@@ -29,19 +31,23 @@ from src.utils.logging import get_logger
 from src.visualization.discovery import DiscoveryService
 from src.visualization.json_provider import DashboardJson
 from src.visualization.middleware import register_middleware
+from src.visualization.reading import SIGN_IN_KEY, load_reading, needs_sign_in
 from src.visualization.routes import (
     access_bp,
     artifacts_bp,
     audit_bp,
+    integrity_bp,
     mcp_bp,
     metrics_bp,
     pipeline_bp,
 )
-from src.visualization.routes.access import ACCESS_KEY, open_access
+from src.visualization.routes.access import ACCESS_KEY, open_access, refuse_strangers
 from src.visualization.routes.artifacts import init_blueprint as init_artifacts_bp
 from src.visualization.routes.audit import init_blueprint as init_audit_bp
+from src.visualization.routes.integrity import INTEGRITY_KEY, IntegrityServices
 from src.visualization.routes.metrics import init_blueprint as init_metrics_bp
 from src.visualization.routes.pipeline import EXTENSION_KEY, PipelineServices
+from src.visualization.server import serve
 from src.visualization.services import ArtifactComputer, PrometheusService
 from src.visualization.services.pipeline_stats import PipelineStats
 from src.visualization.services.setup_service import SetupService
@@ -74,8 +80,9 @@ _WATCH_SECONDS = 5.0
 app = Flask(__name__, static_folder=str(STATIC_DIR))
 app.json = DashboardJson(app)
 register_middleware(app)
+app.before_request(refuse_strangers)
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024  # Requests change a few settings. Nothing is uploaded.
-for blueprint in (access_bp, mcp_bp, metrics_bp, artifacts_bp, audit_bp, pipeline_bp):
+for blueprint in (access_bp, mcp_bp, metrics_bp, artifacts_bp, audit_bp, integrity_bp, pipeline_bp):
     app.register_blueprint(blueprint)
 
 
@@ -148,7 +155,9 @@ def connect_storage(
     discovery = DiscoveryService(runtime, routes, storage)
     init_metrics_bp(storage, discovery, ArtifactComputer())
     init_artifacts_bp(storage, discovery, get_default_viewer_registry())
-    init_audit_bp(storage, prometheus)
+    checks = IntegrityServices(LogCheck(storage), FileCheck(storage))
+    init_audit_bp(storage, prometheus, checks.events)
+    app.extensions[INTEGRITY_KEY] = checks
     logger.info("Dashboard connected to the storage at %s", minio.endpoint)
 
 
@@ -211,11 +220,15 @@ def main() -> None:
     """Run the dashboard server."""
     load_dotenv()
     configure()
-    if _is_on("DASHBOARD_BEHIND_PROXY"):
+    behind_proxy = _is_on("DASHBOARD_BEHIND_PROXY")
+    if behind_proxy:
         trust_proxy(app)
-    host = os.getenv("DASHBOARD_HOST", "127.0.0.1")  # There is no sign-in, so others are let in only on purpose.
-    logger.info("Tapline dashboard: http://%s:%d", host, PORT)
-    app.run(host=host, port=PORT, debug=False)
+    host = os.getenv("DASHBOARD_HOST") or "127.0.0.1"
+    needed = needs_sign_in(load_reading(CONFIG_ROOT / "dashboard.toml"), host, behind_proxy=behind_proxy)
+    app.extensions[SIGN_IN_KEY] = needed
+    looking = "looking needs a user" if needed else "everybody who reaches it can look"
+    logger.info("Tapline dashboard: http://%s:%d, %s", host, PORT, looking)
+    serve(app, host, PORT, behind_proxy=behind_proxy)
 
 
 if __name__ == "__main__":

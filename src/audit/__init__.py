@@ -1,18 +1,1 @@
-"""Audit trail module providing tamper-evident event logging.
-
-Hash chain tracking and verification for end-to-end auditability.
-"""
-
-from src.audit.chain import (
-    HashChainTracker,
-    HashChainVerifier,
-    SignatureProvider,
-    verify_event_chain,
-)
-
-__all__ = [
-    "HashChainTracker",
-    "HashChainVerifier",
-    "SignatureProvider",
-    "verify_event_chain",
-]
+"""The history of events: recorded as a chain in the storage, and checked there."""

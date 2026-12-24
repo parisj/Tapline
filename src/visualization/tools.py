@@ -43,6 +43,7 @@ class Services:
     pipeline: PipelineServices
     summaries: Callable[[str, int], list[dict[str, Any]] | None]
     has_older_results: Callable[[], bool | None]
+    integrity: Callable[[], dict[str, Any]]
 
 
 @dataclass(frozen=True)
@@ -149,6 +150,10 @@ def _get_log(services: Services, _caller: Caller, arguments: dict[str, Any]) -> 
     entries = services.access.journal.entries(("setting", "log"), limit=min(arguments.get("limit", 20), 100))
     shown = ("at", "actor", "via", "action", "place", "subject", "before", "after", "reason")
     return [{key: getattr(entry, key) for key in shown} for entry in entries]
+
+
+def _check_integrity(services: Services, _caller: Caller, _arguments: dict[str, Any]) -> Result:
+    return services.integrity()
 
 
 def _evaluate(services: Services, caller: Caller, arguments: dict[str, Any]) -> Result:
@@ -304,6 +309,16 @@ TOOLS = (
         {"limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Default 20"}},
         (),
         _get_log,
+    ),
+    Tool(
+        "check_integrity",
+        "Check the stored data",
+        "Compares the history of events, the stored files and the log of changes with their hashes. checking means "
+        "that nothing wrong was found yet and the check goes on: ask again. unknown means that nothing can be said.",
+        Role.VIEWER,
+        {},
+        (),
+        _check_integrity,
     ),
     Tool(
         "evaluate_processor",

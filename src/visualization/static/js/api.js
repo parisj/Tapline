@@ -5,16 +5,22 @@ const TRIAL_MS = 130_000; // runs a processor twice
 const REASONS = {
   0: "the dashboard server does not answer",
   400: "this address is not valid",
+  401: "you are not signed in any more",
   404: "this address is not valid",
   429: "too many requests, try again in a moment",
   503: "the storage does not answer",
   504: "the answer takes too long",
 };
 
+let refused = () => {};
+/** Says what to do when the server wants a sign-in before it shows something. */
+export const whenRefused = (act) => (refused = act);
+
 export async function get(path, params = {}) {
   const query = new URLSearchParams(Object.entries(params).filter(([, value]) => value));
   try {
     const response = await fetch(`/api/${path}?${query}`, { signal: AbortSignal.timeout(TIMEOUT_MS) });
+    if (response.status === 401) refused();
     if (!response.ok) return { ok: false, status: response.status, data: null };
     return { ok: true, status: response.status, data: await response.json() };
   } catch (error) {

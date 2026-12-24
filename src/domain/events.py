@@ -4,7 +4,7 @@ Events are the core unit of communication in the streaming architecture.
 Each event is wrapped in an EventEnvelope that provides:
 - Unique identification (event_id)
 - Ordering guarantees (source_id for partition key)
-- Audit trail (content_hash, prev_hash for hash chain)
+- Audit trail (content_hash over all fields; the chain is made in src/audit, where events are stored)
 - Future extensibility (signature field for PKI)
 """
 
@@ -13,10 +13,17 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import Enum
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+# What content_hash covers. Events without a hash_version are from version 0.1.0.
+HASH_OF_PAYLOAD = 1
+HASH_VERSION = 2  # every field of the event but the hash itself
 
 
 class EventType(str, Enum):
@@ -46,17 +53,15 @@ JOB_FAILED = EventType.TASK_FAILED
 
 @dataclass(frozen=True)
 class EventEnvelope:
-    """Immutable event envelope with hash chain support.
+    """Immutable event envelope with a hash.
 
     The envelope wraps event payloads with metadata for:
     - Identification: event_id (UUID), event_type
     - Ordering: source_id (partition key), timestamp
-    - Audit: content_hash, prev_hash (chain), signature (future PKI)
+    - Audit: content_hash over all other fields, signature (future PKI)
 
-    Hash Chain:
-        Each event's content_hash is computed from its payload.
-        The prev_hash links to the previous event in the same partition,
-        creating a tamper-evident chain for end-to-end audit replay.
+    prev_hash is only set in events of version 0.1.0. A producer cannot know which event comes before its own when
+    several publish at once, so the events are linked where they are stored (src/audit).
     """
 
     event_id: str
@@ -67,6 +72,7 @@ class EventEnvelope:
     content_hash: str
     prev_hash: str | None = None
     signature: str | None = None
+    hash_version: int = HASH_VERSION
 
     @classmethod
     def create(
@@ -83,7 +89,7 @@ class EventEnvelope:
             event_type: Type of event (from EventType enum)
             source_id: Partition key for ordering guarantees
             payload: Event data (must be JSON-serializable)
-            prev_hash: Hash of previous event in partition (for chain)
+            prev_hash: Hash of the previous event, as version 0.1.0 set it
             timestamp: Event timestamp (defaults to now UTC)
 
         Returns:
@@ -93,18 +99,16 @@ class EventEnvelope:
         if timestamp is None:
             timestamp = datetime.now(UTC)
 
-        content_hash = compute_content_hash(payload)
-
-        return cls(
+        event = cls(
             event_id=str(uuid.uuid4()),
             event_type=event_type,
             source_id=source_id,
             timestamp=timestamp,
             payload=payload,
-            content_hash=content_hash,
+            content_hash="",
             prev_hash=prev_hash,
-            signature=None,
         )
+        return replace(event, content_hash=compute_event_hash(event.to_dict()))
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize to dictionary for Kafka/JSON."""
@@ -117,6 +121,7 @@ class EventEnvelope:
             "content_hash": self.content_hash,
             "prev_hash": self.prev_hash,
             "signature": self.signature,
+            "hash_version": self.hash_version,
         }
 
     @classmethod
@@ -141,6 +146,7 @@ class EventEnvelope:
             content_hash=data["content_hash"],
             prev_hash=data.get("prev_hash"),
             signature=data.get("signature"),
+            hash_version=data.get("hash_version", HASH_OF_PAYLOAD),
         )
 
     def to_json(self) -> str:
@@ -153,38 +159,24 @@ class EventEnvelope:
         return cls.from_dict(json.loads(json_str))
 
 
+def compute_event_hash(event: Mapping[str, Any]) -> str:
+    """Compute the SHA-256 hash over every field of an event, as ``to_dict`` returns it, but the hash itself.
+
+    A field that is added counts too.
+    """
+    others = {name: value for name, value in event.items() if name != "content_hash"}
+    # Written and read once, so that the sender and the reader hash the same: JSON turns keys into texts, for example.
+    return _hash(json.loads(json.dumps(others, default=str)))
+
+
 def compute_content_hash(payload: dict[str, Any]) -> str:
-    """Compute SHA-256 hash of payload for content addressing.
+    """Compute the hash as version 0.1.0 did, over the payload only. Needed to check events from that time."""
+    return _hash(payload)
 
-    Uses canonical JSON serialization (sorted keys) for deterministic hashing.
 
-    Args:
-        payload: Event payload dictionary
-
-    Returns:
-        Hex-encoded SHA-256 hash
-
-    """
-    canonical = json.dumps(payload, sort_keys=True, default=str)
+def _hash(value: Any) -> str:  # noqa: ANN401  anything JSON can hold
+    canonical = json.dumps(value, sort_keys=True, default=str)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-
-
-def compute_chain_hash(content_hash: str, prev_hash: str | None) -> str:
-    """Compute hash linking current event to previous in chain.
-
-    This creates the cryptographic chain:
-        chain_hash = SHA256(content_hash || prev_hash)
-
-    Args:
-        content_hash: Hash of current event's payload
-        prev_hash: Hash of previous event (None for genesis)
-
-    Returns:
-        Hex-encoded chain hash
-
-    """
-    data = content_hash + (prev_hash or "")
-    return hashlib.sha256(data.encode("utf-8")).hexdigest()
 
 
 # Payload factory functions for common event types

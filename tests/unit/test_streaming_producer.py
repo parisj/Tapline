@@ -144,10 +144,6 @@ class TestEventProducerInit:
             assert producer_config["enable.idempotence"] is True
             assert producer_config["security.protocol"] == "PLAINTEXT"
 
-    def test_init_default_chain_tracker(self) -> None:
-        producer, _ = _build_producer()
-        assert producer._chain_tracker is not None
-
 
 class TestPublish:
     def test_publish_serializes_event_to_json_bytes(self) -> None:
@@ -224,18 +220,6 @@ class TestPublish:
 
         client.poll.assert_called()
 
-    def test_publish_updates_chain_tracker(self) -> None:
-        producer, _ = _build_producer()
-        event = EventEnvelope.create(
-            event_type=EventType.TASK_CREATED,
-            source_id="src-1",
-            payload={"task_id": "t-1"},
-        )
-
-        producer.publish("tapline.tasks", event)
-
-        assert producer._chain_tracker.get_prev_hash("src-1") == event.content_hash
-
     def test_publish_after_close_raises(self) -> None:
         producer, client = _build_producer()
         client.flush.return_value = 0  # close calls flush -> int comparison
@@ -279,6 +263,17 @@ class TestPublishWithAudit:
         header_dict = dict(audit_call.kwargs["headers"])
         assert header_dict["source-topic"] == b"tapline.tasks"
         assert header_dict["source-partition-key"] == b"partition-k"
+
+    def test_the_copy_is_the_same_event_and_all_copies_share_one_partition(self) -> None:
+        """Their order there is the order of the log, also when Kafka created the topic with more partitions."""
+        producer, client = _build_producer()
+
+        producer.publish_job_started("src-1", "task-1", "probe", "1.0")
+
+        task, copy = (call.kwargs for call in client.produce.call_args_list)
+        assert copy["value"] == task["value"]
+        assert copy["partition"] == 0
+        assert "partition" not in task
 
 
 def _task_keys(client: MagicMock) -> list[bytes]:

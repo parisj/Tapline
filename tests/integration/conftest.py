@@ -130,6 +130,7 @@ def minio_storage(
         bucket_inputs=f"{unique_bucket_name}-inputs",
         bucket_aggregates=f"{unique_bucket_name}-aggregates",
         bucket_metric_values=f"{unique_bucket_name}-metric-values",
+        bucket_audit=f"{unique_bucket_name}-audit",
     )
 
     service = MinioStorageService(config)

@@ -76,11 +76,21 @@ anew, remove the client and add it again. The own key of Tapline is in `data/ssh
 
 ## Users
 
-Looking at the dashboard needs no user. Changing something does.
+Changing something needs a user. Looking needs one as soon as others can reach the dashboard: when `DASHBOARD_HOST` is
+not this machine, or when it is behind a proxy. `[access] reading` in `src/config/dashboard.toml` decides it:
+
+| `reading` | Who may look |
+|---|---|
+| `"auto"` | Everybody while the dashboard listens only on this machine, otherwise only who is signed in. The default |
+| `"open"` | Everybody who reaches the dashboard |
+| `"signed_in"` | Only who is signed in, also on this machine |
+
+Without a session the server then answers nothing but the empty page, the sign-in and `/api/health`. The role `viewer` is
+enough to look. Access keys for Claude work as before. Restart the dashboard after a change.
 
 | Role | May |
 |---|---|
-| `viewer` | Read who changed which setting |
+| `viewer` | Look at everything, and read who changed which setting |
 | `editor` | Also change settings, and try them on files |
 | `developer` | Also add folders and clients, read code, and write processors by way of Claude. Code needs `DASHBOARD_ALLOW_CODE` too |
 | `admin` | Also manage users, and read who signed in and who changed users |
@@ -123,7 +133,7 @@ who can sign in can create access keys under *Account*.
 
 | Tool | Role |
 |---|---|
-| `get_overview`, `get_processor`, `processor_guide`, `get_log` | `viewer` |
+| `get_overview`, `get_processor`, `processor_guide`, `get_log`, `check_integrity` | `viewer` |
 | `evaluate_processor`, `change_settings` | `editor` |
 | `watch_folder`, `stop_watching`, `add_client`, `check_client`, `read_processor_code` | `developer` |
 | `create_processor`, `change_processor_code`, and `evaluate_processor` with new code | `developer`, and `DASHBOARD_ALLOW_CODE` |
@@ -152,7 +162,9 @@ and logged as "hidden".
 A change and its entry are stored together, and a change that cannot be logged is taken back. If the machine stops in
 just that moment, the change is logged at the next start as one made in the files. The database refuses to change or
 delete entries. This protects against mistakes and against users of the dashboard, not against someone with access to
-the file.
+the file. Each entry also has a hash over its content and the entry before, so a change made in the file by hand is
+noticed. Whoever can write the file can compute all hashes anew, though. To notice that too, note the hash of the newest
+entry at another place from time to time. Entries from before this was introduced are not covered, and are counted.
 
 Users, sessions, the log, the key for other devices, what was copied from them and what was processed (`ingest.db`)
 are in the directory `data`, readable by its owner only. **Back up the whole directory**; the newest entries can be in the file next to `dashboard.db`.
@@ -184,6 +196,20 @@ file that still has it would otherwise begin to delete.
 The age counts from when an object was written, so a copy made by `migrate-storage` starts anew. When `metric-values` is
 kept for a shorter time than `aggregates`, a longer range shows distribution and percentiles of the values that are left.
 
+## The history of events
+
+The collector stores a copy of all task and result events in the bucket `audit`, and the page *Security* says whether they
+are complete and unchanged. [Architecture](architecture.md#events) explains what this can show and what it cannot.
+
+- **Let no lifecycle rule delete objects in this bucket.** A history without its beginning looks like one that was changed.
+- While the storage is away, events wait in Kafka for as long as Kafka keeps them, by default 7 days. Events that Kafka
+  deletes before they are stored are counted as missing, and the history stays *incomplete*.
+- When the end of the log was changed, the recorder goes on behind it with an entry that says so. The history then stays
+  *changed or damaged*, also when it is put back later.
+- To begin a new history, stop the pipeline, move the content of the bucket away, and restart pipeline and dashboard. The
+  events Kafka still has are stored again.
+- Tapline creates the bucket when its key may. Otherwise create it before you start this version.
+
 ## Settings
 
 Addresses and secrets come from the environment or from `.env`, everything else from `src/config`.
@@ -193,9 +219,9 @@ Addresses and secrets come from the environment or from `.env`, everything else 
 | `KAFKA_BOOTSTRAP_SERVERS` | Address of Kafka |
 | `KAFKA_SASL_USERNAME`, `KAFKA_SASL_PASSWORD` | Sign-in to Kafka. Set `protocol` and `sasl_mechanism` in `kafka.toml` |
 | `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY` | Address and keys of the storage. The keys are required |
-| `DASHBOARD_HOST` | Address the dashboard listens on. Default `127.0.0.1` |
+| `DASHBOARD_HOST` | Address the dashboard listens on. Default `127.0.0.1`. With another one, looking needs a user |
 | `DASHBOARD_ALLOW_CODE` | `true` lets developers write processors through Claude. Default off |
-| `DASHBOARD_BEHIND_PROXY` | `true` when exactly one proxy is in front of the dashboard, so that its headers `X-Forwarded-For` and `X-Forwarded-Proto` are believed |
+| `DASHBOARD_BEHIND_PROXY` | `true` when exactly one proxy is in front of the dashboard, so that its headers `X-Forwarded-For` and `X-Forwarded-Proto` are believed. Looking then needs a user |
 | `TAPLINE_DATA_DIR` | Where users, sessions, the log and what was processed are kept. Default `data` |
 | `PROMETHEUS_URL` | Address of Prometheus, for the dashboard. Default `http://localhost:9091` |
 | `TAPLINE_USE_FLINK_SQL`, `FLINK_REST_URL` | `true` lets Flink aggregate, and where it answers. See [Flink](#flink-experimental) |
@@ -219,7 +245,8 @@ Addresses and secrets come from the environment or from `.env`, everything else 
 | | `[kafka] bootstrap_servers` | Address of Kafka as a Flink cluster sees it |
 | | `[windows] allowed_lateness_sec` | How long after its end a window waits for late measurements |
 | `observability.toml` | `[metrics] port`, `[tracing]`, `[logging]` | Metrics, traces and logs |
-| `dashboard.toml` | `[links]` | Links from the System page to other tools |
+| `dashboard.toml` | `[access] reading` | Who may look: `auto`, `open` or `signed_in`. See [Users](#users) |
+| | `[links]` | Links from the System page to other tools |
 
 These settings can be found in the files and are **not applied**: maximum object size in `minio.toml`, schema
 registry in `kafka.toml`, `queue_maxsize`, `max_wait_sec` and `[evaluation]` in `pipeline.toml`,
@@ -243,14 +270,17 @@ only. The pipeline submits the job `tapline-metric-aggregation` when it starts, 
 
 ## Security
 
-- **Looking needs no sign-in.** Whoever reaches the dashboard can see results, settings, folders and addresses, but no
-  passwords. It serves the local machine unless `DASHBOARD_HOST` says otherwise.
+- **On this machine looking needs no sign-in**, so everybody who can use the machine sees results, settings, folders and
+  addresses, but no passwords. Say `reading = "signed_in"` if they should not. On another address, or behind a proxy that
+  is announced with `DASHBOARD_BEHIND_PROXY`, a sign-in is needed. **Do not put a proxy in front without that variable**:
+  the dashboard cannot notice it, and would be open to everybody. With `reading = "open"` it is open on purpose.
 - **Use HTTPS when others use it.** The dashboard speaks HTTP, and passwords would cross the network readable. Put a proxy
   with HTTPS in front of it, set `DASHBOARD_BEHIND_PROXY=true`, and set `DASHBOARD_HOST` to an address only the proxy
   reaches. Without that variable all users seem to have the address of the proxy, and one of them can block the others by
   guessing passwords. Without a proxy leave it out: then anybody could make up an address.
 - **Code from the dashboard is off** unless `DASHBOARD_ALLOW_CODE` says otherwise. See [Claude](#claude).
-- It runs on the server built into Flask, which is meant for a few users.
+- It runs on the server waitress, with 32 requests at the same time. When it is stopped, running requests have 5 seconds
+  to finish.
 - Use TLS and SASL for Kafka and HTTPS for MinIO outside of a trusted network. Whoever can write to the task topic can
   make a worker process any file in the watched folders, but no other: a path that leads out of the folder of its task,
   also through a link, fails with `OutsideFolderError`.

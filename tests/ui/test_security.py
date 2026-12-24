@@ -158,3 +158,20 @@ def test_the_page_fits(security, width: int) -> None:
     assert page.evaluate("document.documentElement.scrollWidth") <= width
     for panel in page.locator(".panel").all():  # what sticks out of a panel is cut off, and does not widen the page
         assert panel.evaluate("(element) => element.scrollWidth <= element.clientWidth")
+
+
+def test_the_demo_is_really_checked(open_page) -> None:
+    """Nothing is made up here: the files, the events and the log of the demo have true hashes."""
+    page = open_page("#/security")
+
+    for name in ("Stored files", "Event history", "Log of changes"):
+        expect(page.get_by_role("region", name=name, exact=True).locator(".state")).to_have_text("Intact")
+    expect(page.get_by_role("region", name="Newest files", exact=True).locator("tbody tr")).to_have_count(25)
+
+
+def test_without_the_storage_only_the_log_of_changes_is_known(open_page) -> None:
+    page = open_page("#/security", state="down")
+
+    expect(page.get_by_role("region", name="Stored files").locator(".state")).to_have_text("Unknown")
+    expect(page.get_by_role("region", name="Event history").locator(".state")).to_have_text("Unknown")
+    expect(page.get_by_role("region", name="Log of changes").locator(".state")).to_have_text("Intact")
