@@ -314,7 +314,7 @@ class TestStoreWindowValues:
         window.metrics[("test_processor", "1.0.0", "accuracy")].append({"value": 0.95})
         _store_window_values(window, mock_storage)
 
-        assert re.fullmatch(r"[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{64}", first)
+        assert re.fullmatch(r"test_processor/1\.0\.0/accuracy/2024-01-15/120000-[0-9a-f]{12}\.json", first)
         assert mock_storage.store_with_key.call_args.kwargs["key"] == first
 
     def test_store_window_values_skips_empty_entries(self) -> None:

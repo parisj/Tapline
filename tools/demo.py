@@ -30,6 +30,7 @@ from src.config.loader import load_runtime_config
 from src.dispatch.routes import load_routes_toml
 from src.setup.edit import Change
 from src.setup.review import fingerprint
+from src.storage.metric_documents import Metric, document_key, metadata_of
 from src.visualization import api_server
 from src.visualization.discovery import DiscoveryService
 from src.visualization.routes.access import ACCESS_KEY, open_access
@@ -45,6 +46,8 @@ from src.visualization.services.status_service import ServiceCheck, ServiceState
 from src.visualization.viewers import get_default_viewer_registry
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from flask import Flask
 
     from src.storage.models import ObjectRef
@@ -83,13 +86,29 @@ class DemoStorage:
             raise ConnectionError
 
     def list_objects(self, bucket: str, prefix: str = "", limit: int = 1000) -> list[dict[str, Any]]:
+        return list(self.iter_objects(bucket, prefix, limit))
+
+    def iter_objects(
+        self,
+        bucket: str,
+        prefix: str = "",
+        limit: int | None = None,
+        *,
+        start_after: str | None = None,
+        with_metadata: bool = False,
+    ) -> Iterator[dict[str, Any]]:
         self._check()
-        found = [
-            {"key": key, "size": item.size, "last_modified": item.last_modified}
-            for (name, key), item in self._objects.items()
-            if name == bucket and key.startswith(prefix)
-        ]
-        return found[:limit]
+        keys = sorted(key for name, key in self._objects if name == bucket and key.startswith(prefix))
+        for key in [key for key in keys if key > (start_after or "")][:limit]:
+            item = self._objects[bucket, key]
+            found = {"key": key, "size": item.size, "last_modified": item.last_modified}
+            yield (
+                {**found, "metadata": {**item.metadata, "content-type": item.content_type}} if with_metadata else found
+            )
+
+    def list_folders(self, bucket: str, prefix: str = "") -> list[str]:
+        below = [obj["key"][len(prefix) :] for obj in self.iter_objects(bucket, prefix)]
+        return sorted({key.split("/")[0] for key in below if "/" in key})
 
     def retrieve_by_key(self, bucket: str, key: str) -> bytes:
         self._check()
@@ -227,8 +246,9 @@ def _fill(storage: DemoStorage, now: float) -> None:
                 "summary": summary,
                 "values": values,
             }
-            key = f"{processor}/{name}/{start}"
-            storage.put("aggregates", key, json.dumps(document).encode(), "application/json", start)
+            key = document_key(Metric.of(document), start, "demo")
+            data = json.dumps(document).encode()
+            storage.put("aggregates", key, data, "application/json", start, **metadata_of(document))
 
 
 @lru_cache(maxsize=1)

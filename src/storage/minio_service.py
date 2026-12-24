@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import time
@@ -302,7 +303,7 @@ class MinioStorageService:
 
         """
         key = hash_to_key(content_hash, self._config.path_prefix_length)
-        return self._object_exists(bucket, key)
+        return self.object_exists(bucket, key)
 
     def exists_ref(self, ref: ObjectRef) -> bool:
         """Check if object exists by reference.
@@ -314,7 +315,7 @@ class MinioStorageService:
             True if object exists
 
         """
-        return self._object_exists(ref.bucket, ref.key)
+        return self.object_exists(ref.bucket, ref.key)
 
     def delete(self, ref: ObjectRef) -> bool:
         """Delete object by reference.
@@ -364,27 +365,54 @@ class MinioStorageService:
         bucket: str,
         prefix: str = "",
         limit: int | None = None,
+        *,
+        start_after: str | None = None,
+        with_metadata: bool = False,
     ) -> Iterator[dict[str, Any]]:
-        """Iterate over objects in bucket (memory-efficient).
+        """Iterate over objects in bucket (memory-efficient), in the order of their keys.
 
         Args:
             bucket: Bucket name
             prefix: Key prefix filter
             limit: Maximum objects to yield (None = unlimited)
+            start_after: Yield only what comes after this key; it need not exist
+            with_metadata: Also yield the metadata, with names in lower case. Only MinIO lists it, from other storages
+                it is empty.
 
         Yields:
             Object info dicts
 
         """
-        for count, obj in enumerate(self._client.list_objects(bucket, prefix=prefix, recursive=True)):
+        objects = self._client.list_objects(
+            bucket,
+            prefix=prefix,
+            recursive=True,
+            start_after=start_after,
+            include_user_meta=with_metadata,
+        )
+        for count, obj in enumerate(objects):
             if limit is not None and count >= limit:
                 break
-            yield {
+            found = {
                 "key": obj.object_name,
                 "size": obj.size,
                 "last_modified": obj.last_modified,
                 "etag": obj.etag,
             }
+            if with_metadata:
+                found["metadata"] = {name.lower(): value for name, value in (obj.metadata or {}).items()}
+            yield found
+
+    def list_folders(self, bucket: str, prefix: str = "") -> list[str]:
+        """List the names between the prefix and the next slash. What is below them is not read.
+
+        Args:
+            bucket: Bucket name
+            prefix: Empty, or a folder with its slash at the end
+
+        """
+        found = self._client.list_objects(bucket, prefix=prefix, recursive=False)
+        return [obj.object_name[len(prefix) : -1] for obj in found if obj.is_dir and obj.object_name]
 
     def list_objects(
         self,
@@ -407,7 +435,40 @@ class MinioStorageService:
         """
         return list(self.iter_objects(bucket, prefix, limit))
 
-    def _object_exists(self, bucket: str, key: str) -> bool:
+    def remove(self, bucket: str, key: str) -> None:
+        """Delete an object. One that does not exist counts as deleted."""
+        self._client.remove_object(bucket, key)
+
+    def read_lifecycle(self, bucket: str) -> bytes | None:
+        """Return the lifecycle rules of a bucket as XML, or None if it has none.
+
+        The client library knows only a part of what a rule can say and would drop the rest of the rules of others, so
+        the text is passed on as it is.
+        """
+        try:
+            answer = self._client._execute("GET", bucket, query_params={"lifecycle": ""})
+        except S3Error as e:
+            if e.code == "NoSuchLifecycleConfiguration":
+                return None
+            raise
+        rules: bytes = answer.data
+        return rules
+
+    def write_lifecycle(self, bucket: str, rules: bytes | None) -> None:
+        """Replace all lifecycle rules of a bucket, or remove them."""
+        if rules is None:
+            self._client.delete_bucket_lifecycle(bucket)
+            return
+        checksum = base64.b64encode(hashlib.md5(rules, usedforsecurity=False).digest()).decode()  # S3 demands MD5
+        self._client._execute(
+            "PUT",
+            bucket,
+            body=rules,
+            headers={"Content-MD5": checksum},
+            query_params={"lifecycle": ""},
+        )
+
+    def object_exists(self, bucket: str, key: str) -> bool:
         """Check if object exists by key."""
         try:
             self._client.stat_object(bucket, key)
@@ -444,7 +505,7 @@ class MinioStorageService:
         for attempt in range(self._config.max_retries):
             attempts += 1
             try:
-                if skip_existing and self._object_exists(bucket, key):
+                if skip_existing and self.object_exists(bucket, key):
                     logger.debug("Object already exists: %s/%s", bucket, key)
                     return
                 self._client.put_object(

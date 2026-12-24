@@ -38,6 +38,7 @@ from dotenv import load_dotenv
 from src.app.event_windows import EventWindows, utc_now
 from src.app.finite import is_finite, non_finite_to_none
 from src.app.signals import install_signal_handlers
+from src.app.stored_offsets import document_identity
 from src.app.unstored_windows import store_groups
 from src.domain.events import EventEnvelope, EventType
 from src.flink.config import FlinkConfig, load_flink_config
@@ -48,7 +49,7 @@ from src.observability.metrics import (
 )
 from src.observability.tracing import configure_tracing, shutdown_tracing
 from src.storage.config import MinioConfig, load_minio_config
-from src.storage.metric_documents import Metric
+from src.storage.metric_documents import Metric, store_document
 from src.storage.minio_service import MinioStorageService
 from src.streaming.config import KafkaConfig, load_kafka_config
 from src.streaming.consumer import EventConsumer, MessagePosition
@@ -326,11 +327,9 @@ class TumblingWindowAggregator:
             "summary": summary,
             "values": aggregate.values,  # Include raw values for detailed analysis
         }
-        path = self._storage.store(
-            data=json.dumps(aggregate_doc, indent=2, allow_nan=False).encode("utf-8"),
-            bucket=self._storage.buckets["aggregates"],
-            mime="application/json",
-        ).full_path
+        metric = Metric(aggregate.processor_name, aggregate.processor_version, aggregate.metric_name)
+        identity = document_identity(aggregate.offsets, aggregate.first_event_id)
+        path = store_document(self._storage, "aggregates", metric, aggregate_doc, identity)
         self._windows.release(aggregate.offsets)
         logger.info(
             "Stored aggregate: %s/%s/%s, count=%d, path=%s",

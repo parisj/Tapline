@@ -42,6 +42,7 @@ class Services:
     access: AccessServices
     pipeline: PipelineServices
     summaries: Callable[[str, int], list[dict[str, Any]] | None]
+    has_older_results: Callable[[], bool | None]
 
 
 @dataclass(frozen=True)
@@ -135,6 +136,7 @@ def _get_processor(services: Services, _caller: Caller, arguments: dict[str, Any
         "default_settings": known[-1]["settings"] if not known[-1]["folders"] else None,
         "results": _figures(services.pipeline.stats.by_processor(seconds), name),
         "metrics": services.summaries(name, seconds // 60),
+        "metrics_missing_until_migrate_storage_runs": services.has_older_results(),
     }
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
@@ -128,7 +129,6 @@ class TestStoreAggregate:
     def test_store_aggregate_writes_to_minio(self) -> None:
         storage = MagicMock()
         storage.buckets = {"aggregates": "custom-aggregates"}
-        storage.store.return_value = MagicMock(full_path="custom-aggregates/ab/cd/hash")
 
         aggregate = {
             "processor_name": "proc",
@@ -146,34 +146,31 @@ class TestStoreAggregate:
 
         assert ac._store_aggregate(aggregate, storage) is True
 
-        storage.store.assert_called_once()
-        kwargs = storage.store.call_args.kwargs
+        storage.store_with_key.assert_called_once()
+        kwargs = storage.store_with_key.call_args.kwargs
         assert kwargs["bucket"] == "custom-aggregates"
         assert kwargs["mime"] == "application/json"
+        assert re.fullmatch(r"proc/1\.0\.0/accuracy/2024-01-15/123000-[0-9a-f]{12}\.json", kwargs["key"])
 
     def test_store_aggregate_uses_defaults_on_missing_fields(self) -> None:
         storage = MagicMock()
-        storage.store.return_value = MagicMock(full_path="aggregates/x/y/z")
 
         # Empty aggregate; should use defaults
         assert ac._store_aggregate({}, storage) is True
-        storage.store.assert_called_once()
+        storage.store_with_key.assert_called_once()
 
     def test_store_aggregate_includes_window_unix(self) -> None:
         storage = MagicMock()
-        storage.store.return_value = MagicMock(full_path="aggregates/x/y/z")
 
-        with patch.object(ac, "json_dumps") as mock_dumps:
-            mock_dumps.return_value = b"{}"
-            ac._store_aggregate(
-                {
-                    "window_start": "2024-01-15 12:30:00",
-                    "window_end": "2024-01-15 12:31:00",
-                },
-                storage,
-            )
+        ac._store_aggregate(
+            {
+                "window_start": "2024-01-15 12:30:00",
+                "window_end": "2024-01-15 12:31:00",
+            },
+            storage,
+        )
 
-        doc = mock_dumps.call_args.args[0]
+        doc = json.loads(storage.store_with_key.call_args.kwargs["data"])
         assert doc["window_start_unix"] > 0
         assert doc["window_end_unix"] > 0
         assert doc["window_end_unix"] > doc["window_start_unix"]
@@ -182,7 +179,6 @@ class TestStoreAggregate:
 class TestProcessBatch:
     def test_process_batch_returns_count_of_successful_stores(self) -> None:
         storage = MagicMock()
-        storage.store.return_value = MagicMock(full_path="aggregates/x/y/z")
 
         # Use a real ThreadPoolExecutor with one worker
         from concurrent.futures import ThreadPoolExecutor
@@ -195,12 +191,12 @@ class TestProcessBatch:
             )
 
         assert count == 3
-        assert storage.store.call_count == 3
+        assert storage.store_with_key.call_count == 3
 
     def test_process_batch_handles_store_failures(self) -> None:
         storage = MagicMock()
         # One success, one failure, one success
-        storage.store.side_effect = [
+        storage.store_with_key.side_effect = [
             MagicMock(full_path="ok1"),
             Exception("storage down"),
             MagicMock(full_path="ok2"),
@@ -222,7 +218,7 @@ class TestProcessBatch:
             count = ac._process_batch([], storage, executor)
 
         assert count == 0
-        storage.store.assert_not_called()
+        storage.store_with_key.assert_not_called()
 
 
 class _TimeStub:
@@ -366,7 +362,6 @@ class TestRunAggregateConsumer:
         kafka_config = _make_kafka_config()
         flink_config = _make_flink_config()
         storage = MagicMock()
-        storage.store.return_value = MagicMock(full_path="aggregates/x/y/z")
         stop_event = threading.Event()
 
         consumer = MagicMock()
@@ -395,7 +390,6 @@ class TestRunAggregateConsumer:
         kafka_config = _make_kafka_config()
         flink_config = _make_flink_config()
         storage = MagicMock()
-        storage.store.return_value = MagicMock(full_path="aggregates/x/y/z")
         stop_event = threading.Event()
 
         consumer = MagicMock()
@@ -460,7 +454,7 @@ class TestRunAggregateConsumer:
             ac.run_aggregate_consumer(flink_config, kafka_config, storage, stop_event)
 
         # Batch was discarded; no store and no commit
-        storage.store.assert_not_called()
+        storage.store_with_key.assert_not_called()
         consumer.commit.assert_not_called()
         consumer.close.assert_called_once()
 

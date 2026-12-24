@@ -393,6 +393,15 @@ def test_a_partial_answer_is_marked(open_page) -> None:
         expect(open_page(address, prepare=prepare).get_by_text("something is missing")).to_be_visible()
 
 
+@pytest.mark.parametrize("address", ["#/metrics", BLOB_COUNT])
+def test_older_results_that_are_not_shown_are_mentioned(open_page, address: str) -> None:
+    def prepare(page: Page) -> None:
+        for path in ("**/api/metrics?*", "**/api/metrics/*/data?*"):
+            answer_with(page, path, lambda body: body.update(older_results=True))
+
+    expect(open_page(address, prepare=prepare).get_by_text("pixi run migrate-storage")).to_be_visible()
+
+
 def test_the_line_breaks_where_nothing_was_recorded(open_page) -> None:
     def forget(body: dict) -> None:
         body["failed"] = None

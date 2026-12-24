@@ -21,7 +21,7 @@ export const load = () => ({ status: get("status"), buckets: get("buckets"), aud
 export const render = ({ status, buckets, audit }) => [
   heading("System"),
   section("Services", "What the pipeline needs to work. Each is asked directly.", status, "The services are", ({ services }) => serviceTable(services)),
-  section("Storage", "Results and summaries. Nothing is deleted automatically.", buckets, "The buckets are", ({ buckets: rows }) => [
+  section("Storage", "Results and summaries. Nothing is deleted automatically, unless minio.toml says so.", buckets, "The buckets are", ({ buckets: rows }) => [
     rows.some(({ object_count }) => object_count === null) && notice("The storage does not answer, so its size is unknown."),
     storageTable(rows),
   ]),

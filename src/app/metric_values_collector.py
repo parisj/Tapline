@@ -10,7 +10,6 @@ The offsets of a measurement are committed after it is stored. See `event_window
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import time
@@ -25,7 +24,7 @@ from src.app.event_windows import EventWindows, utc_now
 from src.app.finite import is_finite, non_finite_to_none
 from src.app.stored_offsets import document_identity
 from src.app.unstored_windows import store_groups
-from src.storage.metric_documents import Metric
+from src.storage.metric_documents import Metric, store_document
 from src.streaming.config import build_security_config
 from src.streaming.consumer import MessagePosition, check_coordinator, committed_note, offset_with_note
 from src.utils.logging import get_logger
@@ -152,13 +151,7 @@ def _store_metric_values(
     }
 
     identity = document_identity(window.offsets[metric], first.event_id)
-    content_hash = hashlib.sha256(json.dumps([*metric, window.window_start.isoformat(), identity]).encode()).hexdigest()
-    storage.store_with_key(
-        data=json.dumps(doc, allow_nan=False).encode(),
-        bucket=storage.buckets["metric-values"],
-        key=f"{content_hash[:2]}/{content_hash[2:4]}/{content_hash}",
-        mime="application/json",
-    )
+    store_document(storage, "metric-values", Metric(*metric), doc, identity)
 
     logger.debug(
         "Stored values: %s/%s/%s [%s], count=%d",

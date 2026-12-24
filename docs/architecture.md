@@ -49,10 +49,30 @@ changes. It is not proof against tampering, because the hash covers the payload 
 | Bucket | Holds | Key |
 |---|---|---|
 | `artifacts` | Files the processors returned | SHA-256 of the content, as `ab/cd/<hash>` |
-| `aggregates` | One JSON summary per metric and minute, with its values | SHA-256 of the content |
-| `metric-values` | Raw values per metric and minute | SHA-256 of processor, metric, window and first message |
+| `aggregates` | JSON summaries per metric and minute, with their values | `<processor>/<version>/<metric>/<YYYY-MM-DD>/<HHMMSS>-<short hash>.json` |
+| `metric-values` | Raw values per metric and minute | The same |
 
-The same content is stored once. A file that two tasks produced identically belongs to the task that came first.
+The same file is stored once. If two tasks produced it, it belongs to the task that came first.
+
+**Names in keys.** Names are free text. Everything but letters, digits, dot, dash and underscore becomes `%XX`, as in a
+web address, so a name can be read back and two names never share a place. The same happens to a dot before another dot,
+and to a name of two characters that looks like a folder of the old layout, such as `ab`. A name that is longer than 200
+characters after that is cut and ends with its hash; the document has all of it.
+
+**Reading.** The storage lists by prefix, in the order of the keys.
+
+- Which metrics exist: the folders of the first three levels. No object is listed or read.
+- One metric: its prefix. A time range: what began in it or up to an hour before, or a day before when windows are
+  longer than an hour.
+- The numbers in the list of metrics (count, sum, minimum, maximum) are metadata of the objects as well. MinIO returns
+  them with the listing, so the list reads no document. Another S3 storage does not; there the dashboard reads each
+  document once and remembers the numbers.
+
+**The short hash** tells documents of one window apart. It comes from the first measurement of every partition, so a
+document that is written again after a crash replaces itself.
+
+**Older results** have keys that are only a hash. `src/storage/migration.py` copies them to the new layout. Until that
+is done the dashboard says that they are missing.
 
 ## Delivery
 

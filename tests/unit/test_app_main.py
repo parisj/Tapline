@@ -62,6 +62,7 @@ class TestBuildApp:
             patch.object(main_mod, "load_kafka_config") as mock_load_kafka,
             patch.object(main_mod, "load_minio_config") as mock_load_minio,
             patch.object(main_mod, "MinioStorageService") as mock_storage_cls,
+            patch.object(main_mod, "apply_retention") as mock_apply_retention,
             patch.object(main_mod, "EventProducer") as mock_producer_cls,
             patch.object(main_mod, "build_default_registry") as mock_registry,
             patch.object(main_mod, "load_routes_toml") as mock_load_routes,
@@ -83,6 +84,7 @@ class TestBuildApp:
         # Config loaders called with expected paths
         mock_load_kafka.assert_called_once_with(Path("src/config/kafka.toml"))
         mock_load_minio.assert_called_once_with(Path("src/config/minio.toml"))
+        mock_apply_retention.assert_called_once_with(storage, mock_load_minio.return_value)
         mock_load_routes.assert_called_once_with(
             Path("src/config/routes.toml"),
             config_root=Path("src/config"),
@@ -107,6 +109,7 @@ class TestBuildApp:
             patch.object(main_mod, "load_kafka_config"),
             patch.object(main_mod, "load_minio_config"),
             patch.object(main_mod, "MinioStorageService"),
+            patch.object(main_mod, "apply_retention"),
             patch.object(main_mod, "EventProducer") as mock_producer_cls,
             patch.object(main_mod, "build_default_registry"),
             patch.object(main_mod, "load_routes_toml"),
@@ -140,6 +143,7 @@ class TestBuildApp:
             patch.object(main_mod, "load_kafka_config") as mock_load_kafka,
             patch.object(main_mod, "load_minio_config"),
             patch.object(main_mod, "MinioStorageService") as mock_storage_cls,
+            patch.object(main_mod, "apply_retention"),
             patch.object(main_mod, "EventProducer") as mock_producer_cls,
             patch.object(main_mod, "build_default_registry"),
             patch.object(main_mod, "load_routes_toml"),
@@ -169,6 +173,7 @@ class TestBuildApp:
             patch.object(main_mod, "load_kafka_config"),
             patch.object(main_mod, "load_minio_config"),
             patch.object(main_mod, "MinioStorageService"),
+            patch.object(main_mod, "apply_retention"),
             patch.object(main_mod, "EventProducer"),
             patch.object(main_mod, "build_default_registry"),
             patch.object(

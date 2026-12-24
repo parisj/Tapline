@@ -132,6 +132,8 @@ export function grouped(label, columns, groups, look = "") {
 
 export const INCOMPLETE = "The storage holds more files than are read here, so something is missing.";
 
+export const OLDER = "There are results from before the storage was reorganised. They are not shown. To bring them back, run: pixi run migrate-storage";
+
 /** Why figures are missing. The keys come from the server. */
 export const MISSING = {
   prometheus_unreachable: "Prometheus does not answer, so the figures are unknown.",

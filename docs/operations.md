@@ -24,6 +24,7 @@ own default number of partitions. Create the topics yourself when more than one 
 | `pixi run user add <name> --role <role>` | Creates a user and prints the first password |
 | `pixi run user password <name>` | Gives someone a new first password, also when no administrator can sign in |
 | `pixi run user list` | Shows all users |
+| `pixi run migrate-storage` | Copies results from before the readable keys to their new place, see [Older results](#older-results) |
 
 After a change, restart the pipeline. It reads the files only when it starts, and refuses to start when something is
 wrong. The page *Pipeline* of the dashboard compares the files with what the pipeline started with:
@@ -150,6 +151,32 @@ Users, sessions, the log, the key for other devices and what was copied from the
 by its owner only. **Back up the whole directory**; the newest entries can be in the file next to `dashboard.db`.
 `TAPLINE_DATA_DIR` puts it elsewhere, on a local disk. Entries are never removed.
 
+## Older results
+
+Tapline used to store the measurements under keys that were only a hash. The dashboard does not show those results, and
+says so on the page *Metrics*. To bring them back:
+
+1. Update and restart the pipeline, so that nothing writes the old keys any more.
+2. `pixi run migrate-storage` copies them. It says how many it copied, which it left alone and why. It may run while the
+   pipeline runs, and can be interrupted and repeated. The storage needs room for both.
+3. Look at the results. Then `pixi run migrate-storage --delete-old` reads every copy back and deletes the old one.
+
+After step 2 the dashboard takes the copies for complete. If a Tapline from before the change ran again since, repeat it.
+Files in the bucket `artifacts` keep their keys.
+
+## How long results are kept
+
+For ever, unless you say otherwise. `[lifecycle]` in `minio.toml` has a number of days for each bucket, and 0 keeps
+everything. When the pipeline starts, it gives each bucket a rule with the id `tapline-retention`, and **the storage then
+deletes older objects by itself**. The log names every bucket with its number of days. 0 removes the rule. Rules with
+other ids are not touched. If the storage refuses, the log has an error and everything is kept.
+
+**Check these numbers before you update.** Earlier versions shipped 30 and 90 days there and never applied them. The
+shipped file has 0 now, but a file of your own with these numbers starts to delete.
+
+The age counts from when an object was written, so a copy made by `migrate-storage` starts anew. When `metric-values` is
+kept for a shorter time than `aggregates`, a longer range shows distribution and percentiles of the values that are left.
+
 ## Settings
 
 Addresses and secrets come from the environment or from `.env`, everything else from `src/config`.
@@ -178,12 +205,13 @@ Addresses and secrets come from the environment or from `.env`, everything else 
 | `kafka.toml` | `[security]` | TLS and SASL |
 | `minio.toml` | `[connection] secure` | HTTPS to the storage |
 | | `[buckets]` | Names of the buckets |
+| | `[lifecycle]` | Days after which the storage deletes objects, see [How long results are kept](#how-long-results-are-kept) |
 | `flink.toml` | `[windows] tumbling_size_sec` | Length of a window |
 | | `[windows] allowed_lateness_sec` | How long after its end a window waits for late measurements |
 | `observability.toml` | `[metrics] port`, `[tracing]`, `[logging]` | Metrics, traces and logs |
 | `dashboard.toml` | `[links]` | Links from the System page to other tools |
 
-These settings can be found in the files and are **not applied yet**: retention and maximum object size in
+These settings can be found in the files and are **not applied yet**: maximum object size in
 `minio.toml`, partitions and schema registry in `kafka.toml`, `queue_maxsize` and `[evaluation]` in `pipeline.toml`,
 and most of `flink.toml` without Flink.
 
@@ -225,6 +253,7 @@ work, and starts again where it left off.
 | Pipeline is "Down", "Not reporting" | The process does not run, or Prometheus does not read port 8000 | Check the process, then the target in Prometheus |
 | The pipeline ends right after the start | The setup is wrong, and the log names what | `pixi run check-setup`, and fix what it lists |
 | Saving says the file cannot be written | The dashboard may not write to `src/config` | Change the permissions, or edit the file |
+| "There are results from before the storage was reorganised" | They have old keys and are not shown | `pixi run migrate-storage` |
 | Nobody can sign in as administrator | | `pixi run user password <name>` on the machine of the dashboard |
 | A client is "Not reachable" | The device is off, or does not let Tapline in | Open the client, *Check the connection*. It says why |
 | Tasks fail for one processor only | The error type is in the metric and in `TASK_FAILED` | Look at the log of the pipeline for the task id |
@@ -238,6 +267,7 @@ work, and starts again where it left off.
   workers.
 - A task may take 5 minutes at most. A longer one is given to another worker and runs twice.
 - An image that cannot be decoded counts as completed for the included processors, with 0 as result.
-- The dashboard reads the first 10,000 objects of a bucket and says so when there are more. Nothing is deleted
-  automatically: set a lifecycle rule in MinIO.
+- The list of metrics covers the newest 40,000 documents, shared by all metrics: 33 hours with 20 metrics.
+  The page of a metric reads the values of its newest 10,000 documents, about a week. The list of tasks covers 10,000
+  files. The dashboard says so when there are more.
 - The Flink SQL mode supports neither TLS nor SASL.

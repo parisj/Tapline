@@ -44,6 +44,8 @@ class MinioConfig:
     connect_timeout: float
     read_timeout: float
 
+    metric_values_retention_days: int = 0
+
 
 def load_minio_config(path: Path) -> MinioConfig:
     """Load MinIO configuration from TOML file."""
@@ -84,8 +86,9 @@ def load_minio_config(path: Path) -> MinioConfig:
         retry_delay_sec=storage.get("retry_delay_sec", 0.5),
         # Lifecycle
         artifacts_retention_days=lifecycle.get("artifacts_retention_days", 0),
-        inputs_retention_days=lifecycle.get("inputs_retention_days", 30),
-        aggregates_retention_days=lifecycle.get("aggregates_retention_days", 90),
+        inputs_retention_days=lifecycle.get("inputs_retention_days", 0),
+        aggregates_retention_days=lifecycle.get("aggregates_retention_days", 0),
+        metric_values_retention_days=lifecycle.get("metric_values_retention_days", 0),
         # Connection timeouts
         connect_timeout=float(connection.get("connect_timeout", 10.0)),
         read_timeout=float(connection.get("read_timeout", 30.0)),

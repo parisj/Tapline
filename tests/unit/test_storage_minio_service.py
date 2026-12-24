@@ -373,6 +373,27 @@ class TestListing:
         assert client.list_objects.call_args.kwargs["prefix"] == "ab/"
         assert client.list_objects.call_args.kwargs["recursive"] is True
 
+    def test_metadata_are_listed_on_request_with_names_in_lower_case(self) -> None:
+        service, client = _build_service()
+        listed = MagicMock(object_name="k", metadata={"X-Amz-Meta-Facts": "{}", "content-type": "a/b"})
+        client.list_objects.return_value = iter([listed, MagicMock(object_name="l", metadata=None)])
+
+        first, second = service.iter_objects("aggregates", "p/", start_after="p/2026", with_metadata=True)
+
+        assert first["metadata"] == {"x-amz-meta-facts": "{}", "content-type": "a/b"}
+        assert second["metadata"] == {}
+        assert client.list_objects.call_args.kwargs["start_after"] == "p/2026"
+        assert client.list_objects.call_args.kwargs["include_user_meta"] is True
+
+    def test_folders_are_listed_without_what_is_below(self) -> None:
+        service, client = _build_service()
+        client.list_objects.return_value = iter(
+            [MagicMock(object_name="p/1.0/", is_dir=True), MagicMock(object_name="p/file", is_dir=False)]
+        )
+
+        assert service.list_folders("aggregates", "p/") == ["1.0"]
+        assert client.list_objects.call_args.kwargs["recursive"] is False
+
 
 class TestDelete:
     def test_delete_returns_true_on_success(self) -> None:

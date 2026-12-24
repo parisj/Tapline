@@ -3,18 +3,32 @@
 from __future__ import annotations
 
 import json
+import math
 import threading
 import time as time_module
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from minio.error import S3Error
 
 from src.domain.evaluation import mask_to_kind_names
+from src.storage.metric_documents import (
+    Metric,
+    decode_part,
+    encode_part,
+    facts_in,
+    facts_of,
+    is_document_key,
+    is_old_folder,
+    place_in_time,
+)
+from src.storage.migration import has_older_results
 from src.utils.logging import get_logger
 from src.visualization.constants import MINIO_MAX_OBJECTS, get_mime_from_extension
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
     from src.config.loader import RuntimeConfig
@@ -24,6 +38,15 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 MAX_TREND = 60  # windows shown in the list of metrics
+
+# Objects that one answer covers, over all metrics. The newest ones count when there are more.
+# A listing of this many takes several seconds, and the page gives up after 20.
+MAX_LISTED = 40_000
+
+_READERS = 8  # documents read at the same time
+_HOUR_SEC = 3600
+_DAY_SEC = 86_400
+_CACHED_FACTS = 100_000
 
 
 @dataclass(frozen=True)
@@ -80,6 +103,8 @@ class DiscoveryService:
         self._artifact_cache: dict[str, dict[str, Any]] = {}
         self._artifact_lock = threading.Lock()
         self._complete: dict[str, bool] = {}
+        # Facts of documents whose storage does not list them, by key and ETag
+        self._facts_cache: dict[tuple[str, str | None], dict[str, Any]] = {}
 
     def list_directories(self) -> list[DirectoryInfo]:
         """Return all configured directories from pipeline.toml."""
@@ -118,6 +143,7 @@ class DiscoveryService:
         processor_name: str | None = None,
         processor_version: str | None = None,
         *,
+        metric_name: str | None = None,
         refresh: bool = False,
         time_range_minutes: int | None = None,
     ) -> list[MetricInfo]:
@@ -126,6 +152,7 @@ class DiscoveryService:
         Args:
             processor_name: Filter by processor name (optional)
             processor_version: Filter by processor version (optional)
+            metric_name: Filter by metric name (optional)
             refresh: Read the storage again instead of using the cached answer
             time_range_minutes: Only include windows that ended within the last N minutes
 
@@ -133,40 +160,164 @@ class DiscoveryService:
             One MetricInfo per processor, version and metric name
 
         """
-        cache_key = f"{processor_name or '*'}|{processor_version or '*'}|{time_range_minutes or '*'}"
+        cache_key = json.dumps([processor_name, processor_version, metric_name, time_range_minutes])
         if not refresh and cache_key in self._metrics_cache:
             return self._metrics_cache[cache_key]
 
-        metrics: dict[tuple[str, str, str], MetricInfo] = {}
-        for key, doc in self._documents("aggregates", time_range_minutes):
-            identity = (doc.get("processor_name", ""), doc.get("processor_version", ""), doc.get("metric_name", ""))
-            name, version, metric_name = identity
-            if not metric_name or (processor_name and name != processor_name):
-                continue
-            if processor_version and version != processor_version:
-                continue
-            if identity not in metrics:
-                metrics[identity] = MetricInfo(
-                    metric_name=metric_name,
-                    processor_name=name,
-                    processor_version=version,
-                    aggregation_mask=doc.get("aggregation_mask", 0),
-                    summary={
-                        "count": 0,
-                        "numeric_count": 0,
-                        "sum": None,
-                        "avg": None,
-                        "min": None,
-                        "max": None,
-                        "trend": [],
-                    },
-                )
-            metrics[identity].artifact_key = key
-            _merge_summary(metrics[identity].summary, doc.get("summary", {}))
+        bucket = self._storage.buckets["aggregates"]
+        prefixes = self._metric_prefixes(bucket, processor_name, processor_version, metric_name)
+        listed = {
+            prefix: self._newest_objects(bucket, prefix, time_range_minutes, MAX_LISTED // len(prefixes))
+            for prefix in prefixes
+        }
+        facts, all_read = self._facts(bucket, [obj for objects, _ in listed.values() for obj in objects])
 
-        found = list(metrics.values())
+        found: list[MetricInfo] = []
+        for prefix, (objects, _) in listed.items():
+            windows = [(obj["key"], facts[obj["key"]]) for obj in objects if obj["key"] in facts]
+            windows = [(key, known) for key, known in windows if _is_recent(known, time_range_minutes)]
+            if windows:
+                found.append(self._combine(bucket, prefix, windows))
+        self._complete["aggregates"] = all_read and all(is_all for _, is_all in listed.values())
         self._metrics_cache[cache_key] = found
         return found
+
+    def _combine(self, bucket: str, prefix: str, documents: list[tuple[str, dict[str, Any]]]) -> MetricInfo:
+        """Add up the documents of one metric, given by key and facts in time order."""
+        metric = self._metric_at(bucket, prefix, documents[-1][0])
+        summary, windows = _summarize([facts for _, facts in documents])
+        return MetricInfo(
+            metric_name=metric.name,
+            processor_name=metric.processor,
+            processor_version=metric.version,
+            aggregation_mask=int(next((mask for _, facts in documents if (mask := facts["aggregation_mask"])), 0)),
+            summary={**summary, "trend": _trend(windows)},
+            artifact_key=documents[-1][0],
+        )
+
+    def _metric_at(self, bucket: str, prefix: str, key: str) -> Metric:
+        """Return the names in a prefix. One that was too long for a key is in the document."""
+        names = [name for part in prefix.split("/")[:3] if (name := decode_part(part)) is not None]
+        if len(names) == len(Metric._fields):
+            return Metric(*names)
+        return Metric.of(json.loads(self._storage.retrieve_by_key(bucket, key)))
+
+    def _metric_prefixes(self, bucket: str, *names: str | None) -> list[str]:
+        """List the metrics that exist by walking down three levels of folders. No object is listed or read.
+
+        A name that is given is not searched for, so asking for one metric costs no request here. Folders of the old
+        layout are thousands and hold no metric; see `has_older_results` for them.
+        """
+        prefixes = [""]
+        for name in names:
+            if name is not None:
+                prefixes = [f"{prefix}{encode_part(name)}/" for prefix in prefixes]
+            else:
+                prefixes = [
+                    f"{prefix}{folder}/"
+                    for prefix in prefixes
+                    for folder in self._storage.list_folders(bucket, prefix)
+                    if not is_old_folder(folder)
+                ]
+        return prefixes
+
+    def _newest_objects(
+        self,
+        bucket: str,
+        prefix: str,
+        minutes: int | None,
+        limit: int,
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """List the documents of one metric in time order, and tell whether that is all of them.
+
+        A key says when a window began, and the time range is about its end. Mostly a window is a minute long, so what
+        began up to an hour before the range is enough. If the newest window is longer than that hour, or there is
+        none, the listing begins one day before, which is as long as a window can be.
+
+        When there are more documents than the limit, the newest are returned.
+        """
+        if minutes is None:
+            return self._newest_days(bucket, prefix, limit)
+        found: list[dict[str, Any]] = []
+        for longest in (_HOUR_SEC, _DAY_SEC):
+            start = f"{prefix}{place_in_time(_cutoff(minutes) - longest)}"
+            found = list(self._documents(bucket, prefix, start))
+            if found and self._length_of(bucket, found[-1]) <= longest:
+                break
+        return found[-limit:], len(found) <= limit
+
+    def _length_of(self, bucket: str, listed: dict[str, Any]) -> float:
+        """Return how many seconds the window of a document is long, infinity if it does not say."""
+        facts = self._facts(bucket, [listed])[0].get(listed["key"], {})
+        start, end = facts.get("window_start_unix"), facts.get("window_end_unix")
+        return math.inf if start is None or end is None else end - start
+
+    def _newest_days(self, bucket: str, prefix: str, limit: int) -> tuple[list[dict[str, Any]], bool]:
+        """List documents from the last day backwards until the limit is reached.
+
+        The storage lists the oldest first, so days are taken from the end, twice as many each time.
+        """
+        days = self._storage.list_folders(bucket, prefix)
+        found: list[dict[str, Any]] = []
+        end, step = len(days), 2
+        while end and len(found) <= limit:
+            begin = max(0, end - step)
+            until = f"{prefix}{days[end]}/" if end < len(days) else None
+            found = [*self._documents(bucket, prefix, f"{prefix}{days[begin]}/", until), *found]
+            end, step = begin, step * 2
+        return found[-limit:], end == 0 and len(found) <= limit
+
+    def _documents(self, bucket: str, prefix: str, start: str, until: str | None = None) -> Iterator[dict[str, Any]]:
+        """List the documents of a metric from one key up to another."""
+        for obj in self._storage.iter_objects(bucket, prefix, start_after=start, with_metadata=True):
+            if until is not None and obj["key"] >= until:
+                return
+            if is_document_key(obj["key"]):
+                yield obj
+
+    def _facts(self, bucket: str, objects: list[dict[str, Any]]) -> tuple[dict[str, dict[str, Any]], bool]:
+        """Return the facts of documents by key, and whether all are known.
+
+        MinIO lists them. Another storage does not, so each document is read, once as long as it does not change.
+        """
+        facts: dict[str, dict[str, Any]] = {}
+        unknown: list[dict[str, Any]] = []
+        for obj in objects:
+            known = facts_in(obj["metadata"]) or self._facts_cache.get((obj["key"], obj.get("etag")))
+            if known is None:
+                unknown.append(obj)
+            else:
+                facts[obj["key"]] = known
+        chosen = sorted(unknown, key=lambda obj: obj["key"].rsplit("/", 2)[1:])[-MINIO_MAX_OBJECTS:]
+        if len(self._facts_cache) + len(chosen) > _CACHED_FACTS:
+            self._facts_cache.clear()
+        for obj, document in zip(chosen, self._read(bucket, [obj["key"] for obj in chosen]), strict=True):
+            if document is not None:
+                facts[obj["key"]] = self._facts_cache[obj["key"], obj.get("etag")] = facts_of(document)
+        return facts, len(chosen) == len(unknown)
+
+    def _read(self, bucket: str, keys: list[str]) -> list[dict[str, Any] | None]:
+        """Read JSON documents. One that is gone or unreadable is None and logged."""
+
+        def read(key: str) -> dict[str, Any] | None:
+            try:
+                document = json.loads(self._storage.retrieve_by_key(bucket, key))
+            except (ValueError, FileNotFoundError) as error:
+                logger.warning("Skipped unreadable document %s/%s: %s", bucket, key, error)
+                return None
+            if isinstance(document, dict):
+                return document
+            logger.warning("Skipped document %s/%s: not an object", bucket, key)
+            return None
+
+        if not keys:
+            return []
+        with ThreadPoolExecutor(_READERS) as pool:
+            return list(pool.map(read, keys))
+
+    def has_older_results(self) -> bool:
+        """Tell whether there are results that are not shown before `migrate-storage` has run."""
+        return has_older_results(self._storage)
 
     def get_metric_artifact(self, metric: MetricInfo) -> dict[str, Any] | None:
         """Retrieve the full aggregate document for a metric.
@@ -206,41 +357,29 @@ class DiscoveryService:
             Dict with 'values', 'aggregation_mask', and 'meta' keys
 
         """
-        wanted = (processor_name, processor_version, metric_name)
-        for bucket in ("metric-values", "aggregates"):
-            values: list[Any] = []
-            aggregation_mask = 0
-            meta: dict[str, Any] | None = None
-            for _, doc in self._documents(bucket, time_range_minutes):
-                if (doc.get("processor_name"), doc.get("processor_version"), doc.get("metric_name")) != wanted:
-                    continue
-                values.extend(doc.get("values", []))
-                aggregation_mask = aggregation_mask or doc.get("aggregation_mask", 0)
-                meta = meta or doc.get("meta")
+        prefix = Metric(processor_name, processor_version, metric_name).prefix
+        for label in ("metric-values", "aggregates"):
+            bucket = self._storage.buckets[label]
+            objects, self._complete[label] = self._newest_objects(
+                bucket,
+                prefix,
+                time_range_minutes,
+                MINIO_MAX_OBJECTS,
+            )
+            known = [(obj["key"], facts_in(obj["metadata"])) for obj in objects]
+            keys = [key for key, facts in known if facts is None or _is_recent(facts, time_range_minutes)]
+            found = [document for document in self._read(bucket, keys) if document is not None]
+            documents = [document for document in found if _is_recent(document, time_range_minutes)]
+            values = [value for document in documents for value in document.get("values", [])]
             if values:
-                return {"values": values, "aggregation_mask": aggregation_mask, "meta": meta}
+                return {
+                    "values": values,
+                    "aggregation_mask": next(
+                        (m for document in documents if (m := document.get("aggregation_mask"))), 0
+                    ),
+                    "meta": next((meta for document in documents if (meta := document.get("meta"))), None),
+                }
         return {"values": [], "aggregation_mask": 0, "meta": None}
-
-    def _documents(self, bucket: str, time_range_minutes: int | None) -> list[tuple[str, dict[str, Any]]]:
-        """Read the JSON documents of a bucket, oldest window first. Unreadable documents are skipped."""
-        bucket_name = self._storage.buckets[bucket]
-        cutoff = None if time_range_minutes is None else time_module.time() - time_range_minutes * 60
-        documents: list[tuple[str, dict[str, Any]]] = []
-        objects = self._storage.list_objects(bucket_name, prefix="", limit=MINIO_MAX_OBJECTS)
-        self._complete[bucket] = len(objects) < MINIO_MAX_OBJECTS
-        for obj in objects:
-            try:
-                doc = json.loads(self._storage.retrieve_by_key(bucket_name, obj["key"]))
-            except (ValueError, FileNotFoundError) as error:
-                logger.warning("Skipped unreadable document %s/%s: %s", bucket_name, obj["key"], error)
-                continue
-            if not isinstance(doc, dict):
-                logger.warning("Skipped document %s/%s: not an object", bucket_name, obj["key"])
-                continue
-            window_end = doc.get("window_end_unix")
-            if cutoff is None or window_end is None or window_end >= cutoff:
-                documents.append((obj["key"], doc))
-        return sorted(documents, key=lambda item: item[1].get("window_start_unix") or 0)
 
     def clear_cache(self) -> None:
         """Clear the metrics discovery cache."""
@@ -301,32 +440,35 @@ class DiscoveryService:
     def _artifacts(self) -> list[dict[str, Any]]:
         """Describe every stored artifact that belongs to a task.
 
-        Listing a bucket does not return metadata, so each object costs one more request. An object never changes
+        MinIO lists the metadata too. For another storage each object costs one more request. An object never changes
         under its key, so that request is made once per object.
         """
         bucket = "artifacts"
         with self._artifact_lock:  # Requests that arrive together must not all read everything.
-            keys = [
-                obj["key"]
-                for obj in self._storage.list_objects(self._storage.buckets[bucket], prefix="", limit=MINIO_MAX_OBJECTS)
-            ]
-            self._complete["artifacts"] = len(keys) < MINIO_MAX_OBJECTS
+            name = self._storage.buckets[bucket]
+            objects = list(self._storage.iter_objects(name, limit=MINIO_MAX_OBJECTS, with_metadata=True))
+            self._complete["artifacts"] = len(objects) < MINIO_MAX_OBJECTS
             known = self._artifact_cache
-            self._artifact_cache = {key: known.get(key) or self._describe_artifact(bucket, key) for key in keys}
+            self._artifact_cache = {
+                obj["key"]: known.get(obj["key"]) or self._describe_artifact(bucket, obj) for obj in objects
+            }
             return [artifact for artifact in self._artifact_cache.values() if artifact.get("task_id")]
 
     def is_complete(self, bucket: str) -> bool:
         """False when the last reading of a bucket stopped at the limit, so that something is missing."""
         return self._complete.get(bucket, True)
 
-    def _describe_artifact(self, bucket: str, key: str) -> dict[str, Any]:
-        try:
-            stat = self._storage._client.stat_object(self._storage.buckets[bucket], key)
-        except S3Error as error:
-            if error.code != "NoSuchKey":  # Deleted since the listing. Anything else is a real failure.
-                raise
-            return {}
-        metadata = stat.metadata or {}
+    def _describe_artifact(self, bucket: str, listed: dict[str, Any]) -> dict[str, Any]:
+        key, metadata = listed["key"], listed["metadata"]
+        mime, size, changed = metadata.get("content-type"), listed["size"], listed["last_modified"]
+        if mime is None:  # The storage does not list metadata
+            try:
+                stat = self._storage._client.stat_object(self._storage.buckets[bucket], key)
+            except S3Error as error:
+                if error.code != "NoSuchKey":  # Deleted since the listing. Anything else is a real failure.
+                    raise
+                return {}
+            metadata, mime, size, changed = stat.metadata or {}, stat.content_type, stat.size, stat.last_modified
         name = metadata.get("x-amz-meta-name", key.split("/")[-1])
         return {
             "task_id": metadata.get("x-amz-meta-task_id", ""),
@@ -335,9 +477,9 @@ class DiscoveryService:
             "bucket": bucket,
             "processor_name": metadata.get("x-amz-meta-processor_name", ""),
             "processor_version": metadata.get("x-amz-meta-processor_version", ""),
-            "mime": stat.content_type or self._guess_mime_type(name),
-            "size": stat.size,
-            "last_modified": stat.last_modified.isoformat() if stat.last_modified else None,
+            "mime": mime or self._guess_mime_type(name),
+            "size": size,
+            "last_modified": changed.isoformat() if changed else None,
         }
 
     def _guess_mime_type(self, filename: str) -> str:
@@ -353,21 +495,54 @@ class DiscoveryService:
         return get_mime_from_extension(filename)
 
 
-def _merge_summary(total: dict[str, Any], window: dict[str, Any]) -> None:
-    """Add one window to a running summary.
+def _cutoff(minutes: int) -> float:
+    return time_module.time() - minutes * 60
+
+
+def _is_recent(document: dict[str, Any], minutes: int | None) -> bool:
+    """Tell whether a window ended within the last minutes. One that does not say when counts as recent."""
+    end = document.get("window_end_unix")
+    return minutes is None or end is None or end >= _cutoff(minutes)
+
+
+def _summarize(documents: list[dict[str, Any]]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Add up documents, given as facts in time order. Return the total and one entry per window.
+
+    A window can have several documents: some measurements arrive late, or the process was restarted.
 
     ``count`` covers all values, the statistics only the numbers among them. The writer puts 0 into the sum of a
-    window without numbers, so ``numeric_count`` decides whether there is a sum at all.
+    document without numbers, so ``numeric_count`` decides whether there is a sum at all.
     """
-    total["count"] += window.get("count") or 0
-    numbers = window.get("numeric_count", window.get("count")) or 0
-    if numbers == 0:
-        return
-    total["numeric_count"] += numbers
-    if window.get("sum") is not None:
-        total["trend"] = [*total["trend"], window["sum"] / numbers][-MAX_TREND:]
+    count = 0
+    windows: dict[Any, dict[str, Any]] = {}
+    for facts in documents:
+        summary = facts["summary"]
+        count += summary.get("count") or 0
+        start = facts["window_start_unix"]
+        window = windows.setdefault(
+            start,
+            {"start": start, "end": facts["window_end_unix"], "sum": None, "numbers": 0, "min": None, "max": None},
+        )
+        numbers = summary.get("numeric_count", summary.get("count")) or 0
+        if numbers:
+            _add(window, {**summary, "numbers": numbers})
+
+    total: dict[str, Any] = {"sum": None, "numbers": 0, "min": None, "max": None}
+    for window in windows.values():
+        _add(total, window)
+    numbers = total.pop("numbers")
+    mean = None if total["sum"] is None else total["sum"] / numbers
+    return {"count": count, "numeric_count": numbers, "avg": mean, **total}, list(windows.values())
+
+
+def _add(total: dict[str, Any], part: dict[str, Any]) -> None:
+    """Add the sum, the number of numbers, the minimum and the maximum of a part to a total."""
+    total["numbers"] += part["numbers"]
     for key, choose in (("sum", sum), ("min", min), ("max", max)):
-        known = [value for value in (total[key], window.get(key)) if value is not None]
+        known = [value for value in (total[key], part.get(key)) if value is not None]
         total[key] = choose(known) if known else None
-    if total["sum"] is not None:
-        total["avg"] = total["sum"] / total["numeric_count"]
+
+
+def _trend(windows: list[dict[str, Any]]) -> list[float]:
+    """Return the mean of each of the last windows that have one."""
+    return [window["sum"] / window["numbers"] for window in windows if window["sum"] is not None][-MAX_TREND:]

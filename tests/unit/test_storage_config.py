@@ -246,8 +246,9 @@ class TestLoadMinioConfig:
 
         # Lifecycle defaults
         assert config.artifacts_retention_days == 0
-        assert config.inputs_retention_days == 30
-        assert config.aggregates_retention_days == 90
+        assert config.inputs_retention_days == 0
+        assert config.aggregates_retention_days == 0
+        assert config.metric_values_retention_days == 0
 
     def test_load_config_custom_connection(self, tmp_path: Path) -> None:
         """Test custom connection settings."""

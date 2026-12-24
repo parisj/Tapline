@@ -38,7 +38,9 @@ max_retries = 3
 retry_delay_sec = 0.5
 
 [lifecycle]
-# Retention policy (0 = infinite)
+# The storage DELETES objects that are older than this many days. 0 keeps them for ever.
+# Applied when the pipeline starts.
 artifacts_retention_days = 0
-inputs_retention_days = 30
-aggregates_retention_days = 90
+inputs_retention_days = 0
+aggregates_retention_days = 0
+metric_values_retention_days = 0

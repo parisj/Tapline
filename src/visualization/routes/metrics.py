@@ -72,6 +72,11 @@ def summaries_of(processor: str, minutes: int) -> list[dict[str, Any]] | None:
     ]
 
 
+def has_older_results() -> bool | None:
+    """Tell whether results wait for `migrate-storage` and are missing here, or None without a storage."""
+    return None if _discovery is None else _discovery.has_older_results()
+
+
 @metrics_bp.route("/health", methods=["GET"])
 def health() -> FlaskResponse:
     """Health check endpoint."""
@@ -199,6 +204,7 @@ def get_metrics() -> FlaskResponse:
                 "metrics": result,
                 "count": len(result),
                 "complete": _discovery.is_complete("aggregates"),
+                "older_results": has_older_results(),
                 "time_range_minutes": time_range_minutes,
             },
         )
@@ -234,17 +240,14 @@ def get_metric_data(metric_name: str) -> FlaskResponse:
 
         time_range_minutes = _parse_time_range(request.args.get("time_range"))
 
-        # Find the metric with time filtering
-        metrics = _discovery.discover_metrics_from_minio(
+        # Only what is stored for this metric is listed
+        matching = _discovery.discover_metrics_from_minio(
+            processor_name=algorithm or None,
+            processor_version=version or None,
+            metric_name=metric_name,
             time_range_minutes=time_range_minutes,
             refresh=True,  # Always refresh for detail view
         )
-        matching = [m for m in metrics if m.metric_name == metric_name]
-
-        if algorithm:
-            matching = [m for m in matching if m.processor_name == algorithm]
-        if version:
-            matching = [m for m in matching if m.processor_version == version]
 
         if not matching:
             return _empty_metric_response(metric_name, algorithm, version, time_range_minutes)
@@ -382,6 +385,7 @@ def _empty_metric_response(
             "p99": None,
             "artifacts": {},
             "no_data": True,
+            "older_results": has_older_results(),
             "time_range_minutes": time_range_minutes,
         },
     )
@@ -420,11 +424,14 @@ def _build_metric_data_response(metric: MetricInfo, time_range_minutes: int | No
         "p95": summary.get("p95"),
         "p99": summary.get("p99"),
         "artifacts": artifacts,
-        "complete": _discovery is None or _discovery.is_complete("aggregates"),
+        "older_results": has_older_results(),
     }
 
     # Try to get raw values from the metric-values bucket first
     raw_values = _fetch_metric_values(metric, time_range_minutes, response)
+    response["complete"] = _discovery is None or all(
+        _discovery.is_complete(bucket) for bucket in ("aggregates", "metric-values")
+    )
 
     # Fall back to artifact document values
     if artifact_doc:

@@ -351,7 +351,7 @@ class TestMetricAggregate:
 def _flushed(aggregator: TumblingWindowAggregator, storage: MagicMock) -> dict[str, dict[str, Any]]:
     """Store everything and return the documents by the name of their metric."""
     aggregator.flush()
-    documents = [json.loads(call.kwargs["data"]) for call in storage.store.call_args_list]
+    documents = [json.loads(call.kwargs["data"]) for call in storage.store_with_key.call_args_list]
     assert len({document["metric_name"] for document in documents}) == len(documents)
     return {document["metric_name"]: document for document in documents}
 
@@ -524,7 +524,7 @@ class TestTumblingWindowAggregator:
         aggregator.flush()
 
         # Verify storage was called
-        mock_storage.store.assert_called_once()
+        mock_storage.store_with_key.assert_called_once()
         mock_producer.publish_aggregate_produced.assert_called_once()
         assert aggregator.aggregates_produced == 1
 
@@ -541,7 +541,7 @@ class TestTumblingWindowAggregator:
 
         aggregator.flush()
 
-        mock_storage.store.assert_not_called()
+        mock_storage.store_with_key.assert_not_called()
         mock_producer.publish_aggregate_produced.assert_not_called()
 
     def test_flush_skips_empty_aggregates(self) -> None:
@@ -580,7 +580,7 @@ class TestTumblingWindowAggregator:
         aggregator.flush()
 
         # Should only store one (non-empty) aggregate
-        assert mock_storage.store.call_count == 1
+        assert mock_storage.store_with_key.call_count == 1
 
     def test_window_alignment(self) -> None:
         mock_storage = MagicMock()
@@ -685,7 +685,7 @@ class TestTumblingWindowAggregator:
 
     def test_storage_error_handling(self) -> None:
         mock_storage = MagicMock()
-        mock_storage.store.side_effect = Exception("Storage error")
+        mock_storage.store_with_key.side_effect = Exception("Storage error")
         mock_producer = MagicMock()
 
         aggregator = TumblingWindowAggregator(
@@ -738,7 +738,7 @@ class TestNonFiniteValues:
             )
         aggregator.flush()
         document: dict[str, Any] = json.loads(
-            storage.store.call_args.kwargs["data"],
+            storage.store_with_key.call_args.kwargs["data"],
             parse_constant=_reject_constant,
         )
         return document
