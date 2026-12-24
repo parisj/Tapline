@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Overview
 
 - The overview is made for many stations. It says first what needs somebody: where, what, since when and why. Stations that have the same problem at the same time are one entry
+- A chart of all files marks when each problem began, and every line shows its newest picture, its files over time and its stations
 - Every watched folder is a station with its own page. Folders below the same one are a line
 - **`tapline_tasks_completed_total` and `tapline_tasks_failed_total` have the new label `directory_key`.** Sum over it where a query names labels
 

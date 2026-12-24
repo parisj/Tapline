@@ -2,10 +2,11 @@
 
 import { stationAddress } from "./board.js";
 import { h } from "./dom.js";
+import { preview } from "./file.js";
 import { count, plural, since, words } from "./format.js";
 import { address } from "./router.js";
 
-const MOST = 4; // More are a click away. Whoever has more than that begins with these.
+const MOST = 3; // More are a click away. Whoever has more than that begins with these.
 
 /** Everything that is wrong, with what the machine itself and its services report in front. */
 export function problems({ attention = [], load = {} }, services = []) {
@@ -44,6 +45,7 @@ function entry(one, stations, params) {
     h(
       href ? "a" : "div",
       { class: "problem", href },
+      one.file ? preview(one.file, "thumb", "8rem") : h("span", { class: "thumb" }),
       h("span", { class: "where" }, h("strong", null, where), around && h("span", { class: "muted" }, around)),
       h("span", { class: "what-is-wrong" }, h("span", null, what), more && h("span", { class: "muted" }, more)),
       one.since && h("span", { class: "how-long muted" }, `for ${since(one.since)}`),
@@ -61,3 +63,6 @@ export function attention(all, stations, params) {
     all.length > MOST && h("details", { id: "more-problems" }, h("summary", null, `${all.length - MOST} more`), list(all.slice(MOST))),
   );
 }
+
+/** The moments for the chart: when each problem began, by the name of the place. */
+export const incidents = (all) => all.filter(({ since: from }) => from).map((one) => ({ since: one.since, text: said(one)[0] }));

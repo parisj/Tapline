@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 
+from src.utils.logging import get_logger
 from src.visualization.services.attention import Course, Kind, Station, Trouble, joined, trouble_of
 
 if TYPE_CHECKING:
@@ -17,6 +18,8 @@ if TYPE_CHECKING:
     from src.setup.review import Folder
     from src.visualization.services.file_history import FileHistory
     from src.visualization.services.pipeline_stats import PipelineStats, StationCourses
+
+logger = get_logger(__name__)
 
 # What is wrong now does not depend on the period somebody looks at, so it has a period of its own.
 _NOW_SECONDS = 6 * 3600
@@ -79,6 +82,7 @@ class StationService:
         recent = self._stats.by_station(_NOW_SECONDS, _NOW_STEP, now)
         load = self._stats.load()
         troubles = self._troubles(folders, recent)
+        failed, newest = self._files(any(trouble.kind == Kind.FAILING for trouble in troubles))
         finished = _finished(recent)
         per_minute = finished / 10 if finished is not None else None
         behind = load.waiting / per_minute if load.waiting and per_minute else None
@@ -86,14 +90,28 @@ class StationService:
             "available": shown is not None,
             "step": step,
             "times": shown.times if shown else [],
-            "stations": [self._station(folder, shown, troubles) for folder in folders],
-            "attention": self._explained(troubles, folders),
+            "stations": [
+                {**self._station(folder, shown, troubles), "newest": newest.get(folder.key)} for folder in folders
+            ],
+            "attention": _explained(troubles, folders, failed, newest),
             "load": {
                 **asdict(load),
                 "per_minute": per_minute,
                 "behind_minutes": behind if behind is not None and behind >= _BEHIND_MINUTES else None,
             },
         }
+
+    def _files(self, is_failing: bool) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+        """Return the newest failed files, and the newest finished one of every folder, as far as they are known."""
+        history = self._history()
+        if history is None:
+            return [], {}
+        try:
+            failed = history.find(state="failed", limit=_MOST_FAILED).files if is_failing else []
+            return failed, history.newest_by_folder()
+        except Exception as error:
+            logger.warning("The overview has no pictures and reasons: %s", error)
+            return [], {}
 
     def _troubles(self, folders: Sequence[Folder], recent: StationCourses | None) -> list[Trouble]:
         stations = [_as_station(folder) for folder in folders]
@@ -133,29 +151,6 @@ class StationService:
             "state": kinds[0] if kinds else "unknown" if None in files else "well" if any(files) else "idle",
         }
 
-    def _explained(self, troubles: Sequence[Trouble], folders: Sequence[Folder]) -> list[dict[str, Any]]:
-        """Add why files failed, and the newest one of them, as far as the history reaches."""
-        history = self._history()
-        is_failing = any(trouble.kind == Kind.FAILING for trouble in troubles)
-        failed = history.find(state="failed", limit=_MOST_FAILED).files if history and is_failing else []
-        places = {folder.key: place_of(folder) for folder in folders}
-        answer = []
-        for trouble in troubles:
-            own = [file for file in failed if trouble.kind == Kind.FAILING and file["folder"] in trouble.stations]
-            reasons = Counter(file["error"] for file in own if file["error"])
-            only = trouble.stations[0]
-            answer.append(
-                {
-                    **asdict(trouble),
-                    "since": trouble.since or None,
-                    "name": trouble.name or (places[only].name if trouble.scope == "station" else None),
-                    "group": places[only].group if trouble.scope == "station" else None,
-                    "reason": reasons.most_common(1)[0][0] if reasons else None,
-                    "file": own[0] if own else None,
-                }
-            )
-        return answer
-
 
 def _as_station(folder: Folder) -> Station:
     return Station(folder.key, folder.processor, place_of(folder).group, folder.client)
@@ -174,3 +169,34 @@ def _finished(recent: StationCourses | None) -> int | None:
     return sum(
         count or 0 for side in (recent.completed, recent.failed) for row in side.values() for count in row[-last:]
     )
+
+
+def _explained(
+    troubles: Sequence[Trouble],
+    folders: Sequence[Folder],
+    failed: Sequence[dict[str, Any]],
+    newest: dict[str, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Add why files failed, and a file to look at: the newest that failed, or the last one that came."""
+    places = {folder.key: place_of(folder) for folder in folders}
+    answer = []
+    for trouble in troubles:
+        own = [file for file in failed if trouble.kind == Kind.FAILING and file["folder"] in trouble.stations]
+        reasons = Counter(file["error"] for file in own if file["error"])
+        only = trouble.stations[0]
+        last = max(
+            (newest[key] for key in trouble.stations if key in newest),
+            key=lambda file: str(file["at"]),
+            default=None,
+        )
+        answer.append(
+            {
+                **asdict(trouble),
+                "since": trouble.since or None,
+                "name": trouble.name or (places[only].name if trouble.scope == "station" else None),
+                "group": places[only].group if trouble.scope == "station" else None,
+                "reason": reasons.most_common(1)[0][0] if reasons else None,
+                "file": own[0] if own else last,
+            }
+        )
+    return answer

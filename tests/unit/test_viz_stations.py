@@ -27,13 +27,19 @@ def courses(completed: dict[str, list[int]], failed: dict[str, list[int]] | None
 
 
 def service(
-    found: StationCourses | None, *, load: Load | None = None, clients: dict[str, bool] | None = None, files: tuple = ()
+    found: StationCourses | None,
+    *,
+    load: Load | None = None,
+    clients: dict[str, bool] | None = None,
+    files: tuple = (),
+    newest: dict | None = None,
 ) -> StationService:
     stats = MagicMock()
     stats.by_station.return_value = found
     stats.load.return_value = load or Load(0, 1, 8)
     history = MagicMock()
     history.find.return_value = SimpleNamespace(files=list(files))
+    history.newest_by_folder.return_value = newest or {}
     return StationService(stats, lambda: FOLDERS, lambda: clients or {}, lambda: history, clock=lambda: NOW)
 
 
@@ -78,6 +84,28 @@ def test_a_failing_station_says_why_and_shows_the_newest_file() -> None:
     assert (trouble["name"], trouble["group"], trouble["failed"], trouble["files"]) == ("seam_1", "weld", 5, 10)
     assert trouble["reason"] == "no label"
     assert trouble["file"]["name"] == "8.jpg"
+
+
+def test_a_silent_station_shows_the_last_file_that_came() -> None:
+    last = {"folder": "a", "name": "1.jpg", "at": "2026-01-01"}
+
+    answer = service(courses({"a": [1] * 40 + [0] * 20}), newest={"a": last}).describe(3600)
+
+    assert (answer["attention"][0]["kind"], answer["attention"][0]["file"]) == ("silent", last)
+    assert [station["newest"] for station in answer["stations"]] == [last, None, None]
+
+
+def test_the_facility_is_still_seen_when_the_storage_is_away() -> None:
+    history = MagicMock()
+    history.newest_by_folder.side_effect = history.find.side_effect = ConnectionError
+    stats = MagicMock()
+    stats.by_station.return_value = courses({"a": [1] * 60}, {"a": [0] * 55 + [1] * 5})
+    stats.load.return_value = Load(0, 1, 8)
+
+    answer = StationService(stats, lambda: FOLDERS, dict, lambda: history, clock=lambda: NOW).describe(3600)
+
+    (trouble,) = answer["attention"]
+    assert (trouble["kind"], trouble["reason"], trouble["file"]) == ("failing", None, None)
 
 
 def test_a_device_that_cannot_be_reached_is_said_once() -> None:

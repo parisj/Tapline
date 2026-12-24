@@ -107,6 +107,14 @@ class FileHistory:
                 newest.setdefault(file["processor_name"], file)
         return Found([_shown(file) for file in newest.values()], complete)
 
+    def newest_by_folder(self) -> dict[str, dict[str, Any]]:
+        """Return the newest finished file of every folder, for the folders that have one."""
+        newest: dict[str, dict[str, Any]] = {}
+        for file in self._all()[0]:
+            if file["folder"] and file["state"] == "done":
+                newest.setdefault(file["folder"], file)
+        return {folder: _shown(file) for folder, file in newest.items()}
+
     def get(self, task_id: str) -> dict[str, Any] | None:
         """Return one file, or None when it is not among those that were read."""
         file = self._known(task_id)

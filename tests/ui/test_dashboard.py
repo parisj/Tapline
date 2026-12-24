@@ -37,8 +37,9 @@ def test_unreachable_services_show_unknown_figures(open_page) -> None:
 
     expect(page.locator("h1")).to_have_text("3 problems")
     expect(page.locator(".problem strong")).to_have_text(["Kafka", "Storage", "Prometheus"])
-    expect(page.locator(".station .muted")).to_have_text(["Unknown"] * 5)
-    expect(page.locator(".figures")).to_have_count(0)
+    expect(page.locator(".plant header p")).to_have_text(["Unknown"] * 5)
+    expect(page.locator(".line-files span").first).to_have_text(f"{UNKNOWN} files")
+    expect(page.locator(".pulse")).to_have_count(0)
     page = open_page("#/processors", state="down")
     expect(page.locator(".lane .reading")).to_have_text([UNKNOWN] * 5)
     expect(page.locator(".lanes .amounts strong")).to_have_text([UNKNOWN] * 5)
