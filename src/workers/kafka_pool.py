@@ -26,10 +26,12 @@ from src.observability.metrics import (
     WORKERS_ACTIVE,
 )
 from src.utils.logging import get_logger
+from src.workers.input_file import path_in_folder, require_published_content
 from src.workers.lifecycle import AlgoLifecycle
 from src.workers.offload import ExecutionContext, LocalWorkerStrategy
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from concurrent.futures import Future
 
     from src.dispatch.dispatcher import Dispatcher, DispatchPlan
@@ -83,6 +85,7 @@ class KafkaWorkerPool:
         dispatcher: Dispatcher,
         storage: MinioStorageService,
         producer: EventProducer,
+        directories: Mapping[str, Path],
         max_workers: int,
         commit_batch_size: int = 10,
         io_workers: int = 4,
@@ -93,6 +96,7 @@ class KafkaWorkerPool:
         self._dispatcher = dispatcher
         self._storage = storage
         self._producer = producer
+        self._directories = directories
         self._max_workers = max_workers
 
         # Performance tuning
@@ -321,7 +325,8 @@ class KafkaWorkerPool:
             )
 
             # Read image data (using I/O executor if available for non-blocking reads)
-            image_bytes = self._read_file(job.path)
+            image_bytes = self._read_file(str(path_in_folder(job, self._directories)))
+            require_published_content(job, image_bytes)
 
             # Execute algorithm
             context = ExecutionContext(

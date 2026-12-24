@@ -205,7 +205,8 @@ and most of `flink.toml` without Flink.
 - **Code from the dashboard is off** unless `DASHBOARD_ALLOW_CODE` says otherwise. See [Claude](#claude).
 - It runs on the server built into Flask, which is meant for a few users.
 - Use TLS and SASL for Kafka and HTTPS for MinIO outside of a trusted network. Whoever can write to the task topic can
-  make a worker read any file it has access to.
+  make a worker process any file in the watched folders, but no other: a path that leads out of the folder of its task,
+  also through a link, fails with `OutsideFolderError`.
 - The metrics on ports 8000 and 8001 are open to the network.
 
 ## Watch it
@@ -235,6 +236,8 @@ work, and starts again where it left off.
 | Nobody can sign in as administrator | | `pixi run user password <name>` on the machine of the dashboard |
 | A client is "Not reachable" | The device is off, or does not let Tapline in | Open the client, *Check the connection*. It says why |
 | Tasks fail for one processor only | The error type is in the metric and in `TASK_FAILED` | Look at the log of the pipeline for the task id |
+| A task fails with `FileChangedError` | The file was changed between finding and processing it | Nothing. The new content gets a task of its own |
+| A task fails with `OutsideFolderError` | The file is a link to a place outside of the folder, or the path of the folder was changed while tasks were waiting | Copy the file into the folder. After a changed path, `pixi run reprocess <folder key>` |
 | Nothing happens for a file | Its ending is not in `allowed_image_exts`, or a file with the same content was processed in this folder | Check the ending, or `pixi run reprocess <folder key>` |
 | The log says that `ingest.db` cannot be used | What was processed is unknown. The broken file is kept as `ingest.db.broken` | Nothing. Files still in the folders can be processed again |
 

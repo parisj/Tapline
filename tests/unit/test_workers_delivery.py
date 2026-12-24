@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import threading
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
 
@@ -32,7 +33,6 @@ from tests.unit.kafka_doubles import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
-    from pathlib import Path
 
 TASKS = "tapline.tasks"
 
@@ -79,7 +79,7 @@ def cluster() -> Iterator[MockCluster]:
 
 
 @pytest.fixture
-def make_pool() -> Iterator[Callable[..., KafkaWorkerPool]]:
+def make_pool(tmp_path: Path) -> Iterator[Callable[..., KafkaWorkerPool]]:
     """Builds pools with one worker, and stops them also when the test fails."""
     pools = []
 
@@ -90,6 +90,7 @@ def make_pool() -> Iterator[Callable[..., KafkaWorkerPool]]:
             dispatcher=Dispatcher(routes),
             storage=MagicMock(),
             producer=producer,
+            directories={"inbox": tmp_path},
             max_workers=1,
             **options,
         )
@@ -269,6 +270,7 @@ class TestStop:
             dispatcher=MagicMock(),
             storage=MagicMock(),
             producer=event_producer(FakeProducerClient()),
+            directories={},
             max_workers=3,
         )
         with patch("src.streaming.consumer.Consumer", side_effect=lambda _config: SlowToClose([])):
@@ -373,6 +375,7 @@ def test_two_directories_run_one_processor_with_their_own_settings(
 ) -> None:
     kafka = FakeProducerClient()
     pool = make_pool(ThresholdProcessor(), event_producer(kafka), commit_batch_size=2)
+    pool._directories = dict.fromkeys(("strict", "loose"), Path(image).parent)
     pool._dispatcher = Dispatcher(
         {
             "strict": DispatchPlan(processor=ThresholdProcessor(), settings={"threshold": 0.9}),
@@ -410,3 +413,84 @@ def test_the_events_of_a_task_have_the_key_of_the_task(
     keys = {e["event_type"]: kafka.keys[e["event_id"]] for topic, e in kafka.delivered if topic == TASKS}
     end = "TASK_COMPLETED" if path_exists else "TASK_FAILED"
     assert keys == {"TASK_STARTED": content.encode(), end: content.encode()}
+
+
+class TestOnlyFilesOfTheFolder:
+    """AC-TASK-3.2: anybody who can write to the topic can ask for any path. Only published files are read."""
+
+    @pytest.fixture
+    def outcome(
+        self, make_pool: Callable[..., KafkaWorkerPool], processor: ThresholdProcessor
+    ) -> Callable[[EventEnvelope], dict[str, Any]]:
+        def run(event: EventEnvelope) -> dict[str, Any]:
+            kafka = FakeProducerClient()
+            consumer = FakeConsumerClient([FakeMessage(event.to_json().encode(), topic=TASKS)])
+            _start(make_pool(processor, event_producer(kafka), commit_batch_size=1), consumer)
+            _wait_for(lambda: consumer.commits != [])
+            last = [e for topic, e in kafka.delivered if topic == TASKS][-1]
+            return {"type": last["event_type"], **last["payload"]}
+
+        return run
+
+    @pytest.fixture
+    def secret(self, tmp_path_factory: pytest.TempPathFactory) -> Path:
+        path = tmp_path_factory.mktemp("elsewhere") / "secret.png"
+        path.write_bytes(b"secret")
+        return path
+
+    @pytest.mark.parametrize("way", ["direct", "dots", "link to the file", "link to its folder"])
+    def test_a_path_that_leads_out_of_the_folder_fails_the_task(
+        self,
+        outcome: Callable[[EventEnvelope], dict[str, Any]],
+        processor: ThresholdProcessor,
+        tmp_path: Path,
+        secret: Path,
+        way: str,
+    ) -> None:
+        (tmp_path / "file.png").symlink_to(secret)
+        (tmp_path / "folder").symlink_to(secret.parent)
+        path = {
+            "direct": secret,
+            "dots": tmp_path / ".." / ".." / secret.relative_to(tmp_path.parent.parent),
+            "link to the file": tmp_path / "file.png",
+            "link to its folder": tmp_path / "folder" / secret.name,
+        }[way]
+        assert path.read_bytes() == b"secret"
+
+        end = outcome(task_created("t", str(path)))
+
+        assert (end["type"], end["error_type"]) == ("TASK_FAILED", "OutsideFolderError")
+        assert processor.runs == 0
+
+    def test_whether_a_file_outside_exists_is_not_told(
+        self, outcome: Callable[[EventEnvelope], dict[str, Any]], secret: Path
+    ) -> None:
+        end = outcome(task_created("t", f"{secret}.missing"))
+
+        assert end["error_type"] == "OutsideFolderError"
+
+    def test_a_folder_that_is_a_link_itself_is_fine(
+        self, outcome: Callable[[EventEnvelope], dict[str, Any]], tmp_path: Path, image: str
+    ) -> None:
+        """Such as input on a larger disk."""
+        link = tmp_path / "same"
+        link.symlink_to(tmp_path)
+
+        assert outcome(task_created("t", str(link / Path(image).name)))["type"] == "TASK_COMPLETED"
+
+    def test_content_that_changed_since_it_was_published_fails_the_task(
+        self, outcome: Callable[[EventEnvelope], dict[str, Any]], processor: ThresholdProcessor, image: str
+    ) -> None:
+        event = task_created("t", image, file_hash=hashlib.sha256(b"image").hexdigest())
+        Path(image).write_bytes(b"other")
+
+        end = outcome(event)
+
+        assert (end["type"], end["error_type"]) == ("TASK_FAILED", "FileChangedError")
+        assert processor.runs == 0
+
+    @pytest.mark.parametrize("file_hash", [hashlib.sha256(b"image").hexdigest(), None])
+    def test_a_file_as_published_is_processed_and_so_is_an_older_message_without_a_hash(
+        self, outcome: Callable[[EventEnvelope], dict[str, Any]], image: str, file_hash: str | None
+    ) -> None:
+        assert outcome(task_created("t", image, file_hash=file_hash))["type"] == "TASK_COMPLETED"

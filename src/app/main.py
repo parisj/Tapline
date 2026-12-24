@@ -90,6 +90,7 @@ def build_app(
         dispatcher=dispatcher,
         storage=storage,
         producer=producer,
+        directories=cfg.directories,
         max_workers=cfg.workers_max,
         commit_batch_size=cfg.commit_batch_size,
         io_workers=cfg.io_workers,

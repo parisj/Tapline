@@ -26,6 +26,8 @@ from src.domain.results import Artifact, Measurement, ProcessorResult
 from src.workers.kafka_pool import KafkaWorkerPool
 from tests.unit.kafka_doubles import FakeConsumerClient, FakeMessage, event_consumer
 
+EVERYWHERE = {"inbox": Path("/")}  # which files a worker may read is tested in test_workers_delivery.py
+
 
 @dataclass
 class MockKafkaConfig:
@@ -99,6 +101,7 @@ class TestKafkaWorkerPoolInit:
             dispatcher=_make_dispatcher(),
             storage=_make_storage(),
             producer=_make_producer(),
+            directories=EVERYWHERE,
             max_workers=1,
             io_workers=-3,
         )
@@ -114,6 +117,7 @@ class TestKafkaWorkerPoolInit:
             dispatcher=_make_dispatcher(),
             storage=_make_storage(),
             producer=_make_producer(),
+            directories=EVERYWHERE,
             max_workers=1,
             artifact_upload_workers=-5,
         )
@@ -128,6 +132,7 @@ class TestKafkaWorkerPoolInit:
             dispatcher=_make_dispatcher(),
             storage=_make_storage(),
             producer=_make_producer(),
+            directories=EVERYWHERE,
             max_workers=1,
             commit_batch_size=0,
         )
@@ -142,6 +147,7 @@ class TestKafkaWorkerPoolInit:
             dispatcher=_make_dispatcher(),
             storage=_make_storage(),
             producer=_make_producer(),
+            directories=EVERYWHERE,
             max_workers=1,
             io_workers=2,
         )
@@ -158,6 +164,7 @@ class TestKafkaWorkerPoolInit:
             dispatcher=_make_dispatcher(),
             storage=_make_storage(),
             producer=_make_producer(),
+            directories=EVERYWHERE,
             max_workers=2,
         )
         try:
@@ -182,6 +189,7 @@ class TestStartAndStop:
             dispatcher=_make_dispatcher(),
             storage=_make_storage(),
             producer=_make_producer(),
+            directories=EVERYWHERE,
             max_workers=3,
             io_workers=0,
         )
@@ -215,6 +223,7 @@ class TestStartAndStop:
             dispatcher=_make_dispatcher(),
             storage=_make_storage(),
             producer=_make_producer(),
+            directories=EVERYWHERE,
             max_workers=1,
             io_workers=0,
         )
@@ -231,6 +240,7 @@ class TestStartAndStop:
             dispatcher=_make_dispatcher(),
             storage=_make_storage(),
             producer=_make_producer(),
+            directories=EVERYWHERE,
             max_workers=1,
             io_workers=0,
         )
@@ -252,6 +262,7 @@ class TestStartAndStop:
             dispatcher=_make_dispatcher(),
             storage=_make_storage(),
             producer=_make_producer(),
+            directories=EVERYWHERE,
             max_workers=2,
             io_workers=0,
         )
@@ -269,6 +280,7 @@ class TestStartAndStop:
             dispatcher=_make_dispatcher(),
             storage=_make_storage(),
             producer=_make_producer(),
+            directories=EVERYWHERE,
             max_workers=3,
             io_workers=0,
         )
@@ -292,6 +304,7 @@ class TestReadFile:
             dispatcher=_make_dispatcher(),
             storage=_make_storage(),
             producer=_make_producer(),
+            directories=EVERYWHERE,
             max_workers=1,
             io_workers=0,
         )
@@ -310,6 +323,7 @@ class TestReadFile:
             dispatcher=_make_dispatcher(),
             storage=_make_storage(),
             producer=_make_producer(),
+            directories=EVERYWHERE,
             max_workers=1,
             io_workers=2,
         )
@@ -333,6 +347,7 @@ class TestIsSlowJob:
             dispatcher=_make_dispatcher(),
             storage=_make_storage(),
             producer=_make_producer(),
+            directories=EVERYWHERE,
             max_workers=1,
             io_workers=0,
         )
@@ -348,6 +363,7 @@ class TestIsSlowJob:
             dispatcher=_make_dispatcher(),
             storage=_make_storage(),
             producer=_make_producer(),
+            directories=EVERYWHERE,
             max_workers=1,
             io_workers=0,
         )
@@ -366,6 +382,7 @@ class TestStoreArtifacts:
             dispatcher=_make_dispatcher(),
             storage=_make_storage(),
             producer=_make_producer(),
+            directories=EVERYWHERE,
             max_workers=1,
             io_workers=0,
             artifact_upload_workers=artifact_upload_workers,
@@ -489,6 +506,7 @@ class TestProcessJobEvent:
             dispatcher=dispatcher,
             storage=_make_storage(),
             producer=_make_producer(),
+            directories=EVERYWHERE,
             max_workers=1,
             io_workers=0,
             artifact_upload_workers=0,
@@ -748,6 +766,7 @@ class TestWorkerLoopBatchCommits:
             dispatcher=dispatcher,
             storage=_make_storage(),
             producer=_make_producer(),
+            directories=EVERYWHERE,
             max_workers=1,
             io_workers=0,
             artifact_upload_workers=0,

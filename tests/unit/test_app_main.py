@@ -210,6 +210,7 @@ class TestBuildApp:
             dispatcher=mock_dispatcher_cls.return_value,
             storage=mock_storage_cls.return_value,
             producer=mock_producer_cls.return_value,
+            directories=cfg.directories,
             max_workers=8,
             commit_batch_size=20,
             io_workers=2,
@@ -339,6 +340,7 @@ class TestRun:
             dispatcher=MagicMock(),
             storage=MagicMock(),
             producer=event_producer(kafka),
+            directories={},
             max_workers=1,
         )
         observer, producer = MagicMock(), MagicMock()

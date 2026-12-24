@@ -23,7 +23,8 @@ its own.
    cannot be read, or whose task Kafka does not confirm, is tried again.
 2. It publishes `TASK_CREATED` to Kafka. `src/config/routes.toml` says which processor and which settings belong to the
    directory.
-3. A **worker** (`src/workers`) takes the task, reads the file and runs the processor.
+3. A **worker** (`src/workers`) takes the task, reads the file and runs the processor. The file has to be inside the
+   folder of the task and have the content it was found with.
 4. It stores the files the processor returned in MinIO, and publishes the result, one event per measurement, and
    `TASK_COMPLETED`. If anything fails on the way, it publishes `TASK_FAILED` with the original error instead.
 5. Once Kafka has confirmed all events of the task, the worker marks the task as done.
