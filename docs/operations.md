@@ -268,7 +268,6 @@ work, and starts again where it left off.
 - A task that runs while its partition moves to another *process* runs there again. Between the workers of one pipeline
   this does not happen, however long a task takes. A stop waits 12 seconds for running tasks; longer ones begin again
   after the next start.
-- An image that cannot be decoded counts as completed for the included processors, with 0 as result.
 - The included processors read images with 8 bits per channel. 16 bits are scaled down, and transparency is ignored.
 - The dashboard reads the first 10,000 objects of a bucket and says so when there are more. Nothing is deleted
   automatically: set a lifecycle rule in MinIO.

@@ -211,8 +211,8 @@ Every part can stop and start on its own; what was not finished is done again. M
   as unknown, with the reason, and never as zero.
 - **It is tested.** The pipeline, the dashboard in a real browser, and every command and example on this page.
 
-And what it does not do: a single failed file is not tried again by itself, and stored results are kept without an end. All of it: [Limits](docs/operations.md#limits) and
-[Security](docs/operations.md#security).
+And what it does not do: a single failed file is not tried again by itself, and stored results are kept without an end.
+All of it: [Limits](docs/operations.md#limits) and [Security](docs/operations.md#security).
 
 ## Documentation
 
