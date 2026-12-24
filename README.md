@@ -45,6 +45,10 @@ Everybody can look around. To change settings, sign in as `editor` with the pass
 <td width="50%" valign="top"><img src="docs/screenshots/edit.png" alt="Settings of a processor, with a comparison of what they would measure"><br><b>What if?</b> Try other settings on your files before you save them.</td>
 <td width="50%" valign="top"><img src="docs/screenshots/log.png" alt="The log of changes"><br><b>Who changed it?</b> Old value, new value, name, time and reason.</td>
 </tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/screenshots/security.png" alt="The page Security, with the state of the stored files, the event history and the log of changes"><br><b>Is it still what was stored?</b> Files, events and changes, checked by their hashes.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/pipeline.png" alt="The folders with their processors, and the settings of the pipeline"><br><b>What runs, and with which settings?</b> Folders, devices and behaviour, on one page.</td>
+</tr>
 </table>
 
 ## Run it

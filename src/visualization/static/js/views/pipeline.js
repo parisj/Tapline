@@ -67,7 +67,7 @@ const generalTable = (label, rows) =>
     [
       { name: "Setting", cell: ({ name, meaning }) => [h("div", null, meaning), h("div", { class: "setting muted" }, breakable(name))] },
       { name: "Value", cell: ({ value }) => h("span", { class: "value" }, written(value)) },
-      { name: "Set in", wide: true, cell: source },
+      { name: "Set in", wide: true, style: "exact", cell: source },
     ],
     rows,
     "settings",
