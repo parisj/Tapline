@@ -77,7 +77,7 @@ jobs:
             echo "$name=$(openssl rand -hex 16)" >> "$GITHUB_ENV"
           done
 
-      - name: Start Kafka, MinIO and Prometheus
+      - name: Start Kafka, SeaweedFS and Prometheus
         run: pixi run services
 
       # Some of the end-to-end tests ask it

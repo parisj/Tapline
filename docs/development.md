@@ -21,12 +21,12 @@ pixi run check
 | `pixi run format` | Format the code |
 | `pixi run precommit-install` | Run the checks before every commit |
 
-The tests in `tests/integration` and `tests/e2e` need Kafka, MinIO and the dashboard, and are skipped when these do not
+The tests in `tests/integration` and `tests/e2e` need Kafka, the storage and the dashboard, and are skipped when these do not
 run. In CI a skipped one is a failure. To run them like CI, with a filled `.env`:
 
 ```bash
 pixi run services
-set -a; . ./.env; set +a        # the tests take the keys of MinIO from the environment
+set -a; . ./.env; set +a        # the tests take the keys of the storage from the environment
 pixi run dashboard &
 pixi run test-services
 ```
@@ -45,7 +45,7 @@ pixi run test-services
 | `src/app` | The processes, aggregation and collector |
 | `src/setup` | Checks and changes the settings, and the commands that add folders and processors |
 | `src/access` | Users, sessions and the log |
-| `src/storage`, `src/config`, `src/observability` | MinIO, settings, metrics, traces and logs |
+| `src/storage`, `src/config`, `src/observability` | Storage, settings, metrics, traces and logs |
 | `src/visualization` | Server of the dashboard, with the page in `static/` |
 | `tools` | The demo, and the command that starts the services |
 | `compose.yaml`, `observability` | The services, with the alerts and the dashboard for Grafana |
@@ -54,7 +54,7 @@ pixi run test-services
 ## Tests
 
 A change comes with a test that fails without it. Test behaviour through public functions, with expected values worked
-out by hand. Replace only what crosses the process: Kafka, MinIO, HTTP and the clock. `tests/unit/kafka_doubles.py` has
+out by hand. Replace only what crosses the process: Kafka, the storage, HTTP and the clock. `tests/unit/kafka_doubles.py` has
 stand-ins for Kafka, and `tools/demo.py` for the services behind the dashboard.
 
 ## Contributing

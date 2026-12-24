@@ -1,6 +1,6 @@
 """Start and stop the services of `compose.yaml`, with Docker or with Podman.
 
-pixi run services                            Kafka, MinIO and Prometheus
+pixi run services                            Kafka, SeaweedFS and Prometheus
 pixi run services --profile observability    also Grafana
 pixi run services-down                       stop them all, and keep their data
 """

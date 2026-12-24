@@ -5,7 +5,7 @@
 | Service | Default address | Needed for |
 |---|---|---|
 | Kafka | `localhost:9092` | Everything |
-| MinIO, or another S3 storage | `localhost:9000` | Everything |
+| SeaweedFS, or another S3 storage | `localhost:9000` | Everything |
 | Prometheus | `localhost:9091` | Figures and history in the dashboard |
 | Grafana | `localhost:3000` | Optional. More detail over a longer time |
 
@@ -14,18 +14,58 @@ and podman-compose 1.6 or later:
 
 | Command | Does |
 |---|---|
-| `pixi run services` | Starts Kafka, MinIO and Prometheus, and waits until they work |
+| `pixi run services` | Starts Kafka, SeaweedFS and Prometheus, and waits until they work |
 | `pixi run services --profile observability` | Also starts Grafana. Sign in as `admin` |
 | `pixi run services-down` | Stops them all. The data stays in the volumes `tapline_*` |
 
-It takes the keys of MinIO and the password of Grafana from `.env` and starts nothing while one is missing. Only this
+It takes the keys of the storage and the password of Grafana from `.env` and starts nothing while one is missing. Only this
 machine reaches the services. One node of Kafka and one disk are no protection against a broken machine: use services
-of your own when you need that. MinIO is no longer developed, and its makers publish no images; the one used here is
-their last release, built by the Coolify project. Any other storage that speaks S3 does as well.
+of your own when you need that. How the storage is set up, and how to move to it from MinIO: [Storage](#storage).
 
 With services of your own, let Prometheus read the pipeline on port 8000 and the aggregation on port 8001. Kafka creates
 missing topics with its own default number of partitions, which is 8 in `compose.yaml`. Create the topics yourself when
 more than one worker should share the load; see "Limits".
+
+## Storage
+
+Tapline ships with [SeaweedFS](https://github.com/seaweedfs/seaweedfs) (Apache 2.0). Every S3 server that supports
+conditional writes (`If-Match`, `If-None-Match`) works. An existing MinIO keeps working, but it has not been developed
+since April 2026. The settings are called `MINIO_…` and `minio.toml` for all of them.
+
+What `compose.yaml` does with SeaweedFS:
+
+- **Only its S3 port can be reached**, from this machine and with the keys. Its other parts, master, volume and filer,
+  ask nobody for a password, so they listen inside the container only. Do not publish their ports, 9333, 8080, 8888 and
+  the same plus 10000.
+- **What is confirmed is on the disk.** SeaweedFS leaves that to the operating system unless told otherwise, and a power
+  cut could take results of files Tapline counts as done. The service switches it on for all buckets at every start. With
+  a SeaweedFS of your own, run once in `weed shell`: `fs.configure -locationPrefix=/buckets/ -fsync -apply`.
+- It sends no usage statistics to its makers.
+- Its own metrics are not collected: their port has no password either. Trouble with the storage shows as failed tasks.
+
+### Move from MinIO
+
+This copies everything with [rclone](https://rclone.org) and changes nothing in MinIO:
+
+1. Stop the pipeline and the dashboard. When MinIO runs on port 9000 of this machine, start it on another one, here 9100.
+2. Fill `.env` with the keys for the new storage, and `pixi run services`.
+3. Copy, with the keys of both:
+
+   ```bash
+   export RCLONE_CONFIG_OLD_TYPE=s3 RCLONE_CONFIG_OLD_PROVIDER=Minio RCLONE_CONFIG_OLD_ENDPOINT=http://localhost:9100
+   export RCLONE_CONFIG_OLD_ACCESS_KEY_ID=... RCLONE_CONFIG_OLD_SECRET_ACCESS_KEY=...
+   export RCLONE_CONFIG_NEW_TYPE=s3 RCLONE_CONFIG_NEW_PROVIDER=SeaweedFS RCLONE_CONFIG_NEW_ENDPOINT=http://localhost:9000
+   export RCLONE_CONFIG_NEW_ACCESS_KEY_ID=... RCLONE_CONFIG_NEW_SECRET_ACCESS_KEY=...
+   pixi exec rclone copy old: new: --metadata --checksum --progress
+   pixi exec rclone check old: new: --one-way
+   ```
+
+   `--metadata` is needed: it takes along which task and processor a file belongs to. The first command can be repeated;
+   it copies only what is missing.
+4. Start the pipeline and the dashboard. Keep MinIO until you have seen your tasks and metrics.
+
+The storage dates every object with the time of the copy, so *Tasks* shows that time for older tasks. Metrics keep
+theirs.
 
 ## Maintenance
 
@@ -106,7 +146,7 @@ and length of a window. Comments in the files stay; a list with comments between
 values of a form are written, or none when one is wrong. Someone else's change in the meantime is not overwritten.
 
 Folders and clients need the role `developer`, because whoever adds one decides which files are read. Addresses and
-sign-ins of Kafka and MinIO can only be changed in the files: whoever changes one decides where passwords are sent. The
+sign-ins of Kafka and the storage can only be changed in the files: whoever changes one decides where passwords are sent. The
 same holds for the model files of `model_yolo_segmentation` and `model_inference`, because such a file can contain code,
 and for texts a processor did not declare. Processors of your own mark such settings with `only_in_file=True`.
 
@@ -210,7 +250,7 @@ and most of `flink.toml` without Flink.
   guessing passwords. Without a proxy leave it out: then anybody could make up an address.
 - **Code from the dashboard is off** unless `DASHBOARD_ALLOW_CODE` says otherwise. See [Claude](#claude).
 - It runs on the server built into Flask, which is meant for a few users.
-- Use TLS and SASL for Kafka and HTTPS for MinIO outside of a trusted network. Whoever can write to the task topic can
+- Use TLS and SASL for Kafka and HTTPS for the storage outside of a trusted network. Whoever can write to the task topic can
   make a worker read any file it has access to.
 - The metrics on ports 8000 and 8001 are open to the network.
 
@@ -252,7 +292,7 @@ only when it was asked to stop.
 | You see | It means | Do |
 |---|---|---|
 | "Prometheus does not answer, so the figures are unknown" | Figures cannot be read. Tasks may run normally | Check Prometheus |
-| "The storage does not answer" | MinIO is away. Aggregation waits, tasks with files fail | Start MinIO. The aggregation catches up; put failed files in again |
+| "The storage does not answer" | It is away. Aggregation waits, tasks with files fail | Start it. The aggregation catches up; put failed files in again |
 | Pipeline is "Down", "Not reporting" | The process does not run, or Prometheus does not read port 8000 | Check the process, then the target in Prometheus |
 | The pipeline ends right after the start | The setup is wrong, and the log names what | `pixi run check-setup`, and fix what it lists |
 | Saving says the file cannot be written | The dashboard may not write to `src/config` | Change the permissions, or edit the file |
@@ -270,6 +310,6 @@ only when it was asked to stop.
 - A task may take 5 minutes at most. A longer one is given to another worker and runs twice.
 - An image that cannot be decoded counts as completed for the included processors, with 0 as result.
 - The dashboard reads the first 10,000 objects of a bucket and says so when there are more. Nothing is deleted
-  automatically: set a lifecycle rule in MinIO.
+  automatically: set a lifecycle rule in the storage if it has them. Not tried with SeaweedFS.
 - After a pause, measurements that waited in Kafka are summed up in the minute they are read.
 - The Flink SQL mode supports neither TLS nor SASL.

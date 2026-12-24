@@ -1,4 +1,4 @@
-# The services Tapline needs, for one machine with Linux: Kafka, MinIO and Prometheus.
+# The services Tapline needs, for one machine with Linux: Kafka, SeaweedFS and Prometheus.
 #
 #   pixi run services                            start them and wait until they work
 #   pixi run services --profile observability    also Grafana, with the dashboard of Tapline
@@ -42,24 +42,41 @@ services:
       timeout: 5s
       retries: 24
 
-  minio:
-    # The makers of MinIO publish no images any more. This is their last release, built by the Coolify project.
-    image: docker.io/coollabsio/minio:RELEASE.2025-10-15T17-29-55Z@sha256:69b55a1c1c5dc285ce04db96689f5b2102317fc77a50680a1874ca6efd1c87f9
+  seaweedfs:
+    # The storage, which speaks S3. Master, volume server, filer and S3 gateway in one process.
+    image: docker.io/chrislusf/seaweedfs:4.59@sha256:99e4fa17c0e5e449e75faa67957a6216b4c342f9c5ab868474c25d5f028c3aef
     restart: unless-stopped
-    command: ["server", "/data", "--console-address", ":9001"]
+    stop_grace_period: 30s
+    init: true
     ports:
-      - "127.0.0.1:9000:9000"
-      - "127.0.0.1:9001:9001"
+      # Never publish another one: only the S3 port asks for a key.
+      - "127.0.0.1:9000:8333"
     environment:
-      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:?Set MINIO_ACCESS_KEY in .env, see .env.example}
-      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:?Set MINIO_SECRET_KEY in .env, see .env.example}
+      # The only user. In the environment, because a flag or a file would show the keys or leave them behind.
+      AWS_ACCESS_KEY_ID: ${MINIO_ACCESS_KEY:?Set MINIO_ACCESS_KEY in .env, see .env.example}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_SECRET_KEY:?Set MINIO_SECRET_KEY in .env, see .env.example}
+    entrypoint: ["/bin/sh", "-c"]
+    # First, in the background: have every object written to the disk before it is confirmed. SeaweedFS does not do so by
+    # itself, and Tapline counts a file as done once its results are confirmed. The setting is kept with the data; the
+    # service counts as healthy only when it can be read back.
+    # Then the server. ip.bind closes all ports but those of S3 to other containers and to this machine. volume.max=0:
+    # as many volumes as fit on the disk. With the default of 10, writes to new buckets fail once these are used up.
+    command:
+      - |
+        rm -f /tmp/durable
+        shell() { weed shell -master=127.0.0.1:9333 -filer=127.0.0.1:8888 2>/dev/null; }
+        (until echo 'fs.configure -locationPrefix=/buckets/ -fsync -apply' | shell >/dev/null
+        echo 'fs.configure' | shell | grep -q '"fsync": *true'; do sleep 1; done; touch /tmp/durable) &
+        exec /entrypoint.sh server -ip=127.0.0.1 -ip.bind=127.0.0.1 -master.telemetry=false \
+          -master.electionTimeout=1s -master.volumeSizeLimitMB=64 -volume.max=0 -volume.preStopSeconds=1 -filer -s3 \
+          -s3.ip.bind=0.0.0.0 -s3.port=8333 -s3.port.iceberg=0 -s3.port.lance=0
     volumes:
-      - minio:/data
+      - seaweedfs:/data
     healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
+      test: ["CMD", "sh", "-c", "test -e /tmp/durable && wget -q --spider http://127.0.0.1:8333/readyz"]
       interval: 5s
       timeout: 5s
-      retries: 12
+      retries: 24
 
   prometheus:
     image: docker.io/prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
@@ -107,6 +124,6 @@ services:
 
 volumes:
   kafka:
-  minio:
+  seaweedfs:
   prometheus:
   grafana:
