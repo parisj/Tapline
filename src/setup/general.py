@@ -85,13 +85,6 @@ GENERAL = (
     ),
     General(
         "pipeline.toml",
-        "readiness.max_wait_sec",
-        None,
-        "Seconds to wait for that. Then the file is tried later",
-        rule=Setting("readiness.max_wait_sec", 0.3, "", low=0, high=3600),
-    ),
-    General(
-        "pipeline.toml",
         "workers.max_workers",
         "auto",
         "Files processed at the same time. auto follows the CPU",

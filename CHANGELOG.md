@@ -26,6 +26,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A processor has the tabs *Results*, *Settings* and *Code*. *Try it* compares other settings on the newest files before they are saved
 - Metrics stand below their processor, the log is grouped by day and shows changed lines of code, and *Tasks* opens the newest result right away
 
+### Files and tasks
+
+- A file is processed once per folder and content, also after a restart. **The first start after the update processes everything that is still in the folders once more.** A second file with the same content in the same folder is not processed
+- `pixi run reprocess <folder key>` processes a folder again
+- Files are found faster: 1,000 are published in under 5 seconds
+- The files of one folder are shared by all workers. Missing topics are created with the partitions in `kafka.toml`, existing ones are not changed
+- A task can take longer than 5 minutes and runs once
+- A worker reads only files inside the folder of the task, with the content they were found with
+
 ### Processors
 
 - The included processors measured some images wrongly, and are corrected: the direction and number of edges, peaks in a histogram, dark objects on a light ground, noise, and the coverage of YOLO. **Raise `version` in your `routes.toml` as in the shipped one, and check `max_noise`, whose default is now 0.1**

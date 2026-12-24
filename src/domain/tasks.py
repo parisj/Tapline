@@ -9,7 +9,8 @@ class Task:
     directory_key: str
     path: str
     created_at_unix: float
-    fingerprint: str  # Used for dedup (e.g., path+mtime+size hash)
+    fingerprint: str  # Changes with path, size and time of the file
+    file_hash: str | None = None  # SHA-256 of the content when it was found. Older messages have none
 
 
 # Backwards compatibility alias (deprecated)

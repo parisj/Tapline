@@ -9,6 +9,7 @@ from __future__ import annotations
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, wait
+from contextvars import copy_context
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -26,13 +27,15 @@ from src.observability.metrics import (
     WORKERS_ACTIVE,
 )
 from src.utils.logging import get_logger
+from src.workers.input_file import path_in_folder, require_published_content
 from src.workers.lifecycle import AlgoLifecycle
 from src.workers.offload import ExecutionContext, LocalWorkerStrategy
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
     from concurrent.futures import Future
 
-    from src.dispatch.dispatcher import Dispatcher, DispatchPlan
+    from src.dispatch.dispatcher import Dispatcher
     from src.domain.events import EventEnvelope
     from src.domain.results import Artifact
     from src.storage.minio_service import MinioStorageService
@@ -48,6 +51,11 @@ _DELIVERY_GRACE_SEC = 5.0
 
 # How long a stop waits for running tasks. A task that takes longer runs again after the next start.
 _WORKER_STOP_TIMEOUT_SEC = 12.0
+
+# After this time, the worker of a task begins to hold its partitions. Not at once, because what was fetched ahead is
+# then fetched again. The second number is for a short poll interval: a part of it.
+_HOLD_AFTER_SEC = 1.0
+_HOLD_AFTER_SHARE = 0.25
 
 # Longest error text in TASK_FAILED. Kafka refuses an event above 1 MB, and the failure could then not be reported.
 _MAX_ERROR_CHARS = 10_000
@@ -71,7 +79,7 @@ class KafkaWorkerPool:
 
     Features:
     - Partition-aware consumption for ordering
-    - Pause/resume for slow job handling
+    - A task can take as long as it needs: its worker keeps showing Kafka that it is alive
     - Offset commits after a number of messages or an interval, whichever comes first
     - Dedicated I/O executor for file reads
     - Parallel artifact uploads
@@ -83,6 +91,7 @@ class KafkaWorkerPool:
         dispatcher: Dispatcher,
         storage: MinioStorageService,
         producer: EventProducer,
+        directories: Mapping[str, Path],
         max_workers: int,
         commit_batch_size: int = 10,
         io_workers: int = 4,
@@ -93,6 +102,7 @@ class KafkaWorkerPool:
         self._dispatcher = dispatcher
         self._storage = storage
         self._producer = producer
+        self._directories = directories
         self._max_workers = max_workers
 
         # Performance tuning
@@ -105,6 +115,13 @@ class KafkaWorkerPool:
         self._executor = ThreadPoolExecutor(
             max_workers=max_workers,
             thread_name_prefix="KafkaWorker",
+        )
+        # Tasks run in threads of their own, so that their worker can go on talking to Kafka
+        self._task_executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="KafkaWorkerTask")
+        self._tasks: dict[str, Future[bool]] = {}  # by event id, until the event is marked as processed
+        self._tasks_lock = threading.Lock()
+        self._hold_after_sec = min(
+            _HOLD_AFTER_SEC, kafka_config.consumer_max_poll_interval_ms / 1000 * _HOLD_AFTER_SHARE
         )
         self._lifecycle = AlgoLifecycle()
         self._strategy = LocalWorkerStrategy()
@@ -184,6 +201,9 @@ class KafkaWorkerPool:
         if busy:
             logger.error("%d workers did not stop in time; their tasks run again after the next start", len(busy))
         self._executor.shutdown(wait=not busy, cancel_futures=True)
+        with self._tasks_lock:
+            is_running = any(not task.done() for task in self._tasks.values())
+        self._task_executor.shutdown(wait=not is_running, cancel_futures=True)
         if self._io_executor is not None:
             self._io_executor.shutdown(wait=not busy)
 
@@ -227,20 +247,28 @@ class KafkaWorkerPool:
 
         uncommitted = 0
         last_commit = time.monotonic()
-        while not self._stop.is_set():
-            event = consumer.poll(timeout=1.0)
-            if event is not None:
-                # A message that is not marked is read again after the restart
-                if self._stop.is_set() or not self._handle_event(consumer, event, worker_id):
-                    break
-                consumer.mark_processed()
-                uncommitted += 1
 
+        def commit_if_due() -> None:
+            nonlocal uncommitted, last_commit
             interval_over = time.monotonic() - last_commit >= self._commit_interval_sec
             if uncommitted >= self._commit_batch_size or interval_over:
                 self._commit(consumer, worker_id)
                 uncommitted = 0
                 last_commit = time.monotonic()
+
+        while not self._stop.is_set():
+            event = consumer.poll(timeout=1.0)
+            if event is not None:
+                # A message that is not marked is read again after the restart
+                if self._stop.is_set():
+                    break
+                if event.event_type == EventType.TASK_CREATED:
+                    if not self._run_task(consumer, event, worker_id, meanwhile=commit_if_due):
+                        break
+                else:
+                    consumer.mark_processed()
+                uncommitted += 1
+            commit_if_due()
 
         # stop() closes the consumer, which commits the rest
         logger.info("Worker %d stopped", worker_id)
@@ -251,19 +279,54 @@ class KafkaWorkerPool:
         except KafkaException as e:
             logger.warning("Worker %d: commit failed, trying again with the next one: %s", worker_id, e)
 
-    def _handle_event(self, consumer: EventConsumer, event: EventEnvelope, worker_id: int) -> bool:
-        """Process an event and wait until everything it produced is delivered.
+    def _run_task(
+        self, consumer: EventConsumer, event: EventEnvelope, worker_id: int, meanwhile: Callable[[], None]
+    ) -> bool:
+        """Run a task, keep the partitions of the worker for as long as it takes, and mark its message.
+
+        A partition can move to another worker while its task runs, for example when a worker joins. That one then gets
+        the same message. It waits for the task that runs already, instead of running it a second time.
+
+        Args:
+            consumer: The consumer the message came from
+            event: The task
+            worker_id: Number of the worker
+            meanwhile: Called again and again while a long task runs
 
         Returns:
-            True if the event is done with, False if the pool stopped before Kafka confirmed
+            True if the task is done with, False if the pool stopped before Kafka confirmed
+
+        Raises:
+            DeliveryError: Kafka did not take an event, so the outcome of the task is not recorded
+
+        """
+        with self._tasks_lock:
+            task = self._tasks.get(event.event_id)
+            if task is None:
+                context = copy_context()  # with the correlation id of the message
+                task = self._task_executor.submit(context.run, self._handle_task, consumer, event, worker_id)
+                self._tasks[event.event_id] = task
+        while not wait([task], timeout=self._hold_after_sec).done:
+            consumer.hold()
+            meanwhile()
+        if not task.result():
+            return False
+        consumer.mark_processed()
+        if consumer.is_current_ours:  # Otherwise the worker that has the partition now will ask for the outcome.
+            with self._tasks_lock:
+                self._tasks.pop(event.event_id, None)
+        return True
+
+    def _handle_task(self, consumer: EventConsumer, event: EventEnvelope, worker_id: int) -> bool:
+        """Process a task and wait until everything it produced is delivered.
+
+        Returns:
+            True if the task is done with, False if the pool stopped before Kafka confirmed
 
         Raises:
             DeliveryError: Kafka did not take an event, so the outcome of this one is not recorded
 
         """
-        if event.event_type != EventType.TASK_CREATED:
-            return True
-
         with self._producer.track_deliveries() as deliveries:
             self._process_job_event(consumer, event, worker_id)
         return self._wait_delivered(deliveries, worker_id)
@@ -315,12 +378,14 @@ class KafkaWorkerPool:
             self._producer.publish_job_started(
                 source_id=source_id,
                 task_id=job.task_id,
+                key=job.file_hash,
                 processor_name=processor_name,
                 processor_version=processor_version,
             )
 
             # Read image data (using I/O executor if available for non-blocking reads)
-            image_bytes = self._read_file(job.path)
+            image_bytes = self._read_file(str(path_in_folder(job, self._directories)))
+            require_published_content(job, image_bytes)
 
             # Execute algorithm
             context = ExecutionContext(
@@ -330,16 +395,7 @@ class KafkaWorkerPool:
                 image_bytes=image_bytes,
             )
 
-            # For slow jobs, pause the partition
-            is_slow_job = self._is_slow_job(plan)
-            if is_slow_job:
-                consumer.pause_current()
-
-            try:
-                exec_result = self._strategy.execute(context)
-            finally:
-                if is_slow_job:
-                    consumer.resume_current()
+            exec_result = self._strategy.execute(context)
 
             if exec_result.error is not None:
                 raise exec_result.error
@@ -398,6 +454,7 @@ class KafkaWorkerPool:
             self._producer.publish_job_completed(
                 source_id=source_id,
                 task_id=job.task_id,
+                key=job.file_hash,
                 processor_name=processor_name,
                 processor_version=processor_version,
                 duration_ms=exec_result.duration_ms,
@@ -431,6 +488,7 @@ class KafkaWorkerPool:
             self._producer.publish_job_failed(
                 source_id=source_id,
                 task_id=job.task_id,
+                key=job.file_hash,
                 error=error,
                 processor_name=processor_name,
                 processor_version=processor_version,
@@ -445,10 +503,6 @@ class KafkaWorkerPool:
         finally:
             # Always decrement active workers when done
             WORKERS_ACTIVE.labels(worker_id=str(worker_id)).dec()
-
-    def _is_slow_job(self, plan: DispatchPlan) -> bool:
-        """Check if job is expected to be slow based on processor type."""
-        return bool(plan.processor.name.startswith("model_"))
 
     def _read_file(self, path: str, timeout: float = 30.0) -> bytes:
         """Read file contents, using I/O executor if available.
@@ -549,9 +603,13 @@ def _task_from(event: EventEnvelope) -> Task:
 
     """
     fields = {name: event.payload[name] for name in ("task_id", "directory_key", "path", "fingerprint")}
-    for name, value in {**fields, "source_id": event.source_id}.items():
+    file_hash = event.payload.get("file_hash")
+    texts = {**fields, "source_id": event.source_id, "file_hash": "" if file_hash is None else file_hash}
+    for name, value in texts.items():
         if not isinstance(value, str):
             msg = f"{name} is not a text: {value!r}"
             raise TypeError(msg)
-    event.source_id.encode("utf-8")  # The Kafka key of every event about this task; JSON also carries what is no UTF-8
-    return Task(created_at_unix=event.timestamp.timestamp(), **fields)
+    # The Kafka keys of the events about this task; JSON also carries what is no UTF-8
+    for key in (texts["source_id"], texts["file_hash"]):
+        key.encode("utf-8")
+    return Task(created_at_unix=event.timestamp.timestamp(), file_hash=file_hash, **fields)

@@ -15,8 +15,9 @@ allowed_image_exts = [
 ]
 
 [readiness]
+# A file is used when it did not change for this long
 stable_window_sec = 0.05
-max_wait_sec = 0.3
+max_wait_sec = 0.3              # Not applied: nothing waits for a file any more
 
 [workers]
 # "auto" = cpu_count // auto_divisor, clamped by min_workers

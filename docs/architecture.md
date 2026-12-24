@@ -17,12 +17,14 @@ its own.
 
 0. A file on another device is copied into a folder of its own first (`src/clients`), over SSH, once it stands still. The
    steps after that do not know about it.
-1. **Ingest** (`src/ingest`) finds a file in a watched directory and waits until it has stopped growing. A file with
-   the same path, size and date as one seen in the last hour is skipped. One that cannot be read, or whose task
-   Kafka does not confirm, is tried again.
+1. **Ingest** (`src/ingest`) finds a file in a watched directory and uses it once it did not change between two looks.
+   The same content is processed once per directory, whatever its name or date. This is remembered in
+   `data/ingest.db` as soon as Kafka has confirmed the task, so a restart does not begin from the start. A file that
+   cannot be read, or whose task Kafka does not confirm, is tried again.
 2. It publishes `TASK_CREATED` to Kafka. `src/config/routes.toml` says which processor and which settings belong to the
    directory.
-3. A **worker** (`src/workers`) takes the task, reads the file and runs the processor.
+3. A **worker** (`src/workers`) takes the task, reads the file and runs the processor. The file has to be inside the
+   folder of the task and have the content it was found with.
 4. It stores the files the processor returned in MinIO, and publishes the result, one event per measurement, and
    `TASK_COMPLETED`. If anything fails on the way, it publishes `TASK_FAILED` with the original error instead.
 5. Once Kafka has confirmed all events of the task, the worker marks the task as done.
@@ -40,6 +42,9 @@ Every event has an id, a type, a source, a time and a payload (`src/domain/event
 | `tapline.metrics` | `METRIC_EMITTED` |
 | `tapline.aggregates` | `AGGREGATE_COMPUTED` |
 | `tapline.audit` | A copy of the task and result events, linked by hashes |
+
+A task goes to a partition by the content of its file, and so do the events about it. The files of one directory are
+shared by all workers this way, while the life of one task stays in one partition, in its order.
 
 Events of one source are linked: each carries the hash of the one before. This helps to find gaps and accidental
 changes. It is not proof against tampering, because the hash covers the payload only and nothing signs it.
@@ -59,6 +64,9 @@ The same content is stored once. A file that two tasks produced identically belo
 **At least once.** After a crash, work may run again. It is not skipped.
 
 - A worker commits its position in Kafka only for tasks whose events Kafka has confirmed, after 10 tasks or 5 seconds.
+- A task can take as long as it needs. After a second, its worker pauses its partitions and keeps answering Kafka. When
+  a partition moves to another worker of the same process meanwhile, that one waits for the running task instead of
+  starting it again.
 - The aggregation and the collector commit a window only after it is stored.
 - A window that cannot be stored stays in memory and is tried again every 5 seconds. When 100,000 measurements wait,
   reading pauses and the rest stays in Kafka.
