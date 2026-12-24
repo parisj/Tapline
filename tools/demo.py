@@ -75,6 +75,7 @@ PASSWORD = "tapline-demo"  # noqa: S105  it opens nothing but the demo
 PROCESSORS = ("blob_detection", "edge_detection", "image_quality", "histogram_analysis", "contour_analysis")
 _SECONDS_PER_FILE = dict(zip(PROCESSORS, (0.018, 0.043, 0.007, 0.061, 0.24), strict=True))
 NEWEST = hashlib.sha256(b"demo 0").hexdigest()  # the task of the newest file of the first processor, for links to it
+COMING_KEY = "demo_files"  # where the application keeps the files that are still to come
 _MINUTE = 60
 _SHARP = 120  # below it a picture is out of focus
 # What is recorded over time: the name, how it is aggregated, and whether it is in the report.
@@ -133,7 +134,7 @@ class DemoStorage:
         with_metadata: bool = False,
     ) -> Iterator[dict[str, Any]]:
         self._check()
-        keys = sorted(key for name, key in self._objects if name == bucket and key.startswith(prefix))
+        keys = sorted(key for name, key in list(self._objects) if name == bucket and key.startswith(prefix))
         for key in [key for key in keys if key > (start_after or "")][:limit]:
             item = self._objects[bucket, key]
             found = {"key": key, "size": item.size, "last_modified": item.last_modified, "etag": _etag(item.data)}
@@ -335,10 +336,7 @@ def _files_since(start: float, now: float) -> list[_DemoFile]:
                 at = (minute + 1) * _MINUTE - (i + 1) / 100
                 task_id = hashlib.sha256(name.encode()).hexdigest()  # as long as a real one
                 found.append(_DemoFile(processor, path, variant, at, i < failed, task_id))
-    found.sort(key=lambda file: file.at)
-    newest = max(i for i, file in enumerate(found) if file.processor == PROCESSORS[0])
-    found[newest] = replace(found[newest], task_id=NEWEST)
-    return found
+    return sorted(found, key=lambda file: file.at)
 
 
 def _record(log: AuditLog, file: _DemoFile, artifacts: list[dict[str, Any]]) -> None:
@@ -373,27 +371,55 @@ def _hash_of(processor: str, variant: int) -> str:
     return hashlib.sha256(picture(processor, variant)[0]).hexdigest()
 
 
-def _fill(storage: DemoStorage, now: float, seconds: int) -> None:
-    rng = np.random.default_rng(7)
-    log = AuditLog.open(cast("MinioStorageService", storage))
-    measured: dict[tuple[str, str, int, int], list[Any]] = defaultdict(list)  # by processor, metric, kind and minute
-    for file in _files_since(now - seconds, now):
+class DemoFiles:
+    """Lets files come in: those of the past at once, and then those of every minute that has passed."""
+
+    def __init__(self, storage: DemoStorage, start: float) -> None:
+        self._storage = storage
+        self._rng = np.random.default_rng(7)
+        self._log = AuditLog.open(cast("MinioStorageService", storage))
+        self._until = start
+        self._is_first = True
+
+    def catch_up(self, now: float) -> None:
+        """Process what came until the last full minute."""
+        files = _files_since(self._until, now)
+        if self._is_first:
+            newest = max(i for i, file in enumerate(files) if file.processor == PROCESSORS[0])
+            files[newest] = replace(files[newest], task_id=NEWEST)
+        self._until, self._is_first = now, False
+        measured: dict[tuple[str, str, int, int], list[Any]] = defaultdict(list)  # by processor, metric, kind, minute
+        for file in files:
+            for name, mask, value in self._process(file):
+                measured[file.processor, name, mask, int(file.at) // _MINUTE].append(value)
+        if files:
+            self._log.save()
+        for (processor, name, mask, minute), values in measured.items():
+            _put_window(self._storage, Metric(processor, "1.0.0", name), mask, minute * _MINUTE, values)
+
+    def _process(self, file: _DemoFile) -> list[tuple[str, int, Any]]:
+        """Store what a worker would write about a file. Return what was measured: name, kind and value."""
+        if file.failed:
+            _record(self._log, file, [])
+            return []
+        rng = self._rng
         labels = {"task_id": file.task_id, "processor_name": file.processor, "processor_version": "1.0.0"}
-        stored = []
-        if not file.failed:
-            report = _report(file.processor, picture(file.processor, file.variant)[1], file.at, rng)
-            content = json.dumps(report).encode()
-            stored.append(_put_file(storage, content, "application/json", file.at, name="report.json", **labels))
-            places = {"centroid": {"x": rng.normal(180, 40), "y": rng.normal(120, 22)}}
-            for name, mask in _METRICS[file.processor]:
-                measured[file.processor, name, mask, int(file.at) // _MINUTE].append({**report, **places}[name])
-        if not file.failed and file.processor in {"blob_detection", "edge_detection", "contour_analysis"}:
+        report = _report(file.processor, picture(file.processor, file.variant)[1], file.at, rng)
+        content = json.dumps(report).encode()
+        stored = [_put_file(self._storage, content, "application/json", file.at, name="report.json", **labels)]
+        if file.processor in {"blob_detection", "edge_detection", "contour_analysis"}:
             png = marked(file.processor, file.variant)
-            stored.append(_put_file(storage, png, "image/png", file.at, name="overlay.png", **labels))
-        _record(log, file, stored)
-    log.save()
-    for (processor, name, mask, minute), values in measured.items():
-        _put_window(storage, Metric(processor, "1.0.0", name), mask, minute * _MINUTE, values)
+            stored.append(_put_file(self._storage, png, "image/png", file.at, name="overlay.png", **labels))
+        _record(self._log, file, stored)
+        places = {"centroid": {"x": rng.normal(180, 40), "y": rng.normal(120, 22)}}
+        return [(name, mask, {**report, **places}[name]) for name, mask in _METRICS[file.processor]]
+
+
+def _keep_going(files: DemoFiles) -> None:
+    """Let files come in for as long as the demo runs."""
+    while True:
+        time.sleep(_MINUTE - time.time() % _MINUTE + 0.1)
+        files.catch_up(time.time())
 
 
 def _put_window(storage: DemoStorage, metric: Metric, mask: int, start: int, values: list[Any]) -> None:
@@ -444,8 +470,11 @@ def _prepared() -> Path:
 def create_demo(state: str, seconds: int = 4000) -> Flask:
     """Wire the real application to made-up services. There are single files for this many seconds."""
     storage: Any = DemoStorage(reachable=state != "down")
+    api_server.app.extensions.pop(COMING_KEY, None)
     if state == "data":
-        _fill(storage, time.time(), seconds)
+        files = DemoFiles(storage, time.time() - seconds)
+        files.catch_up(time.time())
+        api_server.app.extensions[COMING_KEY] = files
     place = Path(tempfile.mkdtemp(prefix="tapline-demo-"))
     atexit.register(shutil.rmtree, place, ignore_errors=True)
     shutil.copytree(_prepared(), place, dirs_exist_ok=True)
@@ -495,6 +524,8 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--port", type=int, default=api_server.PORT)
     args = parser.parse_args(argv)
     app = create_demo(args.state, seconds=24 * 3600)
+    if COMING_KEY in app.extensions:
+        threading.Thread(target=_keep_going, args=(app.extensions[COMING_KEY],), daemon=True).start()
     print(f"The demo: http://{args.host}:{args.port}", flush=True)  # noqa: T201
     print(f"Sign in as viewer, editor or admin with the password {PASSWORD}", flush=True)  # noqa: T201
     serve(app, args.host, args.port)

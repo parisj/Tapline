@@ -15,7 +15,8 @@ from src.audit.log import AuditLog
 from src.domain.events import EventEnvelope, EventType
 from src.visualization.routes.files import FILES_KEY, ORIGINALS_KEY, files_bp
 from src.visualization.services.file_history import FileHistory
-from src.visualization.services.originals import LARGE, SMALL, Originals
+from src.visualization.services.originals import Originals
+from src.visualization.services.thumbnails import SIDES
 from tools.demo import DemoStorage
 
 PNG: bytes = cv2.imencode(".png", np.full((800, 1600, 3), 90, np.uint8))[1].tobytes()
@@ -48,7 +49,7 @@ def folder(tmp_path: Path) -> Path:
     return folder
 
 
-@pytest.mark.parametrize(("size", "width"), [("small", SMALL), ("large", LARGE)])
+@pytest.mark.parametrize(("size", "width"), SIDES.items())
 def test_a_file_that_is_still_there_has_a_picture(folder: Path, size: str, width: int) -> None:
     (folder / "a.png").write_bytes(PNG)
 

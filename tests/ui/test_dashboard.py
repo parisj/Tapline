@@ -124,6 +124,7 @@ def test_the_course_is_read_where_the_value_stands(open_page) -> None:
     page = open_page("#/overview")
     line = page.locator(".lane").filter(has_text="Edge detection")
     reading, course = line.locator(".reading"), line.locator(".trend")
+    expect(course).to_be_visible()
     before = reading.inner_text()
     box = course.bounding_box()
 
@@ -137,6 +138,7 @@ def test_the_course_is_read_where_the_value_stands(open_page) -> None:
 def test_a_point_of_the_course_leads_to_its_files(open_page) -> None:
     page = open_page("#/overview")
     course = page.locator(".lane").filter(has_text="Edge detection").locator(".trend")
+    expect(course).to_be_visible()
     course.click(position={"x": course.bounding_box()["width"] * 0.8, "y": 20})
 
     expect(page.locator("h1")).to_have_text("Files")
@@ -146,7 +148,7 @@ def test_a_point_of_the_course_leads_to_its_files(open_page) -> None:
 
 def test_bars_share_one_scale(open_page) -> None:
     page = open_page("#/overview")
-    top = int(re.search(r"highest (\d+)", page.locator(".period").inner_text())[1])
+    top = int(re.search(r"highest (\d+)", page.locator(".lanes > .period").inner_text())[1])
 
     heights = page.locator(".lane").evaluate_all(
         """(rows) => rows.map((row) =>
@@ -163,7 +165,8 @@ def test_latest_result_is_shown_as_a_picture(open_page) -> None:
     first = page.locator(".latest img").first
 
     expect(first).to_have_js_property("complete", value=True)
-    assert first.evaluate("(image) => image.naturalWidth") == 360
+    assert first.evaluate("(image) => image.naturalWidth") > 0
+    assert first.evaluate("(image) => image.currentSrc").endswith("size=small")
 
     first.click()
 
@@ -233,7 +236,9 @@ def test_a_focused_link_is_never_hidden_by_the_head(open_page) -> None:
 def test_the_bars_have_a_scale_on_a_phone(open_page) -> None:
     page = open_page("#/overview", width=390)
 
-    expect(page.get_by_text(re.compile(r"Files per minute, highest \d+"))).to_be_visible()
+    expect(page.locator(".lane.is-first .period")).to_have_text(
+        re.compile(r"^\d\d:\d\d\s*Files per minute, highest \d+")
+    )
 
 
 def test_failures_nobody_could_count_are_not_shown_as_none(open_page) -> None:
@@ -415,6 +420,19 @@ def test_refresh_keeps_the_place_of_the_reader(open_page) -> None:
         clock.next_refresh()
     expect(page.locator(".moment")).to_have_text(about(read))
     expect(page.locator("details")).to_have_attribute("open", "")
+
+
+def test_pictures_do_not_blink_when_the_page_is_drawn_again(open_page) -> None:
+    clock = Clock()
+    page = open_page("#/overview", prepare=clock.install)
+    page.evaluate("document.querySelectorAll('.latest img').forEach((image) => (image.dataset.old = 'yes'))")
+    page.evaluate("document.querySelector('.lanes').dataset.old = 'yes'")
+    time.sleep(1.1)  # The series starts at the current second, so the next answer differs.
+
+    clock.next_refresh()
+
+    expect(page.locator(".lanes[data-old]")).to_have_count(0)  # drawn again
+    expect(page.locator(".latest img[data-old]")).to_have_count(5)
 
 
 def test_page_stays_current_after_a_filter_was_chosen(open_page) -> None:

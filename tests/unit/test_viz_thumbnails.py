@@ -68,3 +68,18 @@ def test_endpoint(stored: bytes | Exception, status: int) -> None:
     if status == 200:
         assert response.mimetype == "image/webp"
         assert "immutable" in response.headers["Cache-Control"]
+
+
+@pytest.mark.parametrize(("size", "longest"), [("small", MAX_SIDE), ("medium", 960)])
+def test_a_phone_with_a_sharp_screen_gets_a_larger_preview(size: str, longest: int) -> None:
+    storage = MagicMock()
+    storage.retrieve_by_key.return_value = png(2000, 1000)
+    app = Flask(__name__)
+    init_blueprint(storage, MagicMock(), MagicMock())
+    app.register_blueprint(artifacts_bp, url_prefix="/api")
+
+    answer = app.test_client().get(f"/api/thumbnail/artifacts/ab/cd/hash?size={size}")
+
+    image = cv2.imdecode(np.frombuffer(answer.data, np.uint8), cv2.IMREAD_COLOR)
+    assert max(image.shape[:2]) == longest
+    assert app.test_client().get("/api/thumbnail/artifacts/ab/cd/hash?size=9999").status_code == 400

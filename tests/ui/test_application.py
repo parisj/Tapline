@@ -233,6 +233,35 @@ def test_the_main_pages_are_at_the_bottom_of_a_phone(open_page) -> None:
     expect(page.get_by_role("combobox", name="Search")).to_be_focused()
 
 
+def test_a_phone_shows_the_processor_that_needs_somebody_large_and_first(open_page) -> None:
+    page = open_page("#/overview", width=390)
+    urgent = page.locator(".lane.is-first")
+    expect(urgent).to_contain_text("Edge detection")  # the only one with failures
+
+    assert urgent.locator("img").bounding_box()["width"] == 390
+    assert urgent.locator("img").evaluate("(image) => image.currentSrc").endswith("size=medium")  # sharp, not a stamp
+    others = page.locator(".lane:not(.is-first)")
+    assert urgent.bounding_box()["y"] < min(lane.bounding_box()["y"] for lane in others.all())
+    expect(others.first.locator(".course")).to_be_hidden()
+
+
+@pytest.mark.parametrize("width", [320, 390])
+def test_every_word_at_the_bottom_of_a_phone_is_visible(open_page, width: int) -> None:
+    page = open_page("#/overview", width=width)
+
+    last = page.locator(".dock > *").last.bounding_box()
+
+    assert last["x"] + last["width"] <= width
+
+
+def test_files_are_an_album_on_a_phone(open_page) -> None:
+    page = open_page("#/files", width=390)
+    one, two = (page.locator(".files li").nth(i).bounding_box() for i in (0, 1))
+
+    assert one["y"] == two["y"]
+    assert page.locator(".files .thumb").first.bounding_box()["width"] > 160
+
+
 def test_the_bars_of_a_phone_lead_to_the_processor(open_page) -> None:
     """They are too thin for a finger, so the whole row is one target. The picture and the failures keep their own."""
     page = open_page("#/overview", width=390)

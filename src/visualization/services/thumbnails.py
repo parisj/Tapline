@@ -9,6 +9,8 @@ import cv2
 import numpy as np
 
 MAX_SIDE = 360
+# The longest side of a picture by the name of its size. Medium fills the width of a phone with a sharp screen.
+SIDES = {"small": MAX_SIDE, "medium": 960, "large": 1440}
 MAX_PIXELS = 50_000_000
 
 # A decoded image takes 3 bytes per pixel. One at a time keeps that at 150 MB, however many readers there are.

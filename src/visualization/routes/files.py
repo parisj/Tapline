@@ -11,7 +11,7 @@ from flask import Blueprint, Response, current_app, jsonify, request
 from src.visualization.constants import DEFAULT_TASK_LIMIT, MAX_TASK_LIMIT
 from src.visualization.routes.errors import failure_response
 from src.visualization.services.file_history import STATES
-from src.visualization.services.originals import LARGE, SMALL
+from src.visualization.services.thumbnails import SIDES
 
 if TYPE_CHECKING:
     from src.visualization.services.file_history import FileHistory
@@ -19,7 +19,6 @@ if TYPE_CHECKING:
 
 FILES_KEY = "tapline.files"
 ORIGINALS_KEY = "tapline.originals"
-_SIDES = {"small": SMALL, "large": LARGE}
 
 FlaskResponse = Response | tuple[Response, int]
 
@@ -107,13 +106,13 @@ def get_file(task_id: str) -> FlaskResponse:
 
 @files_bp.get("/<task_id>/picture")
 def get_picture(task_id: str) -> FlaskResponse:
-    """Return the file itself as a picture, ``size`` small or large. 404 when it is gone, changed or no picture."""
+    """Return the file itself as a picture, ``size`` small, medium or large. 404 when it is gone or changed."""
     originals = cast("Originals | None", current_app.extensions.get(ORIGINALS_KEY))
     if originals is None:
         return _not_yet()
-    side = _SIDES.get(request.args.get("size", "large"))
+    side = SIDES.get(request.args.get("size", "large"))
     if side is None:
-        return jsonify({"error": f"size is one of {', '.join(_SIDES)}"}), 400
+        return jsonify({"error": f"size is one of {', '.join(SIDES)}"}), 400
     try:
         picture = originals.picture(task_id, side)
     except Exception as error:

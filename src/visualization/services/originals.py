@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from src.visualization.services.thumbnails import MAX_SIDE, thumbnail
+from src.visualization.services.thumbnails import thumbnail
 from src.workers.input_file import FileChangedError, OutsideFolderError, path_in_folder, require_published_content
 
 if TYPE_CHECKING:
@@ -18,8 +18,6 @@ if TYPE_CHECKING:
 
     from src.visualization.services.file_history import FileHistory
 
-SMALL = MAX_SIDE
-LARGE = 1440
 _MOST_BYTES = 200 * 1024**2
 
 

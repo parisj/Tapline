@@ -564,3 +564,12 @@ def test_the_page_security_says_who_can_look(open_page, monkeypatch, closed: boo
     go(page, "#/security")
 
     expect(page.locator(".access")).to_have_text("Only users can look" if closed else "Everybody can look")
+
+
+def test_the_log_can_be_read_on_a_phone(signed_in) -> None:
+    page = signed_in("editor", "#/log")
+    page.set_viewport_size({"width": 390, "height": 844})
+
+    what = page.locator(".log tbody tr:not(.group)").first.locator("td").last
+
+    assert what.bounding_box()["width"] > 340

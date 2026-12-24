@@ -159,7 +159,7 @@ function newest(result, params) {
         h(
           "li",
           null,
-          fileLink(file, address("processors", { ...params, file: file.task_id }), file.task_id === params.file, preview(file, "newest"), h("span", { class: "key" }, breakable(nameOf(file))), h("span", { class: file.error ? "danger" : "muted" }, file.error ? "Failed " : null, when(file.at))),
+          fileLink(file, address("processors", { ...params, file: file.task_id }), file.task_id === params.file, preview(file, "newest", "(max-width: 48rem) 72vw, 14rem"), h("span", { class: "key" }, breakable(nameOf(file))), h("span", { class: file.error ? "danger" : "muted" }, file.error ? "Failed " : null, when(file.at))),
         ),
       ),
     ),

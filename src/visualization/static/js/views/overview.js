@@ -2,7 +2,7 @@
 
 import { failure, get } from "../api.js";
 import { h } from "../dom.js";
-import { count, plural, worked } from "../format.js";
+import { plural, worked } from "../format.js";
 import { lanes } from "../lanes.js";
 import { drawings, keyOf, leading } from "../measured.js";
 import { MISSING, empty, heading, loading, notice } from "../parts.js";
@@ -35,7 +35,7 @@ function summary({ failed, processors = [], ...stats }, ranges) {
   const files = worked({ failed, ...stats });
   if (files === null) return ["Overview", ranges];
   const said = failed > 0 ? h("a", { class: "danger", href: address("files", { state: "failed" }) }, `${plural(failed, "file")} failed`) : files ? "Nothing failed" : "No files";
-  const around = `${count(files)} ${files === 1 ? "file" : "files"}, ${plural(processors.length, "processor")}`;
+  const around = [plural(files, "file"), h("span", { class: "roomy" }, `, ${plural(processors.length, "processor")}`)];
   return [said, ranges, null, null, around];
 }
 
