@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from src.config.base import get_section, load_toml
+from src.utils.logging import get_logger
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+logger = get_logger("pipeline.storage.config")
 
 
 @dataclass(frozen=True)
@@ -44,6 +47,8 @@ class MinioConfig:
     connect_timeout: float
     read_timeout: float
 
+    metric_values_retention_days: int = 0
+
 
 def load_minio_config(path: Path) -> MinioConfig:
     """Load MinIO configuration from TOML file."""
@@ -52,7 +57,8 @@ def load_minio_config(path: Path) -> MinioConfig:
     connection = get_section(doc, "connection")
     buckets = get_section(doc, "buckets")
     storage = get_section(doc, "storage")
-    lifecycle = get_section(doc, "lifecycle")
+    retention = get_section(doc, "retention")
+    _warn_of_unused(get_section(doc, "lifecycle"))
 
     # Load credentials from environment variables (preferred) or config file
     # Environment variables take precedence for security
@@ -82,11 +88,24 @@ def load_minio_config(path: Path) -> MinioConfig:
         max_object_size=storage.get("max_object_size", 104857600),
         max_retries=storage.get("max_retries", 3),
         retry_delay_sec=storage.get("retry_delay_sec", 0.5),
-        # Lifecycle
-        artifacts_retention_days=lifecycle.get("artifacts_retention_days", 0),
-        inputs_retention_days=lifecycle.get("inputs_retention_days", 30),
-        aggregates_retention_days=lifecycle.get("aggregates_retention_days", 90),
+        # Retention
+        artifacts_retention_days=retention.get("artifacts_days", 0),
+        inputs_retention_days=retention.get("inputs_days", 0),
+        aggregates_retention_days=retention.get("aggregates_days", 0),
+        metric_values_retention_days=retention.get("metric_values_days", 0),
         # Connection timeouts
         connect_timeout=float(connection.get("connect_timeout", 10.0)),
         read_timeout=float(connection.get("read_timeout", 30.0)),
     )
+
+
+def _warn_of_unused(lifecycle: dict[str, Any]) -> None:
+    """Say that the section of earlier versions has no effect.
+
+    They shipped it with 30 and 90 days and never applied it. A file that still has it must not begin to delete.
+    """
+    if any(lifecycle.values()):
+        logger.warning(
+            "[lifecycle] in minio.toml is not applied, everything is kept. To let the storage delete old objects, "
+            "write the numbers of days into [retention]"
+        )

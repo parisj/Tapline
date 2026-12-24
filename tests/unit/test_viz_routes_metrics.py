@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 from urllib.parse import quote
 
@@ -10,13 +11,14 @@ from flask import Flask
 from urllib3.exceptions import MaxRetryError
 
 from src.visualization.constants import MINIO_MAX_OBJECTS
-from src.visualization.discovery import MetricInfo
+from src.visualization.discovery import DiscoveryService, MetricInfo
 from src.visualization.routes.metrics import (
     _parse_time_range,
     init_blueprint,
     metrics_bp,
 )
 from src.visualization.services import ArtifactComputer
+from tools.demo import DemoStorage
 
 
 @pytest.fixture
@@ -154,6 +156,7 @@ class TestGetMetrics:
         metric.artifact_key = "k"
         discovery = MagicMock()
         discovery.is_complete.return_value = True
+        discovery.has_older_results.return_value = False
         discovery.discover_metrics_from_minio.return_value = [metric]
         init_blueprint(None, discovery, None)
 
@@ -176,6 +179,7 @@ class TestGetMetrics:
     def test_time_range_passed_through(self, client) -> None:
         discovery = MagicMock()
         discovery.is_complete.return_value = True
+        discovery.has_older_results.return_value = False
         discovery.discover_metrics_from_minio.return_value = []
         init_blueprint(None, discovery, None)
 
@@ -204,6 +208,7 @@ class TestGetMetricData:
     def test_no_match_returns_no_data_response(self, client) -> None:
         discovery = MagicMock()
         discovery.is_complete.return_value = True
+        discovery.has_older_results.return_value = False
         discovery.discover_metrics_from_minio.return_value = []
         init_blueprint(None, discovery, None)
 
@@ -222,6 +227,7 @@ class TestGetMetricData:
         metric.artifact_key = "k"
         discovery = MagicMock()
         discovery.is_complete.return_value = True
+        discovery.has_older_results.return_value = False
         discovery.discover_metrics_from_minio.return_value = [metric]
         discovery.get_metric_artifact.return_value = {"histogram": {"counts": [1]}}
         discovery.get_metric_values_with_meta.return_value = {
@@ -237,6 +243,7 @@ class TestGetMetricData:
         assert body["complete"] is True
 
         discovery.is_complete.return_value = False
+        discovery.has_older_results.return_value = False
         assert client.get("/api/metrics/accuracy/data").get_json()["complete"] is False
 
     def test_invalid_algorithm_filter(self, client) -> None:
@@ -296,6 +303,7 @@ class TestStatisticsFromValues:
         metric = MetricInfo("m", "p", "1", 1, summary=summary or {})
         discovery = MagicMock()
         discovery.is_complete.return_value = True
+        discovery.has_older_results.return_value = False
         discovery.discover_metrics_from_minio.return_value = [metric]
         discovery.get_metric_artifact.return_value = None
         discovery.get_metric_values_with_meta.return_value = {"values": values, "aggregation_mask": 1, "meta": None}
@@ -324,6 +332,7 @@ class TestStatisticsFromValues:
     def test_any_stored_name_can_be_opened(self, client, name: str) -> None:
         discovery = MagicMock()
         discovery.is_complete.return_value = True
+        discovery.has_older_results.return_value = False
         discovery.discover_metrics_from_minio.return_value = []
         init_blueprint(None, discovery, None)
 
@@ -396,3 +405,18 @@ class TestParseTimeRange:
 
     def test_non_numeric_returns_none(self) -> None:
         assert _parse_time_range("abc") is None
+
+
+class TestOlderResults:
+    """Results in the layout before the readable keys are not shown, and that must be said."""
+
+    @pytest.mark.parametrize("path", ["/api/metrics", "/api/metrics/m/data"])
+    @pytest.mark.parametrize("is_old", [True, False])
+    def test_the_answer_says_that_older_results_are_there(self, client, path: str, is_old: bool) -> None:
+        storage = DemoStorage(reachable=True)
+        if is_old:
+            storage.put("aggregates", "ab/cd/abcd" + "0" * 60, b"{}", "application/json", 0)
+        discovery = DiscoveryService(SimpleNamespace(directories={}), {}, storage)
+        init_blueprint(storage, discovery, None)
+
+        assert client.get(path).get_json()["older_results"] is is_old

@@ -12,6 +12,8 @@ from typing import Any
 import urllib3
 from confluent_kafka import TopicPartition
 
+from src.domain.events import EventEnvelope, EventType
+
 TOPIC = "tapline.metrics"
 
 
@@ -51,7 +53,15 @@ class FakeStorage:
         self._write(bucket, key, data)
         return SimpleNamespace(full_path=f"{bucket}/{key}")
 
-    def store_with_key(self, data: bytes, bucket: str, key: str, *, mime: str) -> None:
+    def store_with_key(
+        self,
+        data: bytes,
+        bucket: str,
+        key: str,
+        *,
+        mime: str,
+        metadata: dict[str, str] | None = None,
+    ) -> None:
         self._write(bucket, key, data)
 
     def recover(self) -> None:
@@ -87,6 +97,9 @@ class FakeMessage:
     def error(self) -> None:
         return None
 
+    def headers(self) -> None:
+        return None
+
     def topic(self) -> str:
         return TOPIC
 
@@ -103,14 +116,17 @@ class FakeMessage:
 class FakeBroker:
     """Kafka with one topic, two partitions and one consumer group.
 
-    `run` replays a script. Steps: `(partition, value)` produces a metric and delivers it, bytes are produced as they
-    are on partition 0, `None` is a poll without a message, a function runs between two polls. What an earlier consumer
-    has read and not committed is delivered again to the next one. The stop event is set when the script ends.
+    `run` replays a script. Steps: `(partition, value)` produces a metric measured now and delivers it, `(partition,
+    value, time)` one measured at another time, bytes are produced as they are on partition 0, `None` is a poll without
+    a message, a function runs between two polls. What an earlier consumer has read and not committed is delivered
+    again to the next one. The stop event is set when the script ends.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, clock: FakeClock) -> None:
+        self.clock = clock
         self.log: list[FakeMessage] = []
         self.committed: dict[int, int] = {}
+        self.notes: dict[int, str | None] = {}
         self.commit_error: Exception | None = None
         self.stop_event = threading.Event()
         self.script: list[Any] = []
@@ -119,6 +135,14 @@ class FakeBroker:
     def consumer(self, config: dict[str, Any]) -> FakeRawConsumer:
         self.consumers.append(FakeRawConsumer(self))
         return self.consumers[-1]
+
+    def measure(self, partition: int, value: Any, time: object = "now", metric_name: str = "score") -> FakeMessage:
+        """Produce what a worker sends. The time may be anything, also what no worker would write."""
+        event = EventEnvelope.create(EventType.METRIC_EMITTED, "probe", metric_payload(value, metric_name)).to_dict()
+        if time == "now":
+            time = self.clock()
+        event["timestamp"] = time.isoformat() if isinstance(time, datetime) else time
+        return self.produce(partition, json.dumps(event).encode())
 
     def produce(self, partition: int, value: bytes) -> FakeMessage:
         offset = sum(message.partition() == partition for message in self.log)
@@ -141,7 +165,14 @@ class FakeRawConsumer:
         committed = self._broker.committed
         return [message for message in self._broker.log if message.offset() >= committed.get(message.partition(), 0)]
 
-    def subscribe(self, topics: list[str], *, on_revoke: Any = None, on_lost: Any = None) -> None:
+    def subscribe(
+        self,
+        topics: list[str],
+        *,
+        on_assign: Any = None,
+        on_revoke: Any = None,
+        on_lost: Any = None,
+    ) -> None:
         self._on_revoke = on_revoke
         self._on_lost = on_lost
 
@@ -174,18 +205,23 @@ class FakeRawConsumer:
             return None
         if isinstance(step, bytes):
             return self._broker.produce(0, step)
-        partition, value = step
-        event = {"event_type": "METRIC_EMITTED", "payload": metric_payload(value)}
-        return self._broker.produce(partition, json.dumps(event).encode())
+        return self._broker.measure(*step)
 
     def committed(self, partitions: list[TopicPartition], timeout: float) -> list[TopicPartition]:
-        return partitions
+        broker = self._broker
+        return [
+            TopicPartition(TOPIC, p, broker.committed[p], broker.notes[p] or "") if p in broker.committed else position
+            for position in partitions
+            for p in (position.partition,)
+        ]
 
-    def commit(self, *, offsets: list[TopicPartition], asynchronous: bool) -> None:
+    def commit(self, *, offsets: list[TopicPartition], asynchronous: bool) -> list[TopicPartition]:
         if self._broker.commit_error is not None:
             raise self._broker.commit_error
         for position in offsets:
             self._broker.committed[position.partition] = position.offset
+            self._broker.notes[position.partition] = position.metadata
+        return offsets
 
     def assignment(self) -> list[TopicPartition]:
         return [TopicPartition(TOPIC, 0), TopicPartition(TOPIC, 1)]

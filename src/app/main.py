@@ -36,6 +36,7 @@ from src.observability.tracing import configure_tracing, shutdown_tracing
 from src.setup.review import SetupError, fingerprint, require_valid
 from src.storage.config import load_minio_config
 from src.storage.minio_service import MinioStorageService
+from src.storage.retention import apply_retention
 from src.streaming.config import load_kafka_config
 from src.streaming.producer import EventProducer
 from src.streaming.topics import create_missing_topics
@@ -60,6 +61,7 @@ def build_app(
     minio_config = load_minio_config(Path("src/config/minio.toml"))
 
     storage = MinioStorageService(minio_config)
+    apply_retention(storage, minio_config)
     producer = EventProducer(kafka_config)
 
     registry = build_default_registry()

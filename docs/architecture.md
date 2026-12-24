@@ -54,10 +54,30 @@ changes. It is not proof against tampering, because the hash covers the payload 
 | Bucket | Holds | Key |
 |---|---|---|
 | `artifacts` | Files the processors returned | SHA-256 of the content, as `ab/cd/<hash>` |
-| `aggregates` | One JSON summary per metric and minute, with its values | SHA-256 of the content |
-| `metric-values` | Raw values per metric and minute | SHA-256 of processor, metric, window and first message |
+| `aggregates` | JSON summaries per metric and minute, with their values | `<processor>/<version>/<metric>/<YYYY-MM-DD>/<HHMMSS>-<short hash>.json` |
+| `metric-values` | Raw values per metric and minute | The same |
 
-The same content is stored once. A file that two tasks produced identically belongs to the task that came first.
+The same file is stored once. If two tasks produced it, it belongs to the task that came first.
+
+**Names in keys.** Names are free text. Everything but letters, digits, dot, dash and underscore becomes `%XX`, as in a
+web address, so a name can be read back and two names never share a place. The same happens to a dot before another dot,
+and to a name of two characters that looks like a folder of the old layout, such as `ab`. A name that is longer than 200
+characters after that is cut and ends with its hash; the document has all of it.
+
+**Reading.** The storage lists by prefix, in the order of the keys.
+
+- Which metrics exist: the folders of the first three levels. No object is listed or read.
+- One metric: its prefix. A time range: what began in it or up to an hour before, or a day before when windows are
+  longer than an hour.
+- The numbers in the list of metrics (count, sum, minimum, maximum) are metadata of the objects as well. MinIO returns
+  them with the listing, so the list reads no document. Another S3 storage does not; there the dashboard reads each
+  document once and remembers the numbers.
+
+**The short hash** tells documents of one window apart. It comes from the first measurement of every partition, so a
+document that is written again after a crash replaces itself.
+
+**Older results** have keys that are only a hash. `src/storage/migration.py` copies them to the new layout. Until that
+is done the dashboard says that they are missing.
 
 ## Delivery
 
@@ -67,20 +87,32 @@ The same content is stored once. A file that two tasks produced identically belo
 - A task can take as long as it needs. After a second, its worker pauses its partitions and keeps answering Kafka. When
   a partition moves to another worker of the same process meanwhile, that one waits for the running task instead of
   starting it again.
-- The aggregation and the collector commit a window only after it is stored.
-- A window that cannot be stored stays in memory and is tried again every 5 seconds. When 100,000 measurements wait,
-  reading pauses and the rest stays in Kafka.
+- The aggregation and the collector commit a measurement only after it is stored. Several windows are open at a time, so
+  measurements of a stored window can stand behind ones that still wait. The committed offset is then the first one that
+  waits, and a note that Kafka keeps with it says which later ones are stored. The next reader skips those.
+- A window that cannot be stored stays in memory and is tried again every 5 seconds. A process holds 100,000 measurements
+  at most: it stores all windows early then, and when that fails, reading pauses and the rest stays in Kafka.
 - When Kafka moves partitions to another process, stored windows are committed and the rest is dropped from memory, so
   that the next owner reads it again.
 - A message that cannot be decoded is skipped, logged with its position, and counted.
 
-A measurement can be counted twice when a process ends between storing a window and committing it.
+A measurement can be counted twice when a process is killed between storing a window and committing it. Mostly it is not:
+the document has the same key when it is written again.
 
 ## Statistics
 
 Percentiles and standard deviation are those of NumPy (`percentile`, `std(ddof=1)`). NaN and infinite values are left
-out and counted in `summary.non_finite_count`. A window is a full minute of the clock at the time a measurement is
-*read*, not when it was taken.
+out and counted in `summary.non_finite_count`.
+
+A window is a full minute of the clock. A measurement belongs to the minute of the time in its event, whenever it is
+read, so a backlog spreads over the minutes it was measured in.
+
+- A window is stored 10 seconds after its end (`allowed_lateness_sec`), or 10 seconds after it was opened when it belongs
+  to a backlog.
+- What arrives later becomes another document of the same window. So does what is read after a restart within the
+  minute. Whoever reads a window adds its documents up: count and sum add, minimum and maximum combine.
+- A time that is missing, unreadable or more than one minute ahead of the clock cannot be right. Such a measurement
+  counts in the minute it is read, and the log says so. A time in the past is always believed.
 
 ## Stopping
 

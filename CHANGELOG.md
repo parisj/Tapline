@@ -35,6 +35,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A task can take longer than 5 minutes and runs once
 - A worker reads only files inside the folder of the task, with the content they were found with
 
+### Metrics and storage
+
+- A measurement counts in the minute in which it was taken, also after an outage. How long a window waits for late ones: `windows.allowed_lateness_sec`
+- A crash or a move between processes no longer loses or doubles measurements when several windows are open
+- Metrics are stored under readable keys, and a page reads only what it shows: with 20,000 documents the last hour takes under a second instead of 20
+- **Metrics stored by earlier versions are shown again after `pixi run migrate-storage`**
+- The storage can delete old objects: number of days per bucket in the new section `[retention]` of `minio.toml`. Everything is kept unless you change it. The section `[lifecycle]`, which was never applied, still has no effect
+
 ### Processors
 
 - The included processors measured some images wrongly, and are corrected: the direction and number of edges, peaks in a histogram, dark objects on a light ground, noise, and the coverage of YOLO. **Raise `version` in your `routes.toml` as in the shipped one, and check `max_noise`, whose default is now 0.1**

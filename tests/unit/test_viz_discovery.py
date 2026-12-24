@@ -14,12 +14,14 @@ from unittest.mock import MagicMock
 import pytest
 from minio.error import S3Error
 
+from src.storage.metric_documents import Metric, document_key, metadata_of
 from src.visualization.discovery import (
     AlgorithmInfo,
     DirectoryInfo,
     DiscoveryService,
     MetricInfo,
 )
+from tools.demo import DemoStorage
 
 
 def _make_loaded_route(algorithm: str, version: str, settings_relpath: str = "s.toml") -> SimpleNamespace:
@@ -35,12 +37,22 @@ def _make_runtime_config(directories: dict[str, Path]) -> SimpleNamespace:
     return SimpleNamespace(directories=directories)
 
 
+def _key(name: str, doc: object) -> str:
+    if not isinstance(doc, dict):
+        return f"p/1/m/2026-01-01/000000-{name.encode().hex()}.json"
+    start = doc.get("window_start_unix", doc.get("window_end_unix", 0))
+    return document_key(Metric.of(doc), start, name) if "metric_name" in doc else name
+
+
 def _make_storage(
     bucket_map: dict[str, str] | None = None,
     objects_by_bucket: dict[str, list[dict]] | None = None,
     docs_by_key: dict[str, dict] | None = None,
     stat_map: dict[str, MagicMock] | None = None,
+    *,
+    lists_metadata: bool = False,
 ) -> MagicMock:
+    """A storage with documents where the writers put them, whatever short name a test gives them."""
     storage = MagicMock()
     storage.buckets = bucket_map or {
         "artifacts": "artifacts",
@@ -52,15 +64,31 @@ def _make_storage(
     docs_by_key = docs_by_key or {}
     objects_by_bucket = objects_by_bucket or {}
 
-    def _list(bucket, prefix="", limit=10000):
-        return objects_by_bucket.get(bucket, [])
+    objects: dict[str, dict[str, dict]] = {bucket: {} for bucket in storage.buckets}
+    contents: dict[str, object] = {}
+    for bucket, listed in objects_by_bucket.items():
+        for obj in listed:
+            doc = docs_by_key.get(obj["key"])
+            key = obj["key"] if bucket == "artifacts" else _key(obj["key"], doc)
+            contents[key] = doc
+            has_facts = lists_metadata and isinstance(doc, dict)
+            metadata = {f"x-amz-meta-{name}": value for name, value in metadata_of(doc).items()} if has_facts else {}
+            objects[bucket][key] = {"size": 0, "last_modified": None, **obj, "key": key, "metadata": metadata}
+
+    def _iter(bucket, prefix="", limit=None, *, start_after=None, with_metadata=False):
+        keys = [key for key in sorted(objects[bucket]) if key.startswith(prefix) and key > (start_after or "")]
+        return iter([objects[bucket][key] for key in keys[:limit]])
+
+    def _folders(bucket, prefix=""):
+        below = [key[len(prefix) :] for key in objects[bucket] if key.startswith(prefix)]
+        return sorted({key.split("/")[0] for key in below if "/" in key})
 
     def _retrieve(bucket, key):
-        if key in docs_by_key:
-            return json.dumps(docs_by_key[key]).encode("utf-8")
-        return None
+        return json.dumps(contents.get(key, docs_by_key.get(key))).encode("utf-8")
 
-    storage.list_objects.side_effect = _list
+    storage.iter_objects.side_effect = _iter
+    storage.list_objects.side_effect = lambda *args, **kwargs: list(_iter(*args, **kwargs))
+    storage.list_folders.side_effect = _folders
     storage.retrieve_by_key.side_effect = _retrieve
 
     # Provide a fake _client with stat_object
@@ -376,8 +404,8 @@ class TestDiscoverMetricsFromMinio:
 
         svc.discover_metrics_from_minio()
         svc.discover_metrics_from_minio()
-        # list_objects only called once due to cache
-        assert storage.list_objects.call_count == 1
+        # Listed only once due to cache
+        assert storage.list_folders.call_count == 1
 
     def test_refresh_bypasses_cache(self) -> None:
         runtime = _make_runtime_config({})
@@ -386,28 +414,176 @@ class TestDiscoverMetricsFromMinio:
 
         svc.discover_metrics_from_minio()
         svc.discover_metrics_from_minio(refresh=True)
-        assert storage.list_objects.call_count == 2
+        assert storage.list_folders.call_count == 2
 
     def test_handles_invalid_json_gracefully(self) -> None:
         runtime = _make_runtime_config({})
         storage = MagicMock()
         storage.buckets = {"aggregates": "aggregates"}
-        storage.list_objects.return_value = [{"key": "bad"}]
+        storage.list_folders.side_effect = lambda _bucket, prefix="": [["p", "1", "m", "2026-01-01"][prefix.count("/")]]
+        storage.iter_objects.return_value = [{"key": "p/1/m/2026-01-01/000000-bad.json", "metadata": {}}]
         storage.retrieve_by_key.return_value = b"not-json"
         svc = DiscoveryService(runtime, {}, storage)
 
         metrics = svc.discover_metrics_from_minio()
         assert metrics == []
+        assert storage.retrieve_by_key.call_count == 1
 
     def test_storage_outage_is_not_an_empty_answer(self) -> None:
         runtime = _make_runtime_config({})
         storage = MagicMock()
         storage.buckets = {"aggregates": "aggregates"}
-        storage.list_objects.side_effect = RuntimeError("boom")
+        storage.list_folders.side_effect = RuntimeError("boom")
         svc = DiscoveryService(runtime, {}, storage)
 
         with pytest.raises(RuntimeError):
             svc.discover_metrics_from_minio()
+
+
+class TestWhatIsRead:
+    """Asking for less must cost less: a storage with years of results has to stay usable."""
+
+    NOW = 1_767_268_800.0  # 2026-01-01 12:00 UTC
+
+    @pytest.fixture(autouse=True)
+    def _clock(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("src.visualization.discovery.time_module", SimpleNamespace(time=lambda: self.NOW))
+
+    def _doc(self, name: str, minutes_ago: int, value: float = 1.0, **more: object) -> dict:
+        start = int(self.NOW) - minutes_ago * 60
+        summary = {"count": 1, "numeric_count": 1, "sum": value, "min": value, "max": value}
+        times = {"window_start_unix": start, "window_end_unix": start + 60}
+        names = {"processor_name": "p/1", "processor_version": "1.0", "metric_name": name}
+        return {**names, **times, "aggregation_mask": 3, "summary": summary, "values": [value], **more}
+
+    def _service(self, docs: list[dict], *, lists_metadata: bool = True) -> tuple[DiscoveryService, MagicMock]:
+        by_key = {f"d{i}": doc for i, doc in enumerate(docs)}
+        listed = [{"key": key} for key in by_key]
+        storage = _make_storage(
+            objects_by_bucket={"aggregates": listed, "metric-values": listed},
+            docs_by_key=by_key,
+            lists_metadata=lists_metadata,
+        )
+        return DiscoveryService(_make_runtime_config({}), {}, storage), storage
+
+    def test_the_list_of_metrics_reads_no_document(self) -> None:
+        service, storage = self._service([self._doc(name, i) for name in ("a b", "ä/ö", "") for i in range(5)])
+
+        metrics = service.discover_metrics_from_minio()
+
+        assert {(m.processor_name, m.metric_name, m.summary["count"]) for m in metrics} == {
+            ("p/1", "a b", 5),
+            ("p/1", "ä/ö", 5),
+            ("p/1", "", 5),
+        }
+        storage.retrieve_by_key.assert_not_called()
+
+    def test_a_storage_that_lists_no_metadata_gives_the_same_answer_and_is_read_once(self) -> None:
+        docs = [self._doc(name, i, value=i) for name in ("a", "b") for i in range(1, 5)]
+        expected = self._service(docs)[0].discover_metrics_from_minio()
+        service, storage = self._service(docs, lists_metadata=False)
+
+        assert service.discover_metrics_from_minio(refresh=True) == expected
+        assert service.discover_metrics_from_minio(refresh=True) == expected
+        assert storage.retrieve_by_key.call_count == len(docs)
+
+    def test_one_metric_lists_only_its_prefix(self) -> None:
+        service, storage = self._service([self._doc("a", 1), self._doc("ab", 1), self._doc("b", 1)])
+
+        [metric] = service.discover_metrics_from_minio(
+            processor_name="p/1", processor_version="1.0", metric_name="a", refresh=True
+        )
+        service.get_metric_values_with_meta("p/1", "1.0", "a")
+
+        assert metric.metric_name == "a"
+        calls = [*storage.list_folders.call_args_list, *storage.iter_objects.call_args_list]
+        assert {call.args[1] for call in calls} == {"p%2F1/1.0/a/"}
+
+    @pytest.mark.parametrize("lists_metadata", [True, False])
+    @pytest.mark.parametrize(("hours", "started"), [(24, 1439), (2, 125), (1, 119)])
+    def test_a_long_window_that_ended_in_the_time_range_is_found(
+        self, hours: int, started: int, *, lists_metadata: bool
+    ) -> None:
+        end = int(self.NOW) - started * 60 + hours * 3600
+        service, _ = self._service([self._doc("a", started, window_end_unix=end)], lists_metadata=lists_metadata)
+
+        [metric] = service.discover_metrics_from_minio(time_range_minutes=60)
+
+        assert metric.summary["count"] == 1
+
+    def test_a_time_range_lists_only_its_days(self) -> None:
+        day = 24 * 60
+        service, storage = self._service([self._doc("a", minutes, value=minutes) for minutes in range(1, 9 * day, 60)])
+        seen: list[str] = []
+        listing = storage.iter_objects.side_effect
+
+        def watch(*args: object, **kwargs: object) -> object:
+            for obj in listing(*args, **kwargs):
+                seen.append(obj["key"].split("/")[3])
+                yield obj
+
+        storage.iter_objects.side_effect = watch
+
+        [metric] = service.discover_metrics_from_minio(time_range_minutes=100)
+        assert service.get_metric_values_with_meta("p/1", "1.0", "a", 100)["values"] == [61, 1]
+
+        assert metric.summary["count"] == 2
+        assert set(seen) == {"2026-01-01"}
+        assert len(seen) == 3 * 2, "nothing older than an hour before the range, once per bucket"
+
+    def test_the_newest_documents_count_when_there_are_too_many(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("src.visualization.discovery.MAX_LISTED", 20)
+        docs = [self._doc(name, minutes, value=minutes) for name in "ab" for minutes in range(0, 40 * 1440, 500)]
+        service, _ = self._service(docs)
+
+        metrics = service.discover_metrics_from_minio()
+
+        assert [metric.summary["count"] for metric in metrics] == [10, 10]
+        assert [metric.summary["max"] for metric in metrics] == [4500, 4500]
+        assert service.is_complete("aggregates") is False
+
+    def test_documents_of_one_window_are_added_up(self) -> None:
+        late = {"count": 3, "numeric_count": 3, "sum": 12.0, "min": 0.5, "max": 9.0}
+        service, _ = self._service([self._doc("a", 2, 4.0), self._doc("a", 1, 5.0), self._doc("a", 2, summary=late)])
+
+        [metric] = service.discover_metrics_from_minio()
+
+        assert [step["avg"] for step in metric.summary["trend"]] == [4.0, 5.0], (
+            "one step per window, however many documents it has"
+        )
+        assert [metric.summary[key] for key in ("count", "sum", "min", "max")] == [5, 21.0, 0.5, 9.0]
+
+    def test_a_name_too_long_for_a_key_is_shown_whole(self) -> None:
+        name = "größe " * 40
+        service, _ = self._service([self._doc(name, 1)])
+
+        [metric] = service.discover_metrics_from_minio()
+
+        assert metric.metric_name == name
+        assert service.get_metric_values_with_meta("p/1", "1.0", name)["values"] == [1.0]
+
+    def test_other_objects_in_the_bucket_are_not_metrics(self) -> None:
+        service, storage = self._service([self._doc("a", 1)])
+        others = ("audit/2026/01/01/x.json", "ab/cd/" + "0" * 64, "%layout/migrated.json")
+        listing = storage.iter_objects.side_effect
+        folders = storage.list_folders.side_effect
+        storage.iter_objects.side_effect = lambda bucket, prefix="", *args, **kwargs: iter(
+            [
+                *listing(bucket, prefix, *args, **kwargs),
+                *({"key": key, "metadata": {}} for key in others if key.startswith(prefix)),
+            ]
+        )
+        storage.list_folders.side_effect = lambda bucket, prefix="": [
+            *folders(bucket, prefix),
+            *(
+                key[len(prefix) :].split("/")[0]
+                for key in others
+                if "/" in key[len(prefix) :] and key.startswith(prefix)
+            ),
+        ]
+
+        assert [metric.metric_name for metric in service.discover_metrics_from_minio()] == ["a"]
+        assert not any(call.args[-1].startswith("ab/") for call in storage.list_folders.call_args_list)
 
 
 class TestGetMetricArtifact:
@@ -710,7 +886,7 @@ class TestListTaskArtifacts:
         runtime = _make_runtime_config({})
         storage = MagicMock()
         storage.buckets = {"artifacts": "artifacts"}
-        storage.list_objects.side_effect = RuntimeError("boom")
+        storage.iter_objects.side_effect = RuntimeError("boom")
         svc = DiscoveryService(runtime, {}, storage)
         with pytest.raises(RuntimeError):
             svc.list_task_artifacts("any")
@@ -738,7 +914,7 @@ class TestListTaskArtifacts:
     def test_reading_that_stops_at_the_limit_is_not_complete(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr("src.visualization.discovery.MINIO_MAX_OBJECTS", 2)
         storage = _make_storage(
-            objects_by_bucket={"artifacts": [{"key": "a"}], "aggregates": [{"key": "a"}, {"key": "b"}]}
+            objects_by_bucket={"artifacts": [{"key": "a"}], "aggregates": [{"key": f"aa{i}"} for i in range(3)]}
         )
         svc = DiscoveryService(_make_runtime_config({}), {}, storage)
         storage.retrieve_by_key.side_effect = lambda *_: b"{}"
@@ -757,6 +933,18 @@ class TestListTaskArtifacts:
         svc.list_task_artifacts("t")
 
         assert storage._client.stat_object.call_count == 2
+
+    def test_a_storage_that_lists_metadata_is_asked_once_for_all_artifacts(self) -> None:
+        storage = DemoStorage(reachable=True)
+        storage.put("artifacts", "ab/r", b"{}", "application/json", 0, task_id="t1", name="r.json", processor_name="p")
+        storage._client.stat_object = MagicMock(side_effect=AssertionError)
+
+        [task] = DiscoveryService(_make_runtime_config({}), {}, storage).list_recent_tasks()
+
+        assert (task["task_id"], task["processor_name"], task["timestamp"]) == ("t1", "p", "1970-01-01T00:00:00+00:00")
+        assert task["artifacts"] == [
+            {"name": "r.json", "key": "ab/r", "bucket": "artifacts", "size": 2, "mime": "application/json"}
+        ]
 
 
 class TestGuessMimeType:

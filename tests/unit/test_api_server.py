@@ -275,6 +275,7 @@ class TestMetricsEndpoint:
         mock_metric.summary = {"count": 10, "mean": 0.95}
         mock_metric.artifact_key = "aggregates/ab/cd/hash123"
         mock_discovery.is_complete.return_value = True
+        mock_discovery.has_older_results.return_value = False
         mock_discovery.discover_metrics_from_minio.return_value = [mock_metric]
 
         response = client.get("/api/metrics")
@@ -287,6 +288,7 @@ class TestMetricsEndpoint:
     @patch("src.visualization.routes.metrics._discovery")
     def test_metrics_with_time_range_filter(self, mock_discovery, client) -> None:
         mock_discovery.is_complete.return_value = True
+        mock_discovery.has_older_results.return_value = False
         mock_discovery.discover_metrics_from_minio.return_value = []
 
         response = client.get("/api/metrics?time_range=60")
@@ -298,6 +300,7 @@ class TestMetricsEndpoint:
     @patch("src.visualization.routes.metrics._discovery")
     def test_metrics_with_invalid_time_range(self, mock_discovery, client) -> None:
         mock_discovery.is_complete.return_value = True
+        mock_discovery.has_older_results.return_value = False
         mock_discovery.discover_metrics_from_minio.return_value = []
 
         response = client.get("/api/metrics?time_range=-1")
@@ -309,6 +312,7 @@ class TestMetricsEndpoint:
     @patch("src.visualization.routes.metrics._discovery")
     def test_metrics_with_excessive_time_range(self, mock_discovery, client) -> None:
         mock_discovery.is_complete.return_value = True
+        mock_discovery.has_older_results.return_value = False
         mock_discovery.discover_metrics_from_minio.return_value = []
 
         response = client.get(f"/api/metrics?time_range={MAX_TIME_RANGE_MINUTES + 100}")
@@ -329,6 +333,7 @@ class TestMetricDataEndpoint:
     @patch("src.visualization.routes.metrics._discovery")
     def test_metric_data_not_found(self, mock_discovery, mock_computer, client) -> None:
         mock_discovery.is_complete.return_value = True
+        mock_discovery.has_older_results.return_value = False
         mock_discovery.discover_metrics_from_minio.return_value = []
 
         response = client.get("/api/metrics/nonexistent/data")

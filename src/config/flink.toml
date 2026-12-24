@@ -33,7 +33,9 @@ sliding_step_sec = 10
 
 # Late event handling
 late_event_tolerance_sec = 30
-allowed_lateness_sec = 60
+# A window is stored this long after its end. What arrives later becomes another document of the same window, which
+# the dashboard adds. More means fewer documents and later results.
+allowed_lateness_sec = 10
 
 [watermarks]
 # Bounded out-of-orderness watermark strategy

@@ -142,7 +142,7 @@ class TestLoadFlinkConfig:
         assert cfg.sliding_size_sec == 60
         assert cfg.sliding_step_sec == 10
         assert cfg.late_event_tolerance_sec == 30
-        assert cfg.allowed_lateness_sec == 60
+        assert cfg.allowed_lateness_sec == 10
         # watermarks
         assert cfg.max_out_of_orderness_sec == 10
         assert cfg.idle_timeout_sec == 60

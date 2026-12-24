@@ -7,6 +7,7 @@ records (not EventEnvelope) since Flink SQL produces them directly.
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, wait
@@ -16,9 +17,10 @@ from typing import TYPE_CHECKING
 from confluent_kafka import Consumer, KafkaError, KafkaException
 
 from src.app.unstored_windows import RETRY_INTERVAL_SEC, STORE_BUDGET_SEC
+from src.storage.metric_documents import Metric, store_document
 from src.streaming.config import build_security_config
 from src.streaming.consumer import check_coordinator
-from src.utils.json_compat import USING_ORJSON, json_dumps, json_loads
+from src.utils.json_compat import USING_ORJSON, json_loads
 from src.utils.logging import get_logger
 
 if TYPE_CHECKING:
@@ -346,10 +348,11 @@ def _store_aggregate(aggregate: dict, storage: MinioStorageService) -> bool:
     window_start = aggregate.get("window_start", "")
     window_end = aggregate.get("window_end", "")
 
+    metric = Metric.of(aggregate)
     aggregate_doc = {
-        "processor_name": aggregate.get("processor_name", "unknown"),
-        "processor_version": aggregate.get("processor_version", "0.0.0"),
-        "metric_name": aggregate.get("metric_name", "unknown"),
+        "processor_name": metric.processor,
+        "processor_version": metric.version,
+        "metric_name": metric.name,
         "aggregation_mask": aggregate.get("aggregation_mask", 0),
         "window_start": window_start,
         "window_end": window_end,
@@ -364,21 +367,9 @@ def _store_aggregate(aggregate: dict, storage: MinioStorageService) -> bool:
         },
     }
 
-    aggregate_bytes = json_dumps(aggregate_doc)
-    object_ref = storage.store(
-        data=aggregate_bytes,
-        bucket=storage.buckets["aggregates"],
-        mime="application/json",
-    )
+    # The content is the identity, so a record that is read twice is stored once.
+    path = store_document(storage, "aggregates", metric, aggregate_doc, json.dumps(aggregate_doc, sort_keys=True))
 
-    logger.debug(
-        "Stored aggregate: %s/%s/%s [%s - %s] -> %s",
-        aggregate_doc["processor_name"],
-        aggregate_doc["processor_version"],
-        aggregate_doc["metric_name"],
-        window_start,
-        window_end,
-        object_ref.full_path,
-    )
+    logger.debug("Stored aggregate: %s/%s/%s [%s - %s] -> %s", *metric, window_start, window_end, path)
 
     return True

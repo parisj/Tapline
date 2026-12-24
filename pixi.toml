@@ -75,6 +75,7 @@ watch-folder = "python -m src.setup watch"
 add-client = "python -m src.setup client"
 user = "python -m src.access"
 reprocess = "python -m src.ingest"
+migrate-storage = "python -m src.storage.migration"
 
 [feature.ui]
 platforms = ["linux-64"]
