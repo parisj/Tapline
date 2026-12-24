@@ -475,6 +475,7 @@ class KafkaWorkerPool:
                 exec_result.duration_ms / 1000.0,  # Convert ms to seconds
             )
             TASKS_COMPLETED.labels(
+                directory_key=job.directory_key,
                 processor_name=processor_name,
                 processor_version=processor_version,
             ).inc()
@@ -507,6 +508,7 @@ class KafkaWorkerPool:
 
             # Record task failure metrics
             TASKS_FAILED.labels(
+                directory_key=job.directory_key,
                 processor_name=processor_name or "unknown",
                 error_type=error_type,
             ).inc()

@@ -12,7 +12,7 @@ pixi run check
 
 | Command | Does |
 |---|---|
-| `pixi run demo` | The dashboard with made-up data. `--state empty` and `--state down` show the other cases |
+| `pixi run demo` | The dashboard with a made-up facility of 48 stations. `--small` has five, `--state empty` and `--state down` show the other cases |
 | `pixi run check` | Lint, format, types, unit tests and security check, as in CI |
 | `pixi run test-unit` | Unit tests only, no services needed |
 | `pixi run -e ui test-js` | Logic of the page |

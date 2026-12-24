@@ -24,6 +24,7 @@ from src.dispatch.dispatcher import DispatchPlan
 from src.domain.evaluation import AggregationType
 from src.domain.events import EventEnvelope, EventType
 from src.domain.results import Artifact, Measurement, ProcessorResult
+from src.observability.metrics import TASKS_COMPLETED, TASKS_FAILED
 from src.workers.kafka_pool import KafkaWorkerPool
 from tests.unit.kafka_doubles import FakeConsumerClient, FakeMessage, event_consumer
 
@@ -538,6 +539,27 @@ class TestProcessJobEvent:
             pool._producer.publish_metric_emitted.assert_called()  # type: ignore[attr-defined]
         finally:
             pool._executor.shutdown(wait=True, cancel_futures=True)
+
+    @pytest.mark.parametrize(
+        ("counter", "error", "labels"),
+        [
+            (TASKS_COMPLETED, None, {"processor_version": "1.0"}),
+            (TASKS_FAILED, RuntimeError("died"), {"error_type": "RuntimeError"}),
+        ],
+    )
+    def test_a_file_is_counted_for_the_folder_it_came_from(
+        self, tmp_path: Path, counter: Any, error: BaseException | None, labels: dict[str, str]
+    ) -> None:
+        (tmp_path / "i.png").write_bytes(b"img")
+        pool, _proc = self._build_pool(algo_error=error)
+        counted = counter.labels(directory_key="inbox", processor_name="analysis_probe", **labels)._value
+        before = counted.get()
+        try:
+            pool._process_job_event(MagicMock(), _make_job_event(path=str(tmp_path / "i.png")), worker_id=0)
+        finally:
+            pool._executor.shutdown(wait=True, cancel_futures=True)
+
+        assert counted.get() == before + 1
 
     def test_metrics_published_for_each_measurement(self, tmp_path: Path) -> None:
         f = tmp_path / "i.png"

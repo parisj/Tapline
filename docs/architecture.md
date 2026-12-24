@@ -155,7 +155,8 @@ the page. The page loads nothing from other servers and allows no inline script.
 | `GET /api/overview?range=1h` | Figures and time series, in total and per processor (`1h`, `6h`, `24h`) |
 | `GET /api/pipeline/processors?range=24h` | Processors with their directories and results |
 | `GET /api/setup` | Folders, processors and settings as the files have them, what is wrong with them, and whether the pipeline uses them |
-| `GET /api/files?processor=&state=&search=&since=&until=&limit=` | Files with their name, state, duration and reason of failure, from the newest part of the history. `complete` says whether that was all of it |
+| `GET /api/stations?range=1h` | Every watched folder with its files per step, what needs somebody, and the load of the workers |
+| `GET /api/files?processor=&folder=&state=&search=&since=&until=&limit=` | Files with their name, state, duration and reason of failure, from the newest part of the history. `complete` says whether that was all of it |
 | `GET /api/files/latest`, `GET /api/files/<id>` | The newest file of every processor, and one file |
 | `GET /api/files/<id>/picture?size=small` | The file itself as a WebP, while it is still in its folder with the same content |
 | `GET /api/tasks?processor=&limit=` | Recent tasks that stored a file |

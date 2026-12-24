@@ -48,6 +48,7 @@ export function known(pages, { metrics = [], folders = [], processors = [] }) {
         settings.map(({ name, meaning }) => ({ name, more: `${meaning ?? ""} ${processor}`, note: words(processor), href: address("processors", { processor, tab: "settings" }) })),
       ),
     ],
+    ["Stations", folders.length > processors.filter(({ folders: own }) => own.length).length ? folders.filter(({ processor }) => processor).map(({ key, path, processor }) => ({ name: path.split("/").at(-1) ? words(path.split("/").at(-1)) : key, more: `${key} ${path} ${processor}`, note: words(path.split("/").at(-2) ?? ""), href: address("processors", { processor, station: key }) })) : []],
     [
       "Metrics",
       metrics.map(({ metric_name: name, processor_name: processor, processor_version: version }) => ({ name: words(name), more: `${name} ${processor}`, note: words(processor), href: address("metrics", { metric: name, processor, version }) })),

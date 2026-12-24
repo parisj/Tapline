@@ -19,13 +19,13 @@ dashboard.
 <p>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png">
-  <img src="docs/screenshots/overview.png" alt="The overview: how many files failed, and one line per processor with its newest picture, what was measured in it and how that changed over the last hour" width="100%">
+  <img src="docs/screenshots/overview.png" alt="The overview of a facility: what needs somebody, with place, reason and time, and below it all 48 stations by line" width="100%">
 </picture>
 </p>
 
 ## Try it
 
-The demo is the real dashboard with made-up data. On Linux it needs nothing but [pixi](https://pixi.sh).
+The demo is the real dashboard with a made-up facility of 48 stations. On Linux it needs nothing but [pixi](https://pixi.sh).
 
 ```bash
 git clone https://github.com/parisj/Tapline.git

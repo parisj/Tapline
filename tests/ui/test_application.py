@@ -11,7 +11,7 @@ pytest.importorskip("playwright")
 from playwright.sync_api import Page, expect
 
 FAILED = "#/files?state=failed"
-OVERVIEW = re.compile(r"^\d+ files failed$")  # its heading says what matters first
+OVERVIEW = re.compile(r"stations? (are running|needs? attention)$")  # its heading says what matters first
 
 
 def opened(page: Page) -> str:
@@ -19,7 +19,7 @@ def opened(page: Page) -> str:
 
 
 def test_a_file_opens_beside_the_page_it_was_found_on(open_page) -> None:
-    page = open_page("#/overview?range=6h")
+    page = open_page("#/processors?range=6h")
     page.wait_for_load_state("networkidle")
     asked: list[str] = []
     page.on("request", lambda request: asked.append(request.url))
@@ -27,7 +27,7 @@ def test_a_file_opens_beside_the_page_it_was_found_on(open_page) -> None:
     page.locator(".latest a").nth(1).click()
 
     expect(page.locator("#inspector h2")).to_have_text(re.compile("seam_"))
-    expect(page.locator("h1")).to_have_text(OVERVIEW)
+    expect(page.locator("h1")).to_have_text("Processors")
 
     page.go_back()
     expect(page.locator("#inspector")).to_be_hidden()
@@ -93,7 +93,7 @@ def test_the_settings_open_beside_the_picture(open_page) -> None:
 
 
 def test_figures_and_bars_lead_to_the_files_they_count(open_page) -> None:
-    page = open_page("#/overview")
+    page = open_page("#/processors")
     lane = page.locator(".lane").filter(has_text="Edge detection")
     failed = int(lane.get_by_role("link", name=re.compile(r"^\d+ failed")).inner_text().split()[0])
     lane.get_by_role("link", name=re.compile(r"^\d+ failed")).click()
@@ -111,7 +111,7 @@ def test_figures_and_bars_lead_to_the_files_they_count(open_page) -> None:
 
 
 def test_the_time_range_holds_on_every_page(open_page) -> None:
-    page = open_page("#/overview")
+    page = open_page("#/processors")
     page.get_by_role("link", name="6 hours").click()
 
     page.locator("#sources a").first.click()
@@ -120,13 +120,6 @@ def test_the_time_range_holds_on_every_page(open_page) -> None:
 
     page.locator(".pages").get_by_role("link", name="Metrics").click()
     expect(page.locator(".head .choice [aria-current]")).to_have_text("6 hours")
-
-
-def test_failures_are_seen_from_every_page(open_page) -> None:
-    page = open_page("#/system")
-
-    expect(page.locator("#sources a").nth(1).locator(".failures")).to_have_text(re.compile(r"^\d+$"))
-    expect(page.locator("#sources a").first.locator(".failures")).to_have_text("")
 
 
 @pytest.mark.parametrize(
@@ -210,7 +203,7 @@ def test_what_was_typed_stays_when_another_file_is_opened(open_page) -> None:
 
 
 def test_a_phone_shows_every_processor_at_a_glance(open_page) -> None:
-    page = open_page("#/overview", width=390)
+    page = open_page("#/processors", width=390)
     page.set_viewport_size({"width": 390, "height": 844})
     dock = page.locator(".dock").bounding_box()
 
@@ -234,7 +227,7 @@ def test_the_main_pages_are_at_the_bottom_of_a_phone(open_page) -> None:
 
 
 def test_a_phone_shows_the_processor_that_needs_somebody_large_and_first(open_page) -> None:
-    page = open_page("#/overview", width=390)
+    page = open_page("#/processors", width=390)
     urgent = page.locator(".lane.is-first")
     expect(urgent).to_contain_text("Edge detection")  # the only one with failures
 
@@ -264,15 +257,14 @@ def test_files_are_an_album_on_a_phone(open_page) -> None:
 
 def test_the_bars_of_a_phone_lead_to_the_processor(open_page) -> None:
     """They are too thin for a finger, so the whole row is one target. The picture and the failures keep their own."""
-    page = open_page("#/overview", width=390)
+    page = open_page("#/processors", width=390)
     row = page.locator(".lane").nth(1)
 
     row.get_by_role("link", name=re.compile(r"^\d+ failed")).click()
     expect(page.locator("h1")).to_have_text("Files")
     page.go_back()
 
-    box = row.locator(".activity").bounding_box()
-    page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    row.locator(".activity").click(force=True)  # where a finger lands, whatever is on top there
     expect(page.locator("h1")).to_have_text("Edge detection")
 
 

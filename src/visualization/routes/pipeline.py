@@ -7,9 +7,12 @@ from typing import TYPE_CHECKING, Any, cast
 
 from flask import Blueprint, Response, current_app, jsonify, request
 
+from src.visualization.routes.errors import failure_response
+
 if TYPE_CHECKING:
     from src.visualization.services.pipeline_stats import PipelineStats, ProcessorStats
     from src.visualization.services.setup_service import SetupService
+    from src.visualization.services.stations import StationService
     from src.visualization.services.status_service import StatusService
 
 FlaskResponse = Response | tuple[Response, int]
@@ -27,6 +30,7 @@ class PipelineServices:
     stats: PipelineStats
     status: StatusService
     setup: SetupService
+    stations: StationService
 
 
 def _services() -> PipelineServices:
@@ -49,6 +53,18 @@ def overview() -> FlaskResponse:
         return _bad_range()
     answer = _services().stats.overview(seconds)
     return jsonify({**answer, "processors": _processors(answer["processors"])})
+
+
+@pipeline_bp.get("/stations")
+def stations() -> FlaskResponse:
+    """Return every station with its files per step, what needs somebody, and whether the machine keeps up."""
+    seconds = _range_seconds()
+    if seconds is None:
+        return _bad_range()
+    try:
+        return jsonify(_services().stations.describe(seconds))
+    except Exception as error:
+        return failure_response(error, "describe the stations")
 
 
 @pipeline_bp.get("/pipeline/names")

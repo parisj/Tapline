@@ -1,6 +1,7 @@
 """Run the dashboard with made-up data, without Kafka, a storage or Prometheus.
 
-pixi run demo                    a pipeline with results
+pixi run demo                    a facility with 48 stations
+pixi run demo --small            five stations, one for each processor
 pixi run demo --state empty      a new installation
 pixi run demo --state down       every service unreachable
 pixi run demo --host 192.0.2.7   reachable for other devices at this address of the machine
@@ -20,6 +21,7 @@ import threading
 import time
 import zlib
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import lru_cache, partial
@@ -58,8 +60,10 @@ from src.visualization.services.originals import Originals
 from src.visualization.services.pipeline_stats import PipelineStats
 from src.visualization.services.prometheus_service import PrometheusQueryResult
 from src.visualization.services.setup_service import SetupService
+from src.visualization.services.stations import StationService
 from src.visualization.services.status_service import ServiceCheck, ServiceState, StatusService
 from src.visualization.viewers import get_default_viewer_registry
+from tools.demo_facility import FACILITY, FEW, PROCESSORS, Station
 from tools.demo_pictures import VARIANTS, marked, picture
 
 if TYPE_CHECKING:
@@ -72,7 +76,6 @@ if TYPE_CHECKING:
 
 STATES = ("data", "empty", "down")
 PASSWORD = "tapline-demo"  # noqa: S105  it opens nothing but the demo
-PROCESSORS = ("blob_detection", "edge_detection", "image_quality", "histogram_analysis", "contour_analysis")
 _SECONDS_PER_FILE = dict(zip(PROCESSORS, (0.018, 0.043, 0.007, 0.061, 0.24), strict=True))
 NEWEST = hashlib.sha256(b"demo 0").hexdigest()  # the task of the newest file of the first processor, for links to it
 COMING_KEY = "demo_files"  # where the application keeps the files that are still to come
@@ -87,7 +90,13 @@ _METRICS = {
     "contour_analysis": (("shape", 8),),
 }
 _NAMES = dict(zip(PROCESSORS, ("washer", "seam", "label", "film", "seal"), strict=True))
-_FAILURES = ("No edge is stronger than the threshold 150", "The seam touches the border of the picture")
+_FAILURES = {
+    "blob_detection": ("No part is on the table", "The picture is too dark: 12 of 255"),
+    "edge_detection": ("No edge is stronger than the threshold 150", "The seam touches the border of the picture"),
+    "image_quality": ("There is no label in the picture", "The file is not a complete picture"),
+    "histogram_analysis": ("The lamp is off: every value is below 4", "The file is not a complete picture"),
+    "contour_analysis": ("No closed outline was found", "The part lies outside of the picture"),
+}
 
 
 def _etag(data: bytes) -> str:
@@ -176,65 +185,93 @@ class DemoStorage:
         return data[offset : offset + length], etag
 
 
-@lru_cache(maxsize=20_000)
-def _files(name: str, minute: int) -> tuple[int, int]:
-    """How many files a processor completed and failed in a minute. Each folder has a habit of its own."""
-    chance = random.Random(f"{name} {minute}")  # nosec B311
-    of_hour = minute % 60
-    completed = {
+def _habit(processor: str, chance: random.Random, of_hour: int) -> int:
+    """Return how many files a folder gets in a minute. Each one has a habit of its own."""
+    return {
         "blob_detection": chance.choice((0, 1, 1, 2, 2, 3)),  # a camera that never stops
         "edge_detection": chance.choice((0, 0, 1, 1, 2)),
         "image_quality": chance.randint(6, 9) if of_hour % 15 < 2 else 0,  # a batch every quarter of an hour
         "histogram_analysis": chance.choice((2, 3, 4)) if of_hour < 25 else 0,  # half an hour of work
         "contour_analysis": chance.choice((0, 0, 0, 0, 0, 0, 1)),  # now and then
-    }[name]
-    failed = chance.choice((1, 2)) if name == "edge_detection" and 38 <= of_hour < 41 else 0
-    return completed, failed
+    }[processor]
+
+
+@lru_cache(maxsize=200_000)
+def _files(station: Station, minute: int) -> tuple[int, int]:
+    """How many files a station completed and failed in a minute."""
+    chance = random.Random(f"{station.key} {minute}")  # nosec B311
+    if station.group:
+        return FACILITY.files(station, minute, chance)
+    failed = chance.choice((1, 2)) if station.processor == "edge_detection" and 38 <= minute % 60 < 41 else 0
+    return _habit(station.processor, chance, minute % 60), failed
 
 
 class DemoPrometheus:
-    """Answers the queries of PipelineStats from the habits of the demo folders."""
+    """Answers the queries of PipelineStats from the habits of the stations."""
 
-    def __init__(self, state: str, running: str) -> None:
+    def __init__(self, state: str, running: str, stations: tuple[Station, ...]) -> None:
         self._state = state
         self._running = running
+        self._stations = stations
 
     def query(self, promql: str) -> PrometheusQueryResult:
+        now = int(time.time())
+        fixed = {
+            "tapline_config_info": ({"fingerprint": self._running}, 1),
+            "sum(tapline_workers_active)": ({}, min(8, 1 + len(self._stations) // 12 + now // 10 % 2)),
+            "max(tapline_worker_pool_size)": ({}, 8),
+        }
         if promql.startswith("(max("):
             return self._answer([{"metric": {}, "value": [0, "1"]}])
-        if promql == "tapline_config_info":
-            return self._answer([{"metric": {"fingerprint": self._running}, "value": [0, "1"]}])
+        if promql in fixed:
+            labels, value = fixed[promql]
+            return self._answer([{"metric": labels, "value": [0, str(value)]}])
+        if promql.startswith("sum(tapline_tasks_created_total)"):
+            return self._answer([{"metric": {}, "value": [0, str(now // 10 % 4)]}])
+        if promql == "tapline_client_up":
+            return self._answer([])
         window = int(promql.rsplit("[", 1)[1].split("s]")[0])
-        now = int(time.time())
-        amounts = {name: self._amount(promql, name, now - window, now) for name in PROCESSORS}
-        if "by (processor_name)" in promql:
-            rows = [{"metric": {"processor_name": name}, "value": [0, str(value)]} for name, value in amounts.items()]
-        else:
-            rows = [{"metric": {}, "value": [0, str(sum(amounts.values()))]}]
-        return self._answer(rows)
+        rows = self._grouped(promql)
+        return self._answer(
+            [
+                {"metric": labels, "value": [0, str(self._amount(promql, own, now - window, now))]}
+                for labels, own in rows
+            ]
+        )
 
     def query_range(self, promql: str, start: str, end: str, step: str = "60") -> PrometheusQueryResult:
         width = int(step)
         times = range(int(start), int(end) + 1, width)
+        return self._answer(
+            [
+                {"metric": labels, "values": [[at, str(self._amount(promql, own, at - width, at))] for at in times]}
+                for labels, own in self._grouped(promql)
+            ]
+        )
 
-        def values(names: tuple[str, ...]) -> list[list[Any]]:
-            return [[at, str(sum(self._amount(promql, name, at - width, at) for name in names))] for at in times]
-
+    def _grouped(self, promql: str) -> list[tuple[dict[str, str], list[Station]]]:
+        """Return the stations every row of the answer is about, by the label the query groups by."""
+        if "by (directory_key)" in promql:
+            return [({"directory_key": station.key}, [station]) for station in self._stations]
         if "by (processor_name)" in promql:
-            return self._answer(
-                [{"metric": {"processor_name": name}, "values": values((name,))} for name in PROCESSORS]
-            )
-        return self._answer([{"metric": {}, "values": values(PROCESSORS)}])
+            return [
+                ({"processor_name": name}, [station for station in self._stations if station.processor == name])
+                for name in PROCESSORS
+            ]
+        return [({}, list(self._stations))]
 
     @staticmethod
-    def _amount(promql: str, name: str, start: int, end: int) -> float:
-        done = [_files(name, minute) for minute in range(start // _MINUTE, end // _MINUTE)]
-        completed, failed = (sum(column) for column in zip(*done, strict=True)) if done else (0, 0)
-        if "failed" in promql:
-            return failed
-        if "seconds_sum" in promql:
-            return completed * _SECONDS_PER_FILE[name]
-        return completed
+    def _amount(promql: str, stations: list[Station], start: int, end: int) -> float:
+        minutes = range(start // _MINUTE, end // _MINUTE)
+        total = 0.0
+        for station in stations:
+            for minute in minutes:
+                completed, failed = _files(station, minute)
+                if "failed" in promql:
+                    total += failed
+                else:
+                    total += completed * (_SECONDS_PER_FILE[station.processor] if "seconds_sum" in promql else 1)
+        return total
 
     def _answer(self, rows: list[dict[str, Any]]) -> PrometheusQueryResult:
         if self._state == "down":
@@ -290,27 +327,33 @@ def _put_file(storage: DemoStorage, data: bytes, mime: str, at: float, **labels:
     return {"bucket": "artifacts", "key": key, "size": len(data), "mime": mime}
 
 
-@lru_cache(maxsize=1)
-def _folders() -> dict[str, Path]:
-    """Return the watched folders with every picture there is once. The files of the demo are links to these."""
+@lru_cache(maxsize=2)
+def _folders(stations: tuple[Station, ...]) -> dict[str, Path]:
+    """Return the watched folders. The files of the demo are links to the pictures that are there once."""
     place = Path(tempfile.mkdtemp(prefix="tapline-demo-files-"))
     atexit.register(shutil.rmtree, place, ignore_errors=True)
-    folders = {name: place / name for name in PROCESSORS}
-    for name, folder in folders.items():
-        folder.mkdir()
-        for variant in range(VARIANTS):
-            (folder / f".{variant}.jpg").write_bytes(picture(name, variant)[0])
+    each = [(name, variant) for name in PROCESSORS for variant in range(VARIANTS)]
+    with ThreadPoolExecutor() as pool:  # OpenCV draws without holding the interpreter.
+        for (name, variant), (content, _) in zip(each, pool.map(lambda one: picture(*one), each), strict=True):
+            (place / f".{name}{variant}.jpg").write_bytes(content)
+    folders = {station.key: place / station.path for station in stations}
+    for folder in folders.values():
+        folder.mkdir(parents=True)
     return folders
 
 
 @dataclass(frozen=True)
 class _DemoFile:
-    processor: str
+    station: Station
     path: Path
     variant: int
     at: float
     failed: bool
     task_id: str
+
+    @property
+    def processor(self) -> str:
+        return self.station.processor
 
 
 def _variant(processor: str, minute: int, chance: int) -> int:
@@ -320,23 +363,27 @@ def _variant(processor: str, minute: int, chance: int) -> int:
     return round((VARIANTS - 1) * (0.5 + 0.36 * _wave(minute * _MINUTE, 42))) + chance % 3 - 1
 
 
-def _files_since(start: float, now: float) -> list[_DemoFile]:
+def _files_since(stations: tuple[Station, ...], start: float, now: float) -> list[_DemoFile]:
     """Return the files DemoPrometheus counts, in the order they came."""
     found = []
+    folders = _folders(stations)
     for minute in range(int(start) // _MINUTE, int(now) // _MINUTE):
-        for processor in PROCESSORS:
-            completed, failed = _files(processor, minute)
+        for station in stations:
+            completed, failed = _files(station, minute)
             for i in range(completed + failed):
-                name = f"{_NAMES[processor]}_{minute % 100_000:05}{i}.jpg"
-                variant = _variant(processor, minute, zlib.crc32(name.encode()))
-                path = _folders()[processor] / name
-                if not path.exists():
-                    path.hardlink_to(path.with_name(f".{variant}.jpg"))
+                name = f"{_NAMES[station.processor]}_{minute % 100_000:05}{i}.jpg"
+                variant = _variant(station.processor, minute, zlib.crc32(f"{station.group}{name}".encode()))
                 # At the end of the minute, because a bar covers what lies before its time.
                 at = (minute + 1) * _MINUTE - (i + 1) / 100
-                task_id = hashlib.sha256(name.encode()).hexdigest()  # as long as a real one
-                found.append(_DemoFile(processor, path, variant, at, i < failed, task_id))
+                task_id = hashlib.sha256(f"{station.key}/{name}".encode()).hexdigest()  # as long as a real one
+                found.append(_DemoFile(station, folders[station.key] / name, variant, at, i < failed, task_id))
     return sorted(found, key=lambda file: file.at)
+
+
+def _link(file: _DemoFile, stations: tuple[Station, ...]) -> None:
+    if not file.path.exists():
+        root = _folders(stations)[file.station.key].parents[file.station.path.count("/")]
+        file.path.hardlink_to(root / f".{file.processor}{file.variant}.jpg")
 
 
 def _record(log: AuditLog, file: _DemoFile, artifacts: list[dict[str, Any]]) -> None:
@@ -344,7 +391,7 @@ def _record(log: AuditLog, file: _DemoFile, artifacts: list[dict[str, Any]]) -> 
     who = {"task_id": file.task_id, "processor_name": file.processor, "processor_version": "1.0.0"}
     came = {
         "task_id": file.task_id,
-        "directory_key": file.processor,
+        "directory_key": file.station.key,
         "path": str(file.path),
         "fingerprint": "demo",
         "file_hash": _hash_of(file.processor, file.variant),
@@ -354,13 +401,16 @@ def _record(log: AuditLog, file: _DemoFile, artifacts: list[dict[str, Any]]) -> 
         (EventType.TASK_CREATED, came),
         (EventType.TASK_STARTED, who),
         *((EventType.ARTIFACT_STORED, {"source_task_id": file.task_id, **artifact}) for artifact in artifacts),
-        (EventType.TASK_FAILED, {**who, "error": _FAILURES[file.variant % 2], "error_type": "ProcessingError"})
+        (
+            EventType.TASK_FAILED,
+            {**who, "error": _FAILURES[file.processor][file.variant % 4 == 0], "error_type": "ProcessingError"},
+        )
         if file.failed
         else (EventType.TASK_COMPLETED, {**who, "duration_ms": seconds * 1000}),
     ]
     for event_type, payload in events:
         event = EventEnvelope.create(
-            event_type, file.processor, payload, timestamp=datetime.fromtimestamp(file.at, UTC)
+            event_type, file.station.key, payload, timestamp=datetime.fromtimestamp(file.at, UTC)
         )
         last = log.positions.get(0)
         log.add(0, last.offset + 1 if last else 0, event.to_json().encode())
@@ -374,8 +424,11 @@ def _hash_of(processor: str, variant: int) -> str:
 class DemoFiles:
     """Lets files come in: those of the past at once, and then those of every minute that has passed."""
 
-    def __init__(self, storage: DemoStorage, start: float) -> None:
+    def __init__(self, storage: DemoStorage, stations: tuple[Station, ...], start: float, known: float) -> None:
+        """Single files are there from ``known`` on. Before that there is only what was measured."""
         self._storage = storage
+        self._stations = stations
+        self._known = known
         self._rng = np.random.default_rng(7)
         self._log = AuditLog.open(cast("MinioStorageService", storage))
         self._until = start
@@ -383,9 +436,9 @@ class DemoFiles:
 
     def catch_up(self, now: float) -> None:
         """Process what came until the last full minute."""
-        files = _files_since(self._until, now)
+        files = _files_since(self._stations, self._until, now)
         if self._is_first:
-            newest = max(i for i, file in enumerate(files) if file.processor == PROCESSORS[0])
+            newest = max(i for i, file in enumerate(files) if file.processor == PROCESSORS[0] and not file.failed)
             files[newest] = replace(files[newest], task_id=NEWEST)
         self._until, self._is_first = now, False
         measured: dict[tuple[str, str, int, int], list[Any]] = defaultdict(list)  # by processor, metric, kind, minute
@@ -399,18 +452,25 @@ class DemoFiles:
 
     def _process(self, file: _DemoFile) -> list[tuple[str, int, Any]]:
         """Store what a worker would write about a file. Return what was measured: name, kind and value."""
+        is_known = file.at >= self._known
+        if not is_known and int(file.task_id[:2], 16) % 4:
+            return []  # A quarter of the older files is enough to draw a curve.
+        if is_known:
+            _link(file, self._stations)
         if file.failed:
-            _record(self._log, file, [])
+            if is_known:
+                _record(self._log, file, [])
             return []
         rng = self._rng
         labels = {"task_id": file.task_id, "processor_name": file.processor, "processor_version": "1.0.0"}
         report = _report(file.processor, picture(file.processor, file.variant)[1], file.at, rng)
-        content = json.dumps(report).encode()
-        stored = [_put_file(self._storage, content, "application/json", file.at, name="report.json", **labels)]
-        if file.processor in {"blob_detection", "edge_detection", "contour_analysis"}:
-            png = marked(file.processor, file.variant)
-            stored.append(_put_file(self._storage, png, "image/png", file.at, name="overlay.png", **labels))
-        _record(self._log, file, stored)
+        if is_known:
+            content = json.dumps(report).encode()
+            stored = [_put_file(self._storage, content, "application/json", file.at, name="report.json", **labels)]
+            if file.processor in {"blob_detection", "edge_detection", "contour_analysis"}:
+                png = marked(file.processor, file.variant)
+                stored.append(_put_file(self._storage, png, "image/png", file.at, name="overlay.png", **labels))
+            _record(self._log, file, stored)
         places = {"centroid": {"x": rng.normal(180, 40), "y": rng.normal(120, 22)}}
         return [(name, mask, {**report, **places}[name]) for name, mask in _METRICS[file.processor]]
 
@@ -445,18 +505,40 @@ def _put_window(storage: DemoStorage, metric: Metric, mask: int, start: int, val
     storage.put("aggregates", key, json.dumps(document).encode(), "application/json", start, **metadata_of(document))
 
 
-@lru_cache(maxsize=1)
-def _prepared() -> Path:
+def _write_routes(config: Path, stations: tuple[Station, ...]) -> None:
+    """Watch the folders of a facility instead of the shipped ones."""
+    routes = load_routes_toml(config / "routes.toml", config_root=config)
+    versions = {route.algorithm: (route.version, route.settings_relpath) for route in routes.values()}
+    text = (config / "pipeline.toml").read_text()
+    before, rest = text.split("[directories]", 1)
+    after = rest[rest.index("\n[") :] if "\n[" in rest else ""
+    folders = "\n".join(f'{station.key} = "input/{station.path}"' for station in stations)
+    (config / "pipeline.toml").write_text(f"{before}[directories]\n{folders}\n{after}")
+    (config / "routes.toml").write_text(
+        "\n".join(
+            f'[route.{station.key}]\nalgorithm = "{station.processor}"\nversion = "{versions[station.processor][0]}"\n'
+            f'settings = "{versions[station.processor][1]}"\n'
+            for station in stations
+        )
+    )
+
+
+@lru_cache(maxsize=2)
+def _prepared(stations: tuple[Station, ...]) -> Path:
     """Return a copy of the shipped settings, which the demo may change, with one user per role and a short history."""
     place = Path(tempfile.mkdtemp(prefix="tapline-demo-"))
     atexit.register(shutil.rmtree, place, ignore_errors=True)
     shutil.copytree(api_server.CONFIG_ROOT, place / "src/config", ignore=shutil.ignore_patterns("*.py", "__pycache__"))
     shutil.copytree("src/algorithms", place / "src/algorithms", ignore=shutil.ignore_patterns("__pycache__"))  # to read
-    for name in PROCESSORS:  # to try settings with
-        folder = place / "input" / name
+    if stations != FEW:
+        _write_routes(place / "src/config", stations)
+    for station in stations:  # to try settings with
+        folder = place / "input" / station.path
         folder.mkdir(parents=True)
         for variant in range(6):
-            (folder / f"{_NAMES[name]}_{variant:04}.jpg").write_bytes(picture(name, variant)[0])
+            (folder / f"{_NAMES[station.processor]}_{variant:04}.jpg").write_bytes(
+                picture(station.processor, variant)[0]
+            )
     access = open_access(place / "data/dashboard.db", place / "src/config", allow_clients=False)
     for role in Role:
         access.accounts.create(role.value, role, COMMAND_LINE, PASSWORD)
@@ -467,17 +549,19 @@ def _prepared() -> Path:
     return place
 
 
-def create_demo(state: str, seconds: int = 4000) -> Flask:
-    """Wire the real application to made-up services. There are single files for this many seconds."""
+def create_demo(state: str, seconds: int = 4000, stations: tuple[Station, ...] = FEW) -> Flask:
+    """Wire the real application to made-up services. Something was measured for this many seconds."""
     storage: Any = DemoStorage(reachable=state != "down")
     api_server.app.extensions.pop(COMING_KEY, None)
     if state == "data":
-        files = DemoFiles(storage, time.time() - seconds)
-        files.catch_up(time.time())
+        now = time.time()
+        known = now - (seconds if stations == FEW else min(seconds, 2 * 3600))
+        files = DemoFiles(storage, stations, now - seconds, known)
+        files.catch_up(now)
         api_server.app.extensions[COMING_KEY] = files
     place = Path(tempfile.mkdtemp(prefix="tapline-demo-"))
     atexit.register(shutil.rmtree, place, ignore_errors=True)
-    shutil.copytree(_prepared(), place, dirs_exist_ok=True)
+    shutil.copytree(_prepared(stations), place, dirs_exist_ok=True)
     config = place / "src/config"
     runtime = load_runtime_config(config / "pipeline.toml")
     routes = load_routes_toml(config / "routes.toml", config_root=config)
@@ -489,7 +573,7 @@ def create_demo(state: str, seconds: int = 4000) -> Flask:
     api_server.app.extensions[INTEGRITY_KEY] = integrity
     history = FileHistory(storage, {key: route.algorithm for key, route in routes.items()})
     api_server.app.extensions[FILES_KEY] = history
-    api_server.app.extensions[ORIGINALS_KEY] = Originals(history, _folders())
+    api_server.app.extensions[ORIGINALS_KEY] = Originals(history, _folders(stations))
 
     def answer(name: str, detail: str) -> tuple[ServiceState, str]:
         if state == "down" and name == "Pipeline":
@@ -505,13 +589,15 @@ def create_demo(state: str, seconds: int = 4000) -> Flask:
         "Prometheus": "Healthy",
     }
     checks = [ServiceCheck(name, partial(answer, name, detail), None) for name, detail in services.items()]
-    prometheus: Any = DemoPrometheus(state, fingerprint(config))
+    prometheus: Any = DemoPrometheus(state, fingerprint(config), stations)
     api_server.app.extensions[ACCESS_KEY] = open_access(place / "data/dashboard.db", config, allow_clients=False)
     api_server.app.extensions[SIGN_IN_KEY] = False  # On purpose, for every address: there is nothing real to see.
+    stats, setup = PipelineStats(prometheus), SetupService(config, prometheus)
     api_server.app.extensions[EXTENSION_KEY] = PipelineServices(
-        stats=PipelineStats(prometheus),
+        stats=stats,
         status=StatusService(checks),
-        setup=SetupService(config, prometheus),
+        setup=setup,
+        stations=StationService(stats, setup.folders, setup.clients_up, lambda: history),
     )
     return api_server.app
 
@@ -519,11 +605,12 @@ def create_demo(state: str, seconds: int = 4000) -> Flask:
 def main(argv: list[str] | None = None) -> None:
     """Serve the demo, on the local machine unless told otherwise."""
     parser = argparse.ArgumentParser(description="Run the dashboard with made-up data.")
+    parser.add_argument("--small", action="store_true", help="five stations instead of a facility")
     parser.add_argument("--state", choices=STATES, default="data")
     parser.add_argument("--host", default="127.0.0.1", help="address to listen on, for example to open it on a phone")
     parser.add_argument("--port", type=int, default=api_server.PORT)
     args = parser.parse_args(argv)
-    app = create_demo(args.state, seconds=24 * 3600)
+    app = create_demo(args.state, seconds=24 * 3600, stations=FEW if args.small else FACILITY.stations)
     if COMING_KEY in app.extensions:
         threading.Thread(target=_keep_going, args=(app.extensions[COMING_KEY],), daemon=True).start()
     print(f"The demo: http://{args.host}:{args.port}", flush=True)  # noqa: T201

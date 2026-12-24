@@ -339,10 +339,25 @@ only. The pipeline submits the job `tapline-metric-aggregation` when it starts, 
 
 ## Watch it
 
+The overview of the dashboard shows what needs somebody, for any number of folders. Each folder is a station. Folders below
+the same one, such as `input/welding/seam_1` and `input/welding/seam_2`, are one line, and so are those of one device.
+
+| It says | When |
+|---|---|
+| *n of m files failed* | A file failed among the last few of a station. Over once 5 steps of 2 minutes with files had no failure |
+| *No files* | Nothing came for at least 10 minutes and for more than twice the longest pause the station made repeatedly in the last 6 hours |
+| *Cannot be reached* | The last look at a device failed |
+| *Files come faster than they are finished* | More than 5 minutes of work are waiting |
+
+At least three stations that begin within 10 minutes with the same problem are one entry when they are half of a line or half
+of the stations with one processor, or three quarters of all. After 6 hours without a file a station counts as not in use: it
+is dimmed on the overview and no longer a problem. **The counters name the folder since this version**, so stations have no
+figures from before the update.
+
 | Metric | Watch for |
 |---|---|
 | `tapline_pipeline_up` | Missing, or 0 at the pipeline's address |
-| `tapline_tasks_failed_total` | Growth. Labels name the processor and the type of error |
+| `tapline_tasks_failed_total` | Growth. Labels name the folder, the processor and the type of error |
 | `tapline_tasks_created_total` against `tapline_tasks_completed_total` | A growing gap: tasks pile up |
 | `tapline_client_up` | 0: a device cannot be read |
 | `tapline_task_duration_seconds` | Processors that become slow |

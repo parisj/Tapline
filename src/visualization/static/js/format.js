@@ -52,6 +52,12 @@ export const ago = orUnknown((time, now = Date.now()) => {
   return time.slice(0, 10);
 });
 
+/** How long something has lasted, from a time in seconds. */
+export const since = orUnknown((from, now = Date.now() / 1000) => {
+  const minutes = Math.max(1, Math.round((now - from) / 60));
+  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+});
+
 export const clock = (seconds) =>
   new Date(seconds * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 

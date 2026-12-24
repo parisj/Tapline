@@ -1,4 +1,4 @@
-/** The overview, one line per processor: the newest picture, what was measured in it, how that changed, and the files it came from. */
+/** One line per processor: the newest picture, what was measured in it, how that changed, and the files it came from. */
 
 import { activity, ends, filesPerStep, highest } from "./activity.js";
 import { h } from "./dom.js";
@@ -106,7 +106,7 @@ function picture(file, { newest, stored }, params, isLarge) {
   const say = (text) => h("span", { class: "nothing muted" }, text);
   if (!newest || !stored) return say("Loading");
   if (!file) return say(newest.ok && stored.ok && newest.data.complete && stored.data.complete ? "None yet" : "Unknown");
-  const link = fileLink(file, address("overview", { ...params, file: file.task_id }), file.task_id === params.file, preview(file, "newest", isLarge ? "(max-width: 48rem) 100vw, 12rem" : "12rem"));
+  const link = fileLink(file, address("processors", { ...params, file: file.task_id }), file.task_id === params.file, preview(file, "newest", isLarge ? "(max-width: 48rem) 100vw, 12rem" : "12rem"));
   link.setAttribute("aria-label", nameOf(file));
   return link;
 }

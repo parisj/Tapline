@@ -13,8 +13,8 @@ const WHICH = [["", "All"], ["failed", "Failed"]];
 
 export const title = () => "Files";
 
-export const load = ({ processor, state: which, since, until, limit = PAGE }) => ({
-  files: get("files", { processor, state: which, since, until, limit }),
+export const load = ({ processor, station, state: which, since, until, limit = PAGE }) => ({
+  files: get("files", { processor, folder: station, state: which, since, until, limit }),
   names: get("pipeline/names"),
 });
 
@@ -22,14 +22,15 @@ export const load = ({ processor, state: which, since, until, limit = PAGE }) =>
 export const first = ({ files }) => (matchMedia("(min-width: 64rem)").matches ? files?.data?.files[0]?.task_id : undefined);
 
 export function render({ files, names }, params) {
-  const { processor = "", state: which = "", since, until } = params;
+  const { processor = "", station, state: which = "", since, until } = params;
   const to = (changes) => address("files", { ...params, file: null, limit: null, ...changes });
   const options = (names?.data?.names ?? []).map((name) => [name, words(name)]);
   return [
     heading("Files", [
       since && h("a", { class: "chip", href: to({ since: null, until: null }), "aria-label": `${clock(since)} to ${clock(until)}, remove` }, `${clock(since)} to ${clock(until)}`, h("span", { "aria-hidden": "true" }, "×")),
+      station && h("a", { class: "chip", href: to({ station: null }), "aria-label": `${words(station)}, remove` }, words(station), h("span", { "aria-hidden": "true" }, "×")),
       select("processor", "Processor", [["", "All processors"], ...options], processor, (value) => {
-        location.hash = to({ processor: value });
+        location.hash = to({ processor: value, station: null });
       }),
       choice("Which files", WHICH, which, (value) => to({ state: value })),
     ]),

@@ -44,20 +44,20 @@ main { container: page / inline-size; min-width: 0; min-height: 100dvh; }
 .pages { display: grid; }
 .pages + .pages { margin-top: var(--s5); }
 .pages h2 { display: flex; align-items: center; min-height: 2rem; color: var(--muted); font-size: var(--label); letter-spacing: 0; }
-.find { display: flex; align-items: center; min-height: 2.25rem; margin-bottom: var(--s4); padding: 0; border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; }
+.find { display: flex; align-items: center; gap: var(--s3); min-height: 2.25rem; margin-bottom: var(--s4); padding: 0; border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; }
 kbd { margin-left: auto; font: inherit; font-size: var(--label); }
 .pages a { display: flex; align-items: center; gap: var(--s3); min-height: 2.25rem; color: var(--muted); }
 .pages a[hidden] { display: none; }
-.pages svg { flex: none; width: 1.125rem; height: 1.125rem; fill: none; stroke: currentColor; stroke-width: 1.25; }
+:is(.pages, .find) svg { flex: none; width: 1.125rem; height: 1.125rem; fill: none; stroke: currentColor; stroke-width: 1.25; }
 :is(.pages a, .find, .account, .health):hover { color: var(--text); }
 .pages a[aria-current] { color: var(--text); font-weight: 500; }
-/* The processors hang below their page: a line comes out of its name and branches to each of them. */
+/* The processors hang below their page: a line comes out of its icon and branches to each of them. */
 .pages.tree { grid-template-columns: minmax(0, 1fr) auto; }
 .tree .add { padding-left: var(--s4); }
-.sources { grid-column: 1 / 3; display: grid; margin-left: 1.5rem; }
+.sources { grid-column: 1 / 3; display: grid; margin-left: 1.875rem; }
 .sources a { position: relative; justify-content: space-between; }
-.sources a::before { content: ""; position: absolute; top: 0; left: -1.25rem; width: 0.75rem; height: 50%; border: 1px solid var(--edge); border-width: 0 0 1px 1px; }
-.sources a:not(:last-child)::after { content: ""; position: absolute; top: 50%; bottom: 0; left: -1.25rem; border-left: 1px solid var(--edge); }
+.sources a::before { content: ""; position: absolute; top: 0; left: -1.3125rem; width: 0.8125rem; height: 50%; border: 1px solid var(--edge); border-width: 0 0 1px 1px; }
+.sources a:not(:last-child)::after { content: ""; position: absolute; top: 50%; bottom: 0; left: -1.3125rem; border-left: 1px solid var(--edge); }
 .sources a span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .failures { color: var(--danger); font-feature-settings: "tnum"; }
 .dock { display: none; }
@@ -129,7 +129,40 @@ select, .button { height: 2.25rem; padding-inline: var(--s3); border: 1px solid 
 .figures dt { color: var(--muted); font-size: var(--label); }
 .figures dd { font-size: 2rem; font-weight: var(--thin); letter-spacing: -0.035em; line-height: 1.25; }
 
-/* The overview: one line per processor. The picture, what was measured in it, how that changed, and how many files it took. */
+/* The overview. First what needs somebody, then every line with its stations, then the machine that does the work for all. */
+
+.attention { padding: var(--s3) var(--s6) var(--s4); }
+.problem { display: grid; grid-template-columns: minmax(9rem, 16rem) minmax(0, 1fr) auto; align-items: baseline; gap: var(--s1) var(--s5); padding-block: var(--s3); }
+li + li > .problem { border-top: 1px solid var(--line); }
+.problem > span { display: grid; }
+.problem strong { font-size: var(--title); font-weight: 400; letter-spacing: -0.015em; line-height: 1.3; }
+.problem .what-is-wrong > :first-child { font-size: 1.125rem; }
+.problem .muted { font-size: var(--label); }
+.problem .what-is-wrong .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.problem .how-long { font-size: var(--body); white-space: nowrap; }
+a.problem:hover strong { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.2em; }
+.attention details { margin-top: 0; }
+.wrong-here { display: flex; flex-wrap: wrap; gap: 0 var(--s4); padding: var(--s2) var(--s6) 0; font-size: 1.125rem; }
+
+.board { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr)); gap: 1.25rem var(--s6); padding: var(--s5) var(--s6); }
+.line-of-stations { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s3); }
+.line-of-stations p { font-size: var(--label); }
+/* A line is drawn as one: a fine segment for every station. What can be hit is taller than what is seen. */
+.line-of-stations ul { display: flex; flex: 1 0 100%; gap: 0.25rem; }
+.line-of-stations li { flex: 1; min-width: 0; }
+.station { position: relative; display: block; height: 1.5rem; }
+.station::before { content: ""; position: absolute; inset: 0 0 auto; height: 0.1875rem; border-radius: 1px; background: var(--data-soft); }
+.station:hover::before { background: var(--data); }
+.station:is([data-state="idle"], [data-state="unknown"])::before { background: var(--line); }
+.station:is([data-state="failing"], [data-state="silent"], [data-state="unreachable"])::before { background: var(--failed); }
+.has-names .station::before { content: none; }
+.board.has-names { grid-template-columns: minmax(0, 1fr); }
+.has-names .line-of-stations ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr)); gap: 0 var(--s6); }
+.has-names .station { display: flex; justify-content: space-between; gap: var(--s4); height: auto; padding-block: var(--s4); border-top: 1px solid var(--line); font-size: 1.125rem; }
+.board-of-processor .board { padding: 0; }
+.board + .figures { gap: var(--s4) 5rem; padding-top: var(--s5); }
+
+/* The processors, one line each: the picture, what was measured in it, how that changed, and how many files it took. */
 
 .lanes { display: grid; gap: var(--s5); padding: var(--s4) var(--s6) var(--s6); }
 .lanes ul { display: grid; gap: 1.75rem; }
@@ -436,9 +469,20 @@ details .scroll { max-height: 18rem; margin-top: var(--s2); }
   .period { margin: 0 0 0 calc(9rem + var(--s5)); }
 }
 
+@container page (max-width: 44rem) {
+  .problem { grid-template: "where long" auto "what what" auto / minmax(0, 1fr) auto; gap: 0.125rem var(--s4); }
+  .problem .where { grid-area: where; }
+  .problem .what-is-wrong { grid-area: what; }
+  .problem .how-long { grid-area: long; }
+  .problem .what-is-wrong > :first-child { font-size: var(--body); }
+}
+
 @container page (max-width: 34rem) {
   .figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr)); gap: var(--s3); }
   .figures dt { white-space: nowrap; }
+  .board + .figures { gap: var(--s4); }
+  .board + .figures dt { white-space: normal; }
+  .board + .figures > div { align-content: end; display: grid; }
   .figures dd { font-size: 1.5rem; }
   .readout { gap: var(--s2) 1.5rem; }
 
@@ -490,11 +534,14 @@ details .scroll { max-height: 18rem; margin-top: var(--s2); }
   main { min-height: 0; }
 
   /* The main pages are at the bottom, in reach of a thumb. Everything else is in the menu, which covers the page. */
-  .dock { position: fixed; inset: auto 0 0; z-index: 3; display: flex; justify-content: space-between; height: calc(3.5rem + env(safe-area-inset-bottom)); padding: 0 calc(var(--s4) - var(--s2)) env(safe-area-inset-bottom); background: var(--surface); box-shadow: 0 -1.25rem 1.25rem -0.5rem var(--surface); }
+  .dock { position: fixed; inset: auto 0 0; z-index: 3; display: flex; justify-content: space-between; height: calc(3.5rem + env(safe-area-inset-bottom)); padding: 0 var(--s1) env(safe-area-inset-bottom); background: var(--surface); box-shadow: 0 -1.25rem 1.25rem -0.5rem var(--surface); }
   body:has(.entry) .dock { display: none; }
-  .dock > * { display: grid; align-content: center; padding: 0 var(--s2); border: 0; background: none; color: var(--muted); font: 400 var(--body) / 1 var(--sans); cursor: pointer; }
+  .dock > * { display: grid; flex: 1; align-content: center; justify-items: center; gap: 0.3125rem; padding: 0; border: 0; background: none; color: var(--muted); font: 400 0.75rem / 1 var(--sans); cursor: pointer; }
+  .dock svg { width: 1.375rem; height: 1.375rem; fill: none; stroke: currentColor; stroke-width: 1.25; }
   .dock :is([aria-current], [aria-expanded="true"]) { color: var(--text); font-weight: 500; }
+  .dock :is([aria-current], [aria-expanded="true"]) svg { stroke-width: 1.6; }
   body:has(#menu[aria-expanded="true"]) .dock [aria-current] { color: var(--muted); font-weight: 400; }
+  body:has(#menu[aria-expanded="true"]) .dock [aria-current] svg { stroke-width: 1.25; }
   .side { display: none; }
   body:has(#menu[aria-expanded="true"]) { overflow: hidden; }
   body:has(#menu[aria-expanded="true"]) .side { position: fixed; inset: 0 0 calc(3.5rem + env(safe-area-inset-bottom)); z-index: 3; display: flex; height: auto; border: 0; }
@@ -529,6 +576,10 @@ details .scroll { max-height: 18rem; margin-top: var(--s2); }
   .search { width: 100%; max-width: none; max-height: 70dvh; margin: 0; border-width: 0 0 1px; border-radius: 0; }
   .part { padding: var(--s5) var(--s4); }
   .block, .empty, .notice, .more, .figures, .panels { padding-inline: var(--s4); }
+  .attention { padding: 0 var(--s4) var(--s3); }
+  .board { gap: var(--s2); padding: var(--s4); }
+  .station { height: 2rem; }
+  .wrong-here { padding-inline: var(--s4); }
   .lanes { padding: 0 var(--s4) var(--s5); }
   .lane.is-first .latest { margin-inline: calc(-1 * var(--s4)); }
   .block { padding-block: var(--s4); }
@@ -566,10 +617,4 @@ details .scroll { max-height: 18rem; margin-top: var(--s2); }
 /* On a wide screen forms and lists of facts keep a width at which a line can be followed. */
 @media (min-width: 90rem) {
   main:not(:has(.panels, .files, .lanes)) :is(.head-row, .notice, .block), .part { max-width: 84rem; }
-}
-
-/* The five words at the bottom of the narrowest phones */
-@media (max-width: 23rem) {
-  .dock { padding-inline: var(--s2); }
-  .dock > * { padding-inline: var(--s1); font-size: 0.875rem; }
 }

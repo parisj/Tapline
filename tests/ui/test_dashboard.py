@@ -35,7 +35,11 @@ PAGES = [
 def test_unreachable_services_show_unknown_figures(open_page) -> None:
     page = open_page("#/overview", state="down")
 
-    expect(page.locator("h1")).to_have_text("Overview")  # not "Nothing failed"
+    expect(page.locator("h1")).to_have_text("3 problems")
+    expect(page.locator(".problem strong")).to_have_text(["Kafka", "Storage", "Prometheus"])
+    expect(page.locator(".station .muted")).to_have_text(["Unknown"] * 5)
+    expect(page.locator(".figures")).to_have_count(0)
+    page = open_page("#/processors", state="down")
     expect(page.locator(".lane .reading")).to_have_text([UNKNOWN] * 5)
     expect(page.locator(".lanes .amounts strong")).to_have_text([UNKNOWN] * 5)
     expect(page.locator(".lanes .activity")).to_have_count(0)
@@ -45,7 +49,7 @@ def test_unreachable_services_show_unknown_figures(open_page) -> None:
 
 
 def test_no_page_shows_a_figure_it_cannot_know(open_page) -> None:
-    numbers = open_page("#/processors", state="down").locator("td.num").all_inner_texts()
+    numbers = open_page("#/processors", state="down").locator(".amounts strong").all_inner_texts()
     assert numbers
     assert set(numbers) == {UNKNOWN}
     expect(open_page("#/metrics", state="down").locator(".notice")).to_contain_text("storage does not answer")
@@ -96,7 +100,7 @@ def test_the_course_of_a_metric_can_be_read_with_the_keyboard(open_page) -> None
 
 
 def test_a_lane_leads_from_the_folder_to_the_processor_and_what_it_did(open_page) -> None:
-    page = open_page("#/overview")
+    page = open_page("#/processors")
     lines = page.locator(".lane")
     expect(lines).to_have_count(5)
     line = lines.filter(has_text="Edge detection")
@@ -121,7 +125,7 @@ def test_a_lane_leads_from_the_folder_to_the_processor_and_what_it_did(open_page
 
 
 def test_the_course_is_read_where_the_value_stands(open_page) -> None:
-    page = open_page("#/overview")
+    page = open_page("#/processors")
     line = page.locator(".lane").filter(has_text="Edge detection")
     reading, course = line.locator(".reading"), line.locator(".trend")
     expect(course).to_be_visible()
@@ -136,7 +140,7 @@ def test_the_course_is_read_where_the_value_stands(open_page) -> None:
 
 
 def test_a_point_of_the_course_leads_to_its_files(open_page) -> None:
-    page = open_page("#/overview")
+    page = open_page("#/processors")
     course = page.locator(".lane").filter(has_text="Edge detection").locator(".trend")
     expect(course).to_be_visible()
     course.click(position={"x": course.bounding_box()["width"] * 0.8, "y": 20})
@@ -147,7 +151,7 @@ def test_a_point_of_the_course_leads_to_its_files(open_page) -> None:
 
 
 def test_bars_share_one_scale(open_page) -> None:
-    page = open_page("#/overview")
+    page = open_page("#/processors")
     top = int(re.search(r"highest (\d+)", page.locator(".lanes > .period").inner_text())[1])
 
     heights = page.locator(".lane").evaluate_all(
@@ -161,7 +165,7 @@ def test_bars_share_one_scale(open_page) -> None:
 
 
 def test_latest_result_is_shown_as_a_picture(open_page) -> None:
-    page = open_page("#/overview")
+    page = open_page("#/processors")
     first = page.locator(".latest img").first
 
     expect(first).to_have_js_property("complete", value=True)
@@ -179,7 +183,7 @@ def test_a_processor_that_worked_long_ago_still_has_its_result(open_page) -> Non
     def keep_one_processor(body: dict) -> None:
         body["files"] = [file for file in body["files"] if file["processor_name"] == "blob_detection"]
 
-    page = open_page("#/overview", prepare=lambda page: answer_with(page, "**/api/files/latest*", keep_one_processor))
+    page = open_page("#/processors", prepare=lambda page: answer_with(page, "**/api/files/latest*", keep_one_processor))
 
     expect(page.locator(".latest a")).to_have_count(5)
 
@@ -189,14 +193,14 @@ def test_a_missing_result_is_unknown_when_not_everything_was_read(open_page) -> 
         answer_with(page, "**/api/files/latest*", lambda body: body.update(files=body["files"][:1], complete=False))
         answer_with(page, "**/api/tasks/latest*", lambda body: body.update(tasks=[]))
 
-    page = open_page("#/overview", prepare=prepare)
+    page = open_page("#/processors", prepare=prepare)
 
     expect(page.locator(".latest").get_by_text("Unknown")).to_have_count(4)
 
 
 @pytest.mark.parametrize("key", ["PageDown", "Space", "ArrowDown", "End"])
 def test_a_page_can_be_scrolled_with_the_keyboard_right_away(open_page, key: str) -> None:
-    page = open_page("#/overview")
+    page = open_page("#/processors")
     page.set_viewport_size({"width": 1280, "height": 500})
 
     page.keyboard.press(key)
@@ -234,7 +238,7 @@ def test_a_focused_link_is_never_hidden_by_the_head(open_page) -> None:
 
 
 def test_the_bars_have_a_scale_on_a_phone(open_page) -> None:
-    page = open_page("#/overview", width=390)
+    page = open_page("#/processors", width=390)
 
     expect(page.locator(".lane.is-first .period")).to_have_text(
         re.compile(r"^\d\d:\d\d\s*Files per minute, highest \d+")
@@ -247,7 +251,7 @@ def test_failures_nobody_could_count_are_not_shown_as_none(open_page) -> None:
         for point in body["series"]:
             point["failed"] = None
 
-    page = open_page("#/overview", prepare=lambda page: answer_with(page, "**/api/overview?*", forget))
+    page = open_page("#/processors", prepare=lambda page: answer_with(page, "**/api/overview?*", forget))
 
     assert "failures unknown" in page.locator(".activity title").first.text_content()
 
@@ -424,7 +428,7 @@ def test_refresh_keeps_the_place_of_the_reader(open_page) -> None:
 
 def test_pictures_do_not_blink_when_the_page_is_drawn_again(open_page) -> None:
     clock = Clock()
-    page = open_page("#/overview", prepare=clock.install)
+    page = open_page("#/processors", prepare=clock.install)
     page.evaluate("document.querySelectorAll('.latest img').forEach((image) => (image.dataset.old = 'yes'))")
     page.evaluate("document.querySelector('.lanes').dataset.old = 'yes'")
     time.sleep(1.1)  # The series starts at the current second, so the next answer differs.
@@ -497,12 +501,11 @@ def test_the_line_breaks_where_nothing_was_recorded(open_page) -> None:
             for values in body["streams"].values():
                 values[step] = None
 
-    page = open_page("#/overview", prepare=lambda page: answer_with(page, "**/api/overview?*", forget))
+    page = open_page("#/processors", prepare=lambda page: answer_with(page, "**/api/overview?*", forget))
 
     # A lane has no baseline where nothing was recorded.
     expect(page.locator(".lane").first.locator(".base")).to_have_count(60 - 10)
     expect(page.get_by_text("Some figures could not be read")).to_be_visible()
-    expect(page.locator("h1")).to_have_text("Overview")  # whether something failed is not known
 
 
 def test_long_names_wrap_on_a_phone(open_page) -> None:
@@ -552,9 +555,8 @@ def test_a_service_that_hangs_does_not_hold_up_the_rest(open_page) -> None:
     page = open_page("#/system")
     page.route("**/api/files/latest*", lambda _route: None)  # never answered
 
-    page.locator(".pages a").first.click()
+    page.locator(".tree > a").first.click()
 
-    expect(page.locator("h1")).to_have_text(re.compile(r"\d"))
     expect(page.locator(".lane .reading strong").first).to_have_text(re.compile(r"\d"))
     expect(page.locator(".lane .latest")).to_have_text(["Loading"] * 5)
 
@@ -599,7 +601,7 @@ COLOURS_OF_DATA = """() => [...new Set([...document.querySelectorAll(".activity 
 
 
 def test_data_has_one_colour_and_failures_another(open_page) -> None:
-    assert len(open_page("#/overview").evaluate(COLOURS_OF_DATA)) == 2
+    assert len(open_page("#/processors").evaluate(COLOURS_OF_DATA)) == 2
     assert len(open_page(BLOB).evaluate(COLOURS_OF_DATA)) == 1  # it had no failures
 
 

@@ -145,15 +145,18 @@ class TestCounterIncrement:
     def test_multi_label_counter(self) -> None:
         before = _counter_value(
             TASKS_FAILED,
+            directory_key="unit-dir",
             processor_name="unit-proc",
             error_type="TimeoutError",
         )
         TASKS_FAILED.labels(
+            directory_key="unit-dir",
             processor_name="unit-proc",
             error_type="TimeoutError",
         ).inc()
         after = _counter_value(
             TASKS_FAILED,
+            directory_key="unit-dir",
             processor_name="unit-proc",
             error_type="TimeoutError",
         )

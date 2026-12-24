@@ -69,6 +69,7 @@ class FileHistory:
         self,
         *,
         processor: str | None = None,
+        folder: str | None = None,
         state: str | None = None,
         text: str = "",
         since: float | None = None,
@@ -83,6 +84,8 @@ class FileHistory:
         found = []
         for file in files:
             if processor and file["processor_name"] != processor:
+                continue
+            if folder and file["folder"] != folder:
                 continue
             if state and file["state"] != state:
                 continue

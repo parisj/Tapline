@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { UNKNOWN, ago, axis, bytes, count, duration, number, percent, worked, words } from "../../src/visualization/static/js/format.js";
+import { UNKNOWN, ago, axis, bytes, count, duration, number, percent, worked, since, words } from "../../src/visualization/static/js/format.js";
 
 test("a missing value is a dash and never zero", () => {
   for (const format of [ago, bytes, count, duration, number, percent]) {
@@ -76,4 +76,10 @@ test("names from the code are written as they are read", () => {
   assert.equal(words("blob_count"), "Blob count");
   assert.equal(words("ok"), "Ok");
   assert.equal(words("_"), "_");
+});
+
+test("how long something lasts is said in minutes and hours", () => {
+  assert.equal(since(1000, 1010), "1 min");
+  assert.equal(since(1000, 1000 + 52 * 60), "52 min");
+  assert.equal(since(1000, 1000 + 125 * 60), "2 h 5 min");
 });

@@ -251,7 +251,7 @@ function refresh() {
   inspector.refresh();
 }
 
-/** The processors in the navigation, in the configured order, with what failed in the last hour. */
+/** The processors in the navigation, in the configured order, with how many of their stations need somebody now. */
 async function loadProcessors() {
   const { ok, data } = await get("pipeline/names");
   if (!ok) return;
@@ -262,11 +262,11 @@ async function loadProcessors() {
     );
     markPlace();
   }
-  const known = (await get("pipeline/processors", { range: "1h" })).data?.processors ?? [];
+  const { stations = [] } = (await get("stations", { range: "1h" })).data ?? {};
   for (const item of sources.children) {
-    const failed = known.find(({ name }) => name === item.title)?.failed;
-    item.lastChild.textContent = failed > 0 ? count(failed) : "";
-    item.lastChild.title = failed > 0 ? `${plural(failed, "file")} failed in the last hour` : "";
+    const wrong = stations.filter(({ processor, state }) => processor === item.title && ["failing", "silent", "unreachable"].includes(state)).length;
+    item.lastChild.textContent = wrong ? count(wrong) : "";
+    item.lastChild.title = wrong ? `${plural(wrong, "station")} with a problem` : "";
   }
 }
 
