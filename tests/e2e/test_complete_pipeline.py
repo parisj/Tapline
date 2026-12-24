@@ -311,10 +311,6 @@ class TestAuditTrailIntegrity:
                 assert event.content_hash is not None
                 assert len(event.content_hash) == 64
 
-            # Events from same source should form a chain
-            # (Each event's prev_hash should reference the previous event's content_hash)
-            # Note: The exact chain structure depends on source_id partitioning
-
         finally:
             consumer.close()
 

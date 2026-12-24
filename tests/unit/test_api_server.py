@@ -9,11 +9,13 @@ from unittest.mock import MagicMock, patch
 import pytest
 from urllib3.exceptions import HTTPError
 
+from src.audit.check import LogCheck
 from src.domain.evaluation import mask_to_kind_names
 from src.visualization import api_server
 from src.visualization.api_server import app
 from src.visualization.constants import ALLOWED_BUCKETS, MAX_TIME_RANGE_MINUTES
 from src.visualization.reading import SIGN_IN_KEY
+from tools.demo import DemoStorage
 
 
 @pytest.fixture
@@ -464,16 +466,14 @@ class TestGetArtifactEndpoint:
 
 
 class TestAuditEndpoints:
-    @patch("src.visualization.routes.audit._storage", None)
+    @patch("src.visualization.routes.audit._check", None)
     def test_audit_verify_not_initialized(self, client) -> None:
         response = client.get("/api/audit/verify")
 
         assert response.status_code == 503
 
-    @patch("src.visualization.routes.audit._storage")
-    def test_audit_verify_no_events(self, mock_storage, client) -> None:
-        mock_storage.list_objects.return_value = []
-
+    @patch("src.visualization.routes.audit._check", LogCheck(DemoStorage(reachable=True)))
+    def test_audit_verify_no_events(self, client) -> None:
         response = client.get("/api/audit/verify")
 
         assert response.status_code == 200

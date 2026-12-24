@@ -15,7 +15,7 @@ from src.visualization.services import ArtifactComputer
 from src.visualization.viewers import get_default_viewer_registry
 from tools.demo import DemoStorage
 
-NAMES = {name: f"prod-{name}" for name in ("artifacts", "inputs", "aggregates", "metric-values")}
+NAMES = {name: f"prod-{name}" for name in ("artifacts", "inputs", "aggregates", "metric-values", "audit")}
 METRIC = {"processor_name": "p", "processor_version": "1", "metric_name": "m", "values": [1, 2]}
 
 

@@ -375,7 +375,7 @@ class TestEventHashChain:
         kafka_config,
     ) -> None:
         """Test that events have content hashes for integrity verification."""
-        from src.domain.events import compute_content_hash
+        from src.domain.events import compute_event_hash
         from src.streaming.consumer import EventConsumer
         from src.streaming.producer import EventProducer
 
@@ -413,8 +413,8 @@ class TestEventHashChain:
             assert received_event.content_hash is not None
             assert len(received_event.content_hash) == 64  # SHA-256 hex
 
-            # Verify hash is deterministic by recomputing from payload
-            recomputed = compute_content_hash(received_event.payload)
+            # Verify hash is deterministic by recomputing from all fields
+            recomputed = compute_event_hash(received_event.to_dict())
             assert recomputed == received_event.content_hash
 
         finally:

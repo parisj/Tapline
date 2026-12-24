@@ -44,6 +44,8 @@ class MinioConfig:
     connect_timeout: float
     read_timeout: float
 
+    bucket_audit: str = "audit"
+
 
 def load_minio_config(path: Path) -> MinioConfig:
     """Load MinIO configuration from TOML file."""
@@ -77,6 +79,7 @@ def load_minio_config(path: Path) -> MinioConfig:
         bucket_inputs=buckets.get("inputs", "inputs"),
         bucket_aggregates=buckets.get("aggregates", "aggregates"),
         bucket_metric_values=buckets.get("metric_values", "metric-values"),
+        bucket_audit=buckets.get("audit", "audit"),
         # Storage
         path_prefix_length=storage.get("path_prefix_length", 4),
         max_object_size=storage.get("max_object_size", 104857600),

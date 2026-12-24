@@ -6,7 +6,7 @@ import hashlib
 import io
 import time
 from collections.abc import Iterator
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import urllib3
@@ -20,6 +20,11 @@ if TYPE_CHECKING:
     from src.storage.config import MinioConfig
 
 logger = get_logger(__name__)
+
+
+class ConflictError(Exception):
+    """The object is not the version that was to be replaced."""
+
 
 # S3 answers that say "try again", from AWS S3 and MinIO. Every other code, such as AccessDenied, stays the same
 # until somebody changes the setup, so repeating the request only delays the failure.
@@ -104,6 +109,7 @@ class MinioStorageService:
             read_timeout=config.read_timeout,
         )
 
+        self._http_client = http_client
         self._client = Minio(
             endpoint=config.endpoint,
             access_key=config.access_key,
@@ -128,6 +134,7 @@ class MinioStorageService:
             self._config.bucket_inputs,
             self._config.bucket_aggregates,
             self._config.bucket_metric_values,
+            self._config.bucket_audit,
         ]
         for bucket in buckets:
             if not self._client.bucket_exists(bucket):
@@ -277,10 +284,19 @@ class MinioStorageService:
             FileNotFoundError: If object doesn't exist
 
         """
+        return self.retrieve_with_etag(bucket, key)[0]
+
+    def retrieve_with_etag(self, bucket: str, key: str) -> tuple[bytes, str]:
+        """Retrieve data and the version of the object, for `store_if_unchanged`.
+
+        Raises:
+            FileNotFoundError: If object doesn't exist
+
+        """
         try:
             response = self._client.get_object(bucket, key)
             try:
-                return response.read()
+                return response.read(), response.headers.get("ETag", "").strip('"')
             finally:
                 response.close()
                 response.release_conn()
@@ -508,6 +524,58 @@ class MinioStorageService:
         )
         logger.debug("Stored object with key: %s/%s", bucket, key)
 
+    def retrieve_piece(self, bucket: str, key: str, offset: int, length: int) -> tuple[bytes, str]:
+        """Retrieve a part of an object and the version it belongs to, so that a large one is never held in memory.
+
+        Raises:
+            FileNotFoundError: If object doesn't exist
+
+        """
+        try:
+            response = self._client.get_object(bucket, key, offset=offset, length=length)
+            try:
+                return response.read(), response.headers.get("ETag", "").strip('"')
+            finally:
+                response.close()
+                response.release_conn()
+        except S3Error as e:
+            if e.code == "NoSuchKey":
+                msg = f"Object not found: {bucket}/{key}"
+                raise FileNotFoundError(msg) from e
+            raise
+
+    def store_if_unchanged(self, data: bytes, bucket: str, key: str, *, etag: str | None) -> str:
+        """Store JSON in place of the given version of an object, or as a new object when the version is None.
+
+        The storage compares and writes in one step, so of two writers only one succeeds. MinIO and AWS S3 can do this.
+        minio-py cannot ask for it, so the request is made with a signed address.
+
+        Returns:
+            The new version
+
+        Raises:
+            ConflictError: There is another version. After an interrupted answer it can be the own one, so read again.
+            RuntimeError: The storage did not take it
+
+        """
+        condition = {"If-None-Match": "*"} if etag is None else {"If-Match": f'"{etag}"'}
+        url = self._client.get_presigned_url("PUT", bucket, key, expires=timedelta(minutes=5))
+        try:
+            response = self._http_client.request(
+                "PUT", url, body=data, headers={"Content-Type": "application/json", **condition}
+            )
+        except urllib3.exceptions.HTTPError as error:
+            # Without the original: its text has the signed address, which must not get into a log.
+            msg = f"The storage did not take {bucket}/{key}: {type(error).__name__}"
+            raise RuntimeError(msg) from None
+        if response.status in {404, 409, 412}:  # gone, just being written, or another version
+            msg = f"{bucket}/{key} was changed by someone else"
+            raise ConflictError(msg)
+        if response.status != 200:
+            msg = f"The storage did not take {bucket}/{key}: status {response.status}"
+            raise RuntimeError(msg)
+        return response.headers.get("ETag", "").strip('"')
+
     @property
     def buckets(self) -> dict[str, str]:
         """Get configured bucket names."""
@@ -516,4 +584,5 @@ class MinioStorageService:
             "inputs": self._config.bucket_inputs,
             "aggregates": self._config.bucket_aggregates,
             "metric-values": self._config.bucket_metric_values,
+            "audit": self._config.bucket_audit,
         }

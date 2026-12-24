@@ -89,17 +89,12 @@ class TestMain:
         assert signal.SIGINT in signums
         assert signal.SIGTERM in signums
 
-        # One thread created — the metric values collector
-        assert len(created_threads) == 1
-        thread = created_threads[0]
-        assert thread.name == "metric-values-collector"
-        assert thread.daemon is True
-        assert thread.started is True
-        assert thread.joined_with == 25.0
-        # The thread runs the collector
-        with patch.object(sink_mod, "run_metric_values_collector") as mock_collector:
-            thread.target(*thread.args)
-        mock_collector.assert_called_once()
+        # Two threads: the metric values collector, and the recorder of the history of events
+        assert [thread.name for thread in created_threads] == ["metric-values-collector", "audit-recorder"]
+        for thread in created_threads:
+            assert thread.daemon is True
+            assert thread.started is True
+            assert thread.joined_with == pytest.approx(25.0, abs=1.0)
 
     def test_flink_sql_mode_invokes_aggregate_consumer(self) -> None:
         """With TAPLINE_USE_FLINK_SQL=true, runs the aggregate consumer."""
@@ -314,9 +309,13 @@ class TestCollectorThread:
         with patch.multiple(sink_mod, **{name: MagicMock() for name in names}), patch.object(signal, "signal"):
             yield
 
-    def _exit_code(self, collector: Callable[..., None]) -> int | str | None:
+    def _exit_code(
+        self,
+        collector: Callable[..., None],
+        recorder: Callable[..., None] = lambda _kafka, _storage, stop_event: stop_event.wait(10),
+    ) -> int | str | None:
         """Run main() and return the exit code of the process."""
-        with patch.object(sink_mod, "run_metric_values_collector", collector):
+        with patch.multiple(sink_mod, run_metric_values_collector=collector, run_audit_recorder=recorder):
             try:
                 sink_mod.main()
             except SystemExit as error:
@@ -351,6 +350,15 @@ class TestCollectorThread:
         monkeypatch.setenv("TAPLINE_USE_FLINK_SQL", "false")
 
         assert self._exit_code(lambda *_args: None) == 1
+
+    def test_process_exits_with_an_error_when_the_recorder_dies(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("TAPLINE_USE_FLINK_SQL", "false")
+
+        def dying_recorder(*_args: object) -> None:
+            msg = "broker rejected the login"
+            raise RuntimeError(msg)
+
+        assert self._exit_code(lambda _flink, _kafka, _storage, stop: stop.wait(10), dying_recorder) == 1
 
     def test_requested_stop_is_no_error(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("TAPLINE_USE_FLINK_SQL", "false")

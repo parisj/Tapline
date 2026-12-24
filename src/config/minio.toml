@@ -25,6 +25,10 @@ aggregates = "aggregates"
 # Raw metric values for analysis computation (histograms, ellipses, etc.)
 metric_values = "metric-values"
 
+# History of the task and result events, as a chain. Let no lifecycle rule delete objects in it: a history that lost
+# its beginning looks like one that somebody changed
+audit = "audit"
+
 [storage]
 # Content-addressed path format: bucket/ab/cd/{full_hash}
 # Uses first 4 chars of hash for directory sharding

@@ -19,6 +19,8 @@ from minio import Minio
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from src.access.store import default_path
+from src.audit.check import LogCheck
+from src.audit.files import FileCheck
 from src.config.base import get_section, load_toml
 from src.config.loader import load_runtime_config
 from src.dispatch.routes import load_routes_toml
@@ -34,6 +36,7 @@ from src.visualization.routes import (
     access_bp,
     artifacts_bp,
     audit_bp,
+    integrity_bp,
     mcp_bp,
     metrics_bp,
     pipeline_bp,
@@ -41,6 +44,7 @@ from src.visualization.routes import (
 from src.visualization.routes.access import ACCESS_KEY, open_access, refuse_strangers
 from src.visualization.routes.artifacts import init_blueprint as init_artifacts_bp
 from src.visualization.routes.audit import init_blueprint as init_audit_bp
+from src.visualization.routes.integrity import INTEGRITY_KEY, IntegrityServices
 from src.visualization.routes.metrics import init_blueprint as init_metrics_bp
 from src.visualization.routes.pipeline import EXTENSION_KEY, PipelineServices
 from src.visualization.server import serve
@@ -78,7 +82,7 @@ app.json = DashboardJson(app)
 register_middleware(app)
 app.before_request(refuse_strangers)
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024  # Requests change a few settings. Nothing is uploaded.
-for blueprint in (access_bp, mcp_bp, metrics_bp, artifacts_bp, audit_bp, pipeline_bp):
+for blueprint in (access_bp, mcp_bp, metrics_bp, artifacts_bp, audit_bp, integrity_bp, pipeline_bp):
     app.register_blueprint(blueprint)
 
 
@@ -151,7 +155,9 @@ def connect_storage(
     discovery = DiscoveryService(runtime, routes, storage)
     init_metrics_bp(storage, discovery, ArtifactComputer())
     init_artifacts_bp(storage, discovery, get_default_viewer_registry())
-    init_audit_bp(storage, prometheus)
+    checks = IntegrityServices(LogCheck(storage), FileCheck(storage))
+    init_audit_bp(storage, prometheus, checks.events)
+    app.extensions[INTEGRITY_KEY] = checks
     logger.info("Dashboard connected to the storage at %s", minio.endpoint)
 
 

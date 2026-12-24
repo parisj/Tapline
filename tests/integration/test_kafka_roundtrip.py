@@ -58,9 +58,8 @@ class TestKafkaRoundtripIntegration:
             duration_ms=150.5,
         )
 
-        # Verify chain linkage
-        assert started.prev_hash == created.content_hash
-        assert completed.prev_hash == started.content_hash
+        # Each has a hash of its own. The chain is made where they are stored, see test_audit_log.py.
+        assert len({created.content_hash, started.content_hash, completed.content_hash}) == 3
 
         kafka_producer.flush(timeout=5.0)
 

@@ -125,7 +125,7 @@ who can sign in can create access keys under *Account*.
 
 | Tool | Role |
 |---|---|
-| `get_overview`, `get_processor`, `processor_guide`, `get_log` | `viewer` |
+| `get_overview`, `get_processor`, `processor_guide`, `get_log`, `check_integrity` | `viewer` |
 | `evaluate_processor`, `change_settings` | `editor` |
 | `watch_folder`, `stop_watching`, `add_client`, `check_client`, `read_processor_code` | `developer` |
 | `create_processor`, `change_processor_code`, and `evaluate_processor` with new code | `developer`, and `DASHBOARD_ALLOW_CODE` |
@@ -154,11 +154,27 @@ and logged as "hidden".
 A change and its entry are stored together, and a change that cannot be logged is taken back. If the machine stops in
 just that moment, the change is logged at the next start as one made in the files. The database refuses to change or
 delete entries. This protects against mistakes and against users of the dashboard, not against someone with access to
-the file.
+the file. Each entry also has a hash over its content and the entry before, so a change made in the file by hand is
+noticed. Whoever can write the file can compute all hashes anew, though. To notice that too, note the hash of the newest
+entry at another place from time to time. Entries from before this was introduced are not covered, and are counted.
 
 Users, sessions, the log, the key for other devices and what was copied from them are in the directory `data`, readable
 by its owner only. **Back up the whole directory**; the newest entries can be in the file next to `dashboard.db`.
 `TAPLINE_DATA_DIR` puts it elsewhere, on a local disk. Entries are never removed.
+
+## The history of events
+
+The collector stores a copy of all task and result events in the bucket `audit`, and the page *System* says whether they
+are complete and unchanged. [Architecture](architecture.md#events) explains what this can show and what it cannot.
+
+- **Let no lifecycle rule delete objects in this bucket.** A history without its beginning looks like one that was changed.
+- While the storage is away, events wait in Kafka for as long as Kafka keeps them, by default 7 days. Events that Kafka
+  deletes before they are stored are counted as missing, and the history stays *incomplete*.
+- When the end of the log was changed, the recorder goes on behind it with an entry that says so. The history then stays
+  *changed or damaged*, also when it is put back later.
+- To begin a new history, stop the pipeline, move the content of the bucket away, and restart pipeline and dashboard. The
+  events Kafka still has are stored again.
+- Tapline creates the bucket when its key may. Otherwise create it before you start this version.
 
 ## Settings
 

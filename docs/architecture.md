@@ -7,7 +7,7 @@ Kafka and MinIO, never directly, so each can stop and start without the others.
 |---|---|---|
 | Pipeline | `src.app.main` | Watches the directories and runs the processors |
 | Aggregation | `src.app.flink_aggregation` | Sums up measurements per metric and minute |
-| Collector | `src.app.aggregate_sink` | Stores the raw values of the measurements |
+| Collector | `src.app.aggregate_sink` | Stores the raw values of the measurements, and the history of events |
 | Dashboard | `src.visualization.api_server` | Shows what MinIO and Prometheus hold |
 
 `pixi run pipeline` starts the first three through a runner (`src.app.pipeline_runner`). The dashboard is started on
@@ -41,8 +41,29 @@ Every event has an id, a type, a source, a time and a payload (`src/domain/event
 | `tapline.aggregates` | `AGGREGATE_COMPUTED` |
 | `tapline.audit` | A copy of the task and result events, linked by hashes |
 
-Events of one source are linked: each carries the hash of the one before. This helps to find gaps and accidental
-changes. It is not proof against tampering, because the hash covers the payload only and nothing signs it.
+Every event has a hash over all its fields. The **recorder** (`src/app/audit_recorder.py`, a part of the collector)
+reads `tapline.audit` and stores the events as one chain for all sources: each entry has a hash over its content and
+over the hash of the entry before.
+
+The chain is made where events are stored, not where they are published. Several threads and processes publish at the
+same time, and none can know which event comes before its own. Kafka puts the events into one order, in partition 0, and
+the recorder follows it. So a producer that is killed leaves no gap, and needs to know nothing after its next start. The
+recorder keeps its position in Kafka inside of the log and goes on behind the last stored event. If two recorders run,
+the storage refuses the write of the one that is behind, and that one reads the end again.
+
+| What is done to the stored log | Noticed by |
+|---|---|
+| A field is changed, an event is removed, added or moved | The hashes |
+| The first event is removed | The chain starts with entry 1 |
+| The last event is removed | `head.json` has number and hash of the newest entry |
+| Events were deleted in Kafka before they were stored | An entry in the log that says how many |
+
+**Against whom this protects.** Against accidents, faults, and someone who changes single events. Not against someone who
+may write everything in the storage: without signatures they can compute all hashes anew. The number and the hash of the
+newest entry are shown for that reason. Noted at another place, they show later whether the log is still the same one.
+
+The hash of events from version 0.1.0 covers the payload only. They are stored as they are and counted separately. What
+is done to them after they were stored is noticed like everything else.
 
 ## Storage
 
@@ -51,6 +72,7 @@ changes. It is not proof against tampering, because the hash covers the payload 
 | `artifacts` | Files the processors returned | SHA-256 of the content, as `ab/cd/<hash>` |
 | `aggregates` | One JSON summary per metric and minute, with its values | SHA-256 of the content |
 | `metric-values` | Raw values per metric and minute | SHA-256 of processor, metric, window and first message |
+| `audit` | The history of events, up to 500 in an object | `parts/<number of the first>.json`, and `head.json` |
 
 The same content is stored once. A file that two tasks produced identically belongs to the task that came first.
 
@@ -102,6 +124,7 @@ the page. The page loads nothing from other servers and allows no inline script.
 | `GET /api/metrics?time_range=60` | Metrics with their summary, for the last minutes |
 | `GET /api/metrics/<name>/data` | Values, distribution and statistics of one metric |
 | `GET /api/buckets`, `GET /api/audit/verify` | Size of the storage, check of the event history |
+| `GET /api/integrity` | Whether events, files and the log of changes still fit their hashes |
 | `GET`, `POST`, `DELETE /api/session` | Who is signed in, and whether looking needs it; sign in; sign out |
 | `POST /api/session/password` | Change the own password |
 | `POST /api/settings` | Change settings (`editor`) |
@@ -127,6 +150,12 @@ tokens as SHA-256. The session is a cookie no script can read and other websites
 something also needs a header only the own page can set. The role is read from the database for every request. A
 settings file is written aside and put in place at once, inside the transaction that adds the entry to the log
 (`src/setup/edit.py`).
+
+The checks behind `/api/integrity` work for a few seconds per request and remember what they have seen, so a large storage
+takes several requests. Until then the answer is `checking`, never `valid`. Something that was checked is read again when
+the storage reports another version of it, or after a day. Files are named after the hash of their content, so each is
+read and compared with its name (`src/audit/files.py`). Entries of the log of changes form a chain in the database
+(`src/access/journal.py`), and all are computed again each time.
 
 The interface for Claude (`src/visualization/routes/mcp.py`) keeps no state between requests and uses the same functions
 as the dashboard, so the same checks and the same log apply. `src/setup/trial.py` runs processors in a process of their
