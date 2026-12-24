@@ -13,10 +13,12 @@
 -- in tumbling time windows, and writes results to the aggregates topic.
 -- LIMITATION: Only handles numeric values; raw values are not preserved.
 --
--- Submit via Flink SQL Client:
---   docker exec -it flink-jobmanager /opt/flink/bin/sql-client.sh
---   Then paste this SQL
+-- Submit it with: pixi run run-flink-job
+-- The names behind a dollar sign are filled in by src/flink/kafka_options.py from kafka.toml and flink.toml.
 -- ============================================================================
+
+-- The name under which the job is found again, see src/flink/submit.py
+SET 'pipeline.name' = ${job_name};
 
 -- Configure idle timeout for source to advance watermarks when no new events
 SET 'table.exec.source.idle-timeout' = '10s';
@@ -41,8 +43,9 @@ CREATE TABLE metrics_source (
     WATERMARK FOR event_time AS event_time - INTERVAL '10' SECOND
 ) WITH (
     'connector' = 'kafka',
-    'topic' = 'tapline.metrics',
-    'properties.bootstrap.servers' = 'kafka:9093',
+    'topic' = ${metrics_topic},
+    'properties.bootstrap.servers' = ${bootstrap_servers},
+    ${security},
     'properties.group.id' = 'tapline-flink-sql-v2',
     'scan.startup.mode' = 'earliest-offset',
     'format' = 'json',
@@ -64,8 +67,9 @@ CREATE TABLE aggregates_sink (
     metric_max DOUBLE
 ) WITH (
     'connector' = 'kafka',
-    'topic' = 'tapline.aggregates',
-    'properties.bootstrap.servers' = 'kafka:9093',
+    'topic' = ${aggregates_topic},
+    'properties.bootstrap.servers' = ${bootstrap_servers},
+    ${security},
     'format' = 'json'
 );
 
@@ -77,8 +81,8 @@ SELECT
     payload.processor_version AS processor_version,
     payload.metric_name AS metric_name,
     MAX(payload.aggregation_mask) AS aggregation_mask,
-    TUMBLE_START(event_time, INTERVAL '1' MINUTE) AS window_start,
-    TUMBLE_END(event_time, INTERVAL '1' MINUTE) AS window_end,
+    TUMBLE_START(event_time, ${window}) AS window_start,
+    TUMBLE_END(event_time, ${window}) AS window_end,
     COUNT(*) AS metric_count,
     SUM(payload.`value`) AS metric_sum,
     AVG(payload.`value`) AS metric_avg,
@@ -91,4 +95,4 @@ GROUP BY
     payload.processor_name,
     payload.processor_version,
     payload.metric_name,
-    TUMBLE(event_time, INTERVAL '1' MINUTE);
+    TUMBLE(event_time, ${window});

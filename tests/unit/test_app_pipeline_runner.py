@@ -17,6 +17,7 @@ from unittest.mock import MagicMock, call, patch
 import pytest
 
 import src.app.pipeline_runner as runner
+from src.flink.submit import FlinkJobError
 
 
 @pytest.fixture(autouse=True)
@@ -261,10 +262,15 @@ class TestMain:
         ensure_flink_mod.ensure_aggregation_job_running.assert_called_once()
 
     def test_main_flink_sql_mode_falls_back_when_not_running(self) -> None:
-        """If ensure_aggregation_job_running returns False, fall back to Python."""
-        agg_proc = _make_proc(pid=100)
-        sink_proc = _make_proc(pid=200)
+        """Then the aggregate sink must not wait for the job either: it reads the same variable."""
+        modes: list[str] = []
+        waiting = iter([_make_proc(pid=100), _make_proc(pid=200)])
+
         main_proc = _make_proc(pid=300)
+
+        def start(_name: str, _command: list[str]) -> MagicMock:
+            modes.append(runner.os.environ["TAPLINE_USE_FLINK_SQL"])
+            return next(waiting, main_proc)
 
         ensure_flink_mod = MagicMock()
         ensure_flink_mod.ensure_aggregation_job_running.return_value = False
@@ -280,7 +286,7 @@ class TestMain:
             patch.object(
                 runner,
                 "start_process",
-                side_effect=[agg_proc, sink_proc, main_proc],
+                side_effect=start,
             ) as mock_start,
             patch.object(runner.time, "sleep", side_effect=_LoopStopper(main_proc, after_n=2)),
             patch.object(runner, "cleanup_children"),
@@ -290,6 +296,24 @@ class TestMain:
         # Fell back to python-aggregation -> 3 start_process calls
         names = [c.args[0] for c in mock_start.call_args_list]
         assert names == ["python-aggregation", "aggregate-sink", "main-pipeline"]
+        assert modes == ["false", "false", "false"]
+
+    def test_nothing_starts_when_nobody_knows_whether_the_flink_job_runs(self) -> None:
+        with (
+            patch.object(runner, "load_dotenv"),
+            patch.object(runner, "load_observability_config"),
+            patch.object(runner, "configure_logging"),
+            patch.object(runner, "atexit"),
+            patch.object(runner.signal, "signal"),
+            patch.dict(runner.os.environ, {"TAPLINE_USE_FLINK_SQL": "true"}),
+            patch("src.flink.submit.ensure_aggregation_job_running", side_effect=FlinkJobError("cannot be cancelled")),
+            patch.object(runner, "start_process") as start,
+            pytest.raises(SystemExit) as ended,
+        ):
+            runner.main()
+
+        assert ended.value.code == 1
+        start.assert_not_called()
 
     def test_signal_handler_calls_cleanup_and_exits(self) -> None:
         """The locally defined signal_handler calls cleanup_children and sys.exit(0)."""

@@ -164,6 +164,7 @@ Addresses and secrets come from the environment or from `.env`, everything else 
 | `DASHBOARD_BEHIND_PROXY` | `true` when exactly one proxy is in front of the dashboard, so that its headers `X-Forwarded-For` and `X-Forwarded-Proto` are believed |
 | `TAPLINE_DATA_DIR` | Where users, sessions and the log are kept. Default `data` |
 | `PROMETHEUS_URL` | Address of Prometheus, for the dashboard. Default `http://localhost:9091` |
+| `TAPLINE_USE_FLINK_SQL`, `FLINK_REST_URL` | `true` lets Flink aggregate, and where it answers. See [Flink](#flink-experimental) |
 | `LOG_LEVEL`, `LOG_FILE` | How much is logged, and to which file |
 
 | File | Setting | Meaning |
@@ -179,12 +180,29 @@ Addresses and secrets come from the environment or from `.env`, everything else 
 | `minio.toml` | `[connection] secure` | HTTPS to the storage |
 | | `[buckets]` | Names of the buckets |
 | `flink.toml` | `[windows] tumbling_size_sec` | Length of a window |
+| | `[kafka] bootstrap_servers` | Address of Kafka as a Flink cluster sees it |
 | `observability.toml` | `[metrics] port`, `[tracing]`, `[logging]` | Metrics, traces and logs |
 | `dashboard.toml` | `[links]` | Links from the System page to other tools |
 
 These settings can be found in the files and are **not applied yet**: retention and maximum object size in
 `minio.toml`, partitions and schema registry in `kafka.toml`, `queue_maxsize` and `[evaluation]` in `pipeline.toml`,
 and most of `flink.toml` without Flink.
+
+## Flink (experimental)
+
+With `TAPLINE_USE_FLINK_SQL=true` a Flink cluster sums up the measurements instead of the Python aggregation, numbers
+only. The pipeline submits the job `tapline-metric-aggregation` when it starts, through `docker exec` in the container
+`flink-jobmanager`; `pixi run run-flink-job` does the same by hand. The container needs `flink-connector-kafka` and
+`kafka-clients` in its `lib`.
+
+- The job counts as running when Flink shows it with all of its tasks several times in a row. Otherwise it is cancelled
+  and the Python aggregation does all of the work. If it cannot be cancelled, or Flink stops answering, the pipeline ends
+  with an error. A job that fails later is not noticed: watch it in Flink.
+- It uses the topics and the `[security]` settings of `kafka.toml`: TLS with PEM files, and SASL with `PLAIN`,
+  `SCRAM-SHA-256` or `SCRAM-SHA-512`. A private key has to be PKCS #8.
+- Passwords and keys go to the SQL client over standard input. They are in a file only its owner can read while the client
+  runs, and in no log of Tapline. The cluster knows them afterwards, so let only those reach it who may.
+- A job that runs already keeps its settings. After a change, cancel it in Flink and restart the pipeline.
 
 ## Security
 
@@ -240,4 +258,4 @@ work, and starts again where it left off.
 - The dashboard reads the first 10,000 objects of a bucket and says so when there are more. Nothing is deleted
   automatically: set a lifecycle rule in MinIO.
 - After a pause, measurements that waited in Kafka are summed up in the minute they are read.
-- The Flink SQL mode supports neither TLS nor SASL.
+- The Flink mode sums up numbers only, and has not been tried on a cluster since it got its security settings.

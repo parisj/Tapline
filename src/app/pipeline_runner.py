@@ -126,14 +126,19 @@ def main() -> None:
     # Step 1: Start aggregation
     if use_flink_sql:
         logger.info("Step 1: Starting Flink SQL aggregation...")
-        from src.flink.submit import ensure_aggregation_job_running
+        from src.flink.submit import FlinkJobError, ensure_aggregation_job_running
 
-        flink_ok = ensure_aggregation_job_running()
-        if flink_ok:
+        try:
+            use_flink_sql = ensure_aggregation_job_running()
+        except FlinkJobError as error:
+            logger.error("Stopped, because metrics could be missing or counted twice: %s", error)  # noqa: TRY400  says what to do
+            raise SystemExit(1) from error
+        if use_flink_sql:
             logger.info("Flink aggregation job is running")
         else:
             logger.warning("Flink job not running - falling back to Python aggregation")
-            use_flink_sql = False
+            # The aggregate sink reads this too. It must not wait for a job that does not run.
+            os.environ["TAPLINE_USE_FLINK_SQL"] = "false"
 
     if not use_flink_sql:
         logger.info("Step 1: Starting Python-based metric aggregation...")

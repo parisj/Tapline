@@ -44,7 +44,7 @@ ruff = ">=0.14.10,<0.15"
 [tasks]
 run = "python -m src.app.main"
 aggregate-sink = "python -m src.app.aggregate_sink"
-run-flink-job = "python src/flink/jobs/submit_job.py"
+run-flink-job = "python -m src.flink.jobs.submit_job"
 pipeline = "python -m src.app.pipeline_runner"
 run-flink-agg = "python -m src.app.flink_aggregation"
 

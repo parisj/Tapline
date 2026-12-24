@@ -41,6 +41,9 @@ max_out_of_orderness_sec = 10
 idle_timeout_sec = 60
 
 [kafka]
+# Address of Kafka as the Flink cluster sees it, which is often another one than in kafka.toml.
+# Empty means the one in kafka.toml. The security settings always come from there.
+bootstrap_servers = "kafka:9093"
 # Kafka connector settings (override kafka.toml for Flink-specific)
 consumer_group = "tapline-flink"
 commit_on_checkpoints = true
