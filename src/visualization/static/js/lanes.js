@@ -1,14 +1,14 @@
 /** The pipeline, one lane per processor: its folder, what came in, and the latest result. */
 
 import { activity, ends, filesPerStep, highest } from "./activity.js";
-import { artifactPath } from "./api.js";
 import { h } from "./dom.js";
 import { UNKNOWN, count, duration, worked } from "./format.js";
-import { breakable, documentIcon, processorLink, when } from "./parts.js";
+import { fileLink, nameOf, preview } from "./file.js";
+import { breakable, processorLink, when } from "./parts.js";
 import { address } from "./router.js";
 
-/** latest: the most recent task of every processor, undefined while loading */
-export function lanes({ processors, series, streams, failures, step }, latest) {
+/** latest: the newest file of every processor, from the history and from the storage; undefined while loading */
+export function lanes({ processors, series, streams, failures, step }, latest, params) {
   const times = series.map((point) => point.time);
   const idle = series.map((point) => (point.completed === null ? null : 0));
   // A processor that is not listed had no failures, provided the failures could be read at all.
@@ -23,7 +23,7 @@ export function lanes({ processors, series, streams, failures, step }, latest) {
     h(
       "table",
       { class: "lanes" },
-      h("thead", null, h("tr", null, heading("Processor"), heading(times.length ? `Files per ${each}, highest ${count(top)}` : "Files"), heading("Latest result"))),
+      h("thead", null, h("tr", null, heading("Processor"), heading(times.length ? `Files per ${each}, highest ${count(top)}` : "Files"), heading("Latest file"))),
       h(
         "tbody",
         null,
@@ -32,14 +32,17 @@ export function lanes({ processors, series, streams, failures, step }, latest) {
             "tr",
             null,
             h("th", { scope: "row" }, who(processor)),
-            h("td", { class: "came" }, amounts(processor), times.length ? [activity(steps[i], { times, seconds: step, top, label: processor.name }), axis(times, step)] : null),
-            h("td", { class: "latest" }, result(processor.name, latest)),
+            h("td", { class: "came" }, amounts(processor, times.length ? { since: times[0] - step, until: times.at(-1) } : {}), times.length ? [activity(steps[i], { times, seconds: step, top, label: processor.name, onpick: pick(processor.name) }), axis(times, step)] : null),
+            h("td", { class: "latest" }, result(processor.name, latest, params)),
           ),
         ),
       ),
     ),
   );
 }
+
+/** A bar leads to the files it stands for. The figures above it do the same for the keyboard. */
+export const pick = (processor) => (since, until) => (location.hash = address("files", { processor, since, until }));
 
 function who({ name, directories }) {
   return [
@@ -48,31 +51,34 @@ function who({ name, directories }) {
   ];
 }
 
-function amounts(processor) {
-  const { failed, duration_ms: ms } = processor;
+function amounts(processor, period) {
+  const { name, failed, duration_ms: ms } = processor;
+  const files = (which) => ({ href: address("files", { processor: name, ...which, ...period }) });
   const all = worked(processor);
   return h(
     "div",
     { class: "amounts" },
-    h("span", null, h("strong", null, all === null ? UNKNOWN : count(all)), all === 1 ? " file" : " files"),
-    h("span", { class: failed > 0 ? "danger" : "muted" }, failed === null ? "failures unknown" : failed > 0 ? `${count(failed)} failed` : "none failed"),
+    h(all > 0 ? "a" : "span", all > 0 && files({}), h("strong", null, all === null ? UNKNOWN : count(all)), all === 1 ? " file" : " files"),
+    failed > 0 ? h("a", { class: "danger", ...files({ state: "failed" }) }, `${count(failed)} failed`) : h("span", { class: "muted" }, failed === null ? "failures unknown" : "none failed"),
     h("span", { class: "muted" }, ms === null ? null : `${duration(ms)} per file`),
   );
 }
 
 const axis = (times, step) => h("div", { class: "axis-of-time", "aria-hidden": "true" }, ends(times, step).map((text) => h("span", null, text)));
 
-function result(name, latest) {
+function result(name, { newest, stored }, params) {
   const say = (text) => h("span", { class: "muted" }, text);
-  if (!latest) return say("Loading");
-  if (!latest.ok) return say("Unknown");
-  const task = latest.data.tasks.find((candidate) => candidate.processor_name === name);
-  if (!task) return say(latest.data.complete ? "None yet" : "Unknown");
-  const image = task.artifacts.find(({ mime }) => mime?.startsWith("image/"));
-  return h(
-    "a",
-    { href: address("tasks", { processor: name, task: task.task_id }) },
-    image ? h("img", { src: `/api/thumbnail/${artifactPath(image)}`, alt: "", width: 108, height: 72 }) : h("span", { class: "document" }, documentIcon()),
-    h("span", null, h("span", { class: "open" }, image ? "Picture" : "Report"), h("span", { class: "muted" }, when(task.timestamp))),
+  if (!newest || !stored) return say("Loading");
+  const file = newest.data?.files.find((one) => one.processor_name === name) ?? fromStorage(stored.data?.tasks.find((task) => task.processor_name === name));
+  if (!file) return say(newest.ok && stored.ok && newest.data.complete && stored.data.complete ? "None yet" : "Unknown");
+  return fileLink(
+    file,
+    address("overview", { ...params, file: file.task_id }),
+    file.task_id === params.file,
+    preview(file, "newest"),
+    h("span", null, h("span", { class: "open" }, breakable(nameOf(file))), h("span", { class: file.error ? "danger" : "muted" }, file.error ? "Failed " : null, when(file.at))),
   );
 }
+
+/** What is older than the history that is read may still have its results in the storage. */
+const fromStorage = (task) => task && { ...task, name: null, at: task.timestamp, state: "done" };

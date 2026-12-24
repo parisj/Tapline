@@ -70,8 +70,7 @@ This copies everything with [rclone](https://rclone.org) and changes nothing in 
    it copies only what is missing.
 4. Start the pipeline and the dashboard. Keep MinIO until you have seen your tasks and metrics.
 
-The storage dates every object with the time of the copy, so *Tasks* shows that time for older tasks. Metrics keep
-theirs.
+The storage dates every object with the time of the copy, so older results show that time. Metrics keep theirs.
 
 ## Maintenance
 
@@ -405,6 +404,6 @@ only when it was asked to stop.
   windows appear within 5 minutes.
 - The included processors read images with 8 bits per channel. 16 bits are scaled down, and transparency is ignored.
 - The list of metrics covers the newest 40,000 documents, shared by all metrics: 33 hours with 20 metrics.
-  The page of a metric reads the values of its newest 10,000 documents, about a week. The list of tasks covers 10,000
-  files. The dashboard says so when there are more.
+  The page of a metric reads the values of its newest 10,000 documents, about a week. The page *Files*
+  covers the newest 12,000 events, about 2,000 files. The dashboard says so when there are more.
 - The Flink mode sums up numbers only, and has not been tried on a cluster since it got its security settings.

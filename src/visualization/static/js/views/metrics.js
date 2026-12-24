@@ -4,31 +4,33 @@ import { failure, get } from "../api.js";
 import { bars, course, heatmap, line, scatter } from "../charts.js";
 import { h } from "../dom.js";
 import { UNKNOWN, axis, count, number, percent, plural, timeAxis } from "../format.js";
-import { INCOMPLETE, OLDER, block, breakable, choice, empty, figures, heading, loading, notice, processorLink, select } from "../parts.js";
+import { INCOMPLETE, OLDER, block, breakable, empty, figures, heading, loading, notice, processorLink, select } from "../parts.js";
+import { ALL, MINUTES, RANGES, rangeChoice } from "../range.js";
 import { address } from "../router.js";
 
-const RANGES = [["60", "1 hour"], ["1440", "24 hours"], ["", "All"]];
+const EVERY = [...RANGES, [ALL, "All"]];
 const LATEST = 500;
 const POINTS = 2000;
 
 export const title = ({ metric }) => metric ?? "Metrics";
 
-export function load({ metric, processor, version, range = "" }) {
+export function load({ metric, processor, version, range }) {
+  const minutes = MINUTES[range]; // none for all
   if (metric) {
-    const query = { algorithm: processor, version, time_range: range };
+    const query = { algorithm: processor, version, time_range: minutes };
     return { metric: get(`metrics/${encodeURIComponent(metric)}/data`, query) };
   }
-  const metrics = get("metrics", { refresh: "true", time_range: range });
-  return { metrics, details: metrics.then((answer) => drawings(answer, processor, range)) };
+  const metrics = get("metrics", { refresh: "true", time_range: minutes });
+  return { metrics, details: metrics.then((answer) => drawings(answer, processor, minutes)) };
 }
 
 const keyOf = ({ metric_name: name, processor_name: processor, processor_version: version }) => JSON.stringify([processor, version, name]);
 
 /** The list has all numbers. What is drawn from single values, such as positions, has to be asked for. */
-async function drawings({ data }, processor, range) {
+async function drawings({ data }, processor, minutes) {
   const wanted = (data?.metrics ?? []).filter((metric) => !isNumeric(metric) && (!processor || metric.processor_name === processor));
   const answers = wanted.map(async (metric) => {
-    const query = { algorithm: metric.processor_name, version: metric.processor_version, time_range: range };
+    const query = { algorithm: metric.processor_name, version: metric.processor_version, time_range: minutes };
     return [keyOf(metric), await get(`metrics/${encodeURIComponent(metric.metric_name)}/data`, query)];
   });
   return Object.fromEntries(await Promise.all(answers));
@@ -36,8 +38,7 @@ async function drawings({ data }, processor, range) {
 
 export const render = ({ metric, metrics, details }, params) => (params.metric ? detail(metric, params) : list(metrics, details, params));
 
-const ranges = (params) =>
-  choice("Time range", RANGES, params.range ?? "", (range) => address("metrics", { ...params, range }));
+const ranges = (params) => rangeChoice(params.range, (range) => address("metrics", { ...params, range }), EVERY);
 
 function list(result, details, params) {
   const names = [...new Set((result?.data?.metrics ?? []).map((metric) => metric.processor_name))].sort();
@@ -130,7 +131,7 @@ function shares(categories) {
 const facts = (rows) => h("dl", { class: "readout" }, rows.map(([name, value]) => h("div", null, h("dt", null, name), h("dd", null, value))));
 
 function detail(result, params) {
-  const parent = h("a", { href: address("metrics", { range: params.range }) }, "Metrics");
+  const parent = h("a", { href: address("metrics", { range: params.range, file: params.file }) }, "Metrics");
   const source = params.processor && h("span", { class: "key" }, processorLink(params.processor), " ", h("span", { class: "muted" }, params.version));
   const head = heading(breakable(params.metric), [source, ranges(params)], parent);
   if (!result) return [head, loading()];

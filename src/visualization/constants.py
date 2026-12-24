@@ -10,8 +10,8 @@ ALLOWED_BUCKETS = frozenset({"artifacts", "inputs", "aggregates", "metric-values
 
 # Rate limiting
 CLEANUP_CUTOFF_SECONDS = 300
-RATE_LIMIT_TOKENS_PER_SEC = 10.0
-RATE_LIMIT_BUCKET_CAPACITY = 100  # a page of results asks for its previews at once
+RATE_LIMIT_TOKENS_PER_SEC = 40.0  # going from file to file with the arrow keys loads four things for each
+RATE_LIMIT_BUCKET_CAPACITY = 400  # a list of files asks for its pictures at once, and more than one page can be open
 
 # Pagination limits
 DEFAULT_LIST_LIMIT = 1000

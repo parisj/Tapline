@@ -199,6 +199,18 @@ def test_only_the_newest_objects_are_read_and_it_says_so(
     assert sorted(storage.read) == [part_key(9), part_key(13)]
 
 
+def test_a_time_that_was_read_whole_is_complete(pipeline: Pipeline, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(log_module, "PART_ENTRIES", 4)
+    monkeypatch.setattr(file_history, "MOST_PARTS", 2)
+    for i in range(4):
+        pipeline.done(f"t{i}", at=i * 10)
+    pipeline.log.save()
+    history = FileHistory(pipeline.storage, PROCESSORS)
+
+    assert history.find(since=T0 + 20).complete is True
+    assert history.find(since=T0 + 19).complete is False
+
+
 def test_an_object_is_read_again_only_when_it_has_grown(pipeline: Pipeline, storage: CountingStorage) -> None:
     seconds = iter(range(0, 1000, 100))
     pipeline.done("t1", at=10)
@@ -276,12 +288,22 @@ class TestRoute:
         assert client.get("/api/files/weld").get_json()["error"] == "No seam"
         assert client.get("/api/files/other").status_code == 404
 
+    def test_the_newest_file_of_every_processor(self, client: FlaskClient, pipeline: Pipeline) -> None:
+        pipeline.done("nut", at=30)
+        pipeline.log.save()
+
+        answer = client.get("/api/files/latest").get_json()
+
+        assert [file["name"] for file in answer["files"]] == ["nut.png", "weld.png"]
+        assert answer["complete"] is True
+
     def test_without_the_storage_nothing_is_claimed(self) -> None:
         app = Flask(__name__)
         app.register_blueprint(files_bp)
 
         assert app.test_client().get("/api/files").status_code == 503
         assert app.test_client().get("/api/files/weld").status_code == 503
+        assert app.test_client().get("/api/files/latest").status_code == 503
 
     def test_a_storage_that_does_not_answer_is_no_empty_list(self) -> None:
         app = Flask(__name__)

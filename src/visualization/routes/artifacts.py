@@ -265,6 +265,7 @@ def view_artifact(bucket: str, key: str) -> FlaskResponse:
 
         return jsonify(
             {
+                "name": metadata.get("artifact_name"),
                 "viewer_type": result.viewer_type,
                 "render_type": result.render_type,
                 "data": result.data,

@@ -1,4 +1,4 @@
-/** What a task stored, all of it at once: pictures as pictures, reports as names and values, the rest to download. */
+/** What a processor wrote about a file: reports as names and values, the rest to download. */
 
 import { artifactPath, failure } from "./api.js";
 import { h } from "./dom.js";
@@ -28,29 +28,22 @@ export function facts(data) {
   return { rows: found.slice(0, MOST_FACTS), isWhole };
 }
 
-const isImage = ({ mime }) => mime?.startsWith("image/");
-
-/** files: the artifacts of the task; contents: their answers in the same order, undefined while loading */
-export function result(files, contents) {
-  const all = files.map((file, i) => ({ file, answer: contents?.[i] }));
-  const [pictures, others] = [all.filter(({ file }) => isImage(file)), all.filter(({ file }) => !isImage(file))];
-  return [...pictures, ...others].map(({ file, answer }) => piece(file, answer));
-}
+/** answers: [[artifact, answer], ...] of everything that is no picture, undefined while loading */
+export const pieces = (answers) => (answers ? answers.map(([file, answer]) => piece(file, answer)) : loading());
 
 function piece(file, answer) {
-  const title = h("div", { class: "piece-title" }, h("h3", null, breakable(file.name)), h("a", { class: "link muted", href: `/api/artifact/${artifactPath(file)}?raw=true`, download: file.name }, `Download, ${bytes(file.size)}`));
-  return h("section", { class: "piece", "aria-label": file.name }, title, content(file, answer));
+  const name = file.name ?? answer.data?.name ?? "Report";
+  const title = h("div", { class: "piece-title" }, h("h3", null, breakable(name)), h("a", { class: "link muted", href: `/api/artifact/${artifactPath(file)}?raw=true`, download: name }, `Download, ${bytes(file.size)}`));
+  return h("section", { class: "piece", "aria-label": name }, title, content(file, name, answer));
 }
 
-function content(file, answer) {
-  if (!answer) return loading();
+function content(file, name, answer) {
   if (!answer.ok) return h("p", { class: "warning" }, failure(answer, "The content is"));
   const { render_type: type, data } = answer.data;
-  if (type === "image") return h("img", { class: "shown", src: data.data_uri, alt: file.name });
   if (type !== "json") return h("p", { class: "muted" }, "There is no preview for this type of file.");
   const { rows, isWhole } = facts(data);
   return [
-    h("dl", { class: "facts-list" }, rows.map(([name, text]) => h("div", null, h("dt", null, breakable(name || "value")), h("dd", null, text)))),
-    !isWhole && h("details", { id: `whole-${file.key}` }, h("summary", null, "Show the whole file"), h("pre", { tabindex: "0", "aria-label": file.name }, JSON.stringify(data, null, 2))),
+    h("dl", { class: "facts-list" }, rows.map(([key, text]) => h("div", null, h("dt", null, breakable(key || "value")), h("dd", null, text)))),
+    !isWhole && h("details", { id: `whole-${file.key}` }, h("summary", null, "Show the whole file"), h("pre", { tabindex: "0", "aria-label": name }, JSON.stringify(data, null, 2))),
   ];
 }

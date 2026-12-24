@@ -21,7 +21,8 @@ const failures = (failed) => {
 /** The highest bar of all processors. They share it, so that heights can be compared between rows. */
 export const highest = (rows) => Math.max(1, ...rows.flat().map((step) => (step ? step.completed + step.failed : 0)));
 
-export function activity(steps, { times, seconds, top, label }) {
+/** onpick(since, until): called with the time of the bar that was clicked */
+export function activity(steps, { times, seconds, top, label, onpick }) {
   const width = steps.length * 4;
   const tall = (files) => (!files ? 0 : Math.max(LOWEST, (files / top) * (HEIGHT - 1)));
   const total = steps.reduce((sum, step) => sum + (step ? step.completed + step.failed : 0), 0);
@@ -37,7 +38,7 @@ export function activity(steps, { times, seconds, top, label }) {
       const from = clock(times[i] - seconds);
       return svg(
         "g",
-        null,
+        onpick && step.completed + step.failed > 0 && { class: "can", onclick: () => onpick(times[i] - seconds, times[i]) },
         svg("title", null, `${from} to ${until}: ${plural(step.completed, "file")}${failures(step.failed)}`),
         svg("rect", { class: "touch", x, y: 0, width: 4, height: HEIGHT }),
         svg("rect", { class: "base", x, y: HEIGHT - 1, width: 4, height: 1 }),

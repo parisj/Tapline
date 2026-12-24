@@ -2,10 +2,16 @@
 
 import { failure, get, whenRefused } from "./api.js";
 import { h } from "./dom.js";
+import { count, plural } from "./format.js";
+import { createInspector } from "./inspector.js";
+import { listenToKeys } from "./keys.js";
 import { breakable, refreshTimes } from "./parts.js";
+import { withRange } from "./range.js";
 import { address, parse } from "./router.js";
+import { createSearch } from "./search.js";
 import { CHANGED, ROLES, includes, session } from "./session.js";
 import * as account from "./views/account.js";
+import * as files from "./views/files.js";
 import * as log from "./views/log.js";
 import * as metrics from "./views/metrics.js";
 import * as overview from "./views/overview.js";
@@ -13,7 +19,6 @@ import * as pipeline from "./views/pipeline.js";
 import * as processors from "./views/processors.js";
 import * as security from "./views/security.js";
 import * as system from "./views/system.js";
-import * as tasks from "./views/tasks.js";
 import * as users from "./views/users.js";
 
 /**
@@ -21,19 +26,22 @@ import * as users from "./views/users.js";
  *   load(params)          -> { part: promise }; a slow part does not hold up the others
  *   render(parts, params) -> nodes; a part that is still loading is undefined
  *   title(params)         -> text
+ *   first(parts)          -> the file that is open when the address names none (optional)
  */
-const VIEWS = { overview, tasks, metrics, processors, pipeline, log, users, security, system, account };
+const VIEWS = { overview, files, metrics, processors, pipeline, log, users, security, system, account };
 const REFRESH_MS = 30_000;
 const PATIENCE_MS = 200;
 const CHOOSING_MS = 60_000;
-const SCROLLED = ".scroll, .pane, pre";
+const SCROLLED = ".scroll, pre";
 
 const main = document.getElementById("main");
 const health = document.getElementById("health");
 const sources = document.getElementById("sources");
 const accountLink = document.getElementById("account");
 const menu = document.getElementById("menu");
-let visit = { page: null, params: {} };
+const inspector = createInspector(document.getElementById("inspector"), { close: () => openFile(null), step });
+const search = createSearch(() => [...document.querySelectorAll(".pages a:not([hidden])")].filter((link) => !sources.contains(link) && link.textContent.trim()).map((link) => ({ name: link.textContent.trim(), href: link.getAttribute("href") })));
+let visit = { page: null, params: {}, place: null };
 let choosingSince = null;
 let names = [];
 /** The server shows nothing before the reader has signed in, or has chosen a password of their own. */
@@ -43,18 +51,50 @@ function open() {
   if (mustSignIn && parse(location.hash).page !== "account") {
     history.replaceState(null, "", address("account", { next: location.hash })); // The sign-in leads back here.
   }
-  const { page, params } = parse(location.hash);
-  visit = { hash: location.hash, page, params, parts: {}, drawn: null, isNewPage: visit.page !== null && visit.page !== page };
+  const { page, params: named } = parse(location.hash);
+  const params = withRange(named, page);
+  const { file, ...rest } = params;
+  const place = JSON.stringify([page, rest]);
+  inspector.show(page === "account" ? null : file);
+  if (place === visit.place) {
+    // Only another file: the page stays as it is and marks what is open.
+    Object.assign(visit, { hash: location.hash, params, hasOpenedFirst: true });
+    if (visit.drawn !== null && !main.querySelector("form")) redraw(visit); // What was typed must stay.
+    return;
+  }
+  visit = { hash: location.hash, page, params, place, parts: {}, drawn: null, isNewPage: visit.page !== null && visit.page !== page };
   markPlace();
   document.title = `${VIEWS[page].title(params)} · Tapline`;
   load(visit);
+}
+
+/** Opens a file beside the page, or closes the one that is open. Going from file to file is one step back. */
+function openFile(id) {
+  const { page, params } = parse(location.hash);
+  const hash = address(page, { ...params, file: id });
+  if (params.file) history.replaceState(null, "", hash);
+  else history.pushState(null, "", hash);
+  open();
+}
+
+/** To the file before or after the open one, in the order they stand on the page. */
+function step(by) {
+  const links = [...main.querySelectorAll("[data-file]")];
+  const at = links.findIndex((link) => link.dataset.file === visit.params.file);
+  const next = links[at === -1 ? 0 : at + by];
+  if (!next) return;
+  openFile(next.dataset.file);
+  const link = main.querySelector(`[data-file="${CSS.escape(next.dataset.file)}"]`);
+  link?.scrollIntoView({ block: "nearest" });
+  if (!document.getElementById("inspector").contains(document.activeElement)) link?.focus({ preventScroll: true });
 }
 
 /** Marks the page in the navigation, and the processor when the page is about one. */
 function markPlace() {
   const mark = (item, isHere) => (isHere ? item.setAttribute("aria-current", "page") : item.removeAttribute("aria-current"));
   const source = visit.page === "processors" ? visit.params.processor : null;
-  for (const item of document.querySelectorAll(".pages > a")) mark(item, parse(item.hash).page === visit.page && !source);
+  const pages = [...document.querySelectorAll(".pages a")].filter((item) => !sources.contains(item) && !item.classList.contains("add"));
+  for (const item of pages) mark(item, parse(item.hash).page === visit.page && !source);
   for (const item of sources.querySelectorAll("a")) mark(item, parse(item.hash).params.processor === source);
 }
 
@@ -81,6 +121,17 @@ function draw(target) {
   }
   const isFirst = target.drawn === null;
   target.drawn = data;
+  const newest = !target.params.file && !target.hasOpenedFirst && VIEWS[target.page].first?.(target.parts);
+  if (newest) {
+    target.hasOpenedFirst = true; // Whoever closes it wants to see the page alone.
+    history.replaceState(null, "", address(target.page, { ...parse(location.hash).params, file: newest }));
+    Object.assign(target, { hash: location.hash, params: { ...target.params, file: newest } });
+    inspector.show(newest);
+  }
+  redraw(target, isFirst);
+}
+
+function redraw(target, isFirst = false) {
   const nodes = VIEWS[target.page].render(target.parts, target.params).flat(Infinity).filter(Boolean);
   if (isFirst && target.isNewPage) {
     main.replaceChildren(...nodes);
@@ -94,7 +145,7 @@ function draw(target) {
 
 /** The chosen entry of a list may be far down in it. Shown once, then the reader scrolls. */
 function showChosen(target) {
-  const chosen = !target.hasShownChosen && main.querySelector(".list [aria-current]");
+  const chosen = !target.hasShownChosen && main.querySelector(".files [aria-current]");
   if (!chosen) return;
   target.hasShownChosen = true;
   chosen.scrollIntoView({ block: "nearest" });
@@ -197,17 +248,26 @@ function refresh() {
   const isChoosing = choosingSince !== null && Date.now() - choosingSince < CHOOSING_MS;
   // What was typed into a form must stay.
   if (!isChoosing && !main.querySelector("form")) load(visit);
+  inspector.refresh();
 }
 
-/** The processors in the navigation, in the configured order. */
+/** The processors in the navigation, in the configured order, with what failed in the last hour. */
 async function loadProcessors() {
   const { ok, data } = await get("pipeline/names");
-  if (!ok || data.names.join() === names.join()) return;
-  names = data.names;
-  sources.replaceChildren(
-    ...names.map((name) => h("a", { href: address("processors", { processor: name }), title: name }, h("span", null, breakable(name)))),
-  );
-  markPlace();
+  if (!ok) return;
+  if (data.names.join() !== names.join()) {
+    names = data.names;
+    sources.replaceChildren(
+      ...names.map((name) => h("a", { href: address("processors", { processor: name }), title: name }, h("span", null, breakable(name)), h("span", { class: "failures" }))),
+    );
+    markPlace();
+  }
+  const known = (await get("pipeline/processors", { range: "1h" })).data?.processors ?? [];
+  for (const item of sources.children) {
+    const failed = known.find(({ name }) => name === item.title)?.failed;
+    item.lastChild.textContent = failed > 0 ? count(failed) : "";
+    item.lastChild.title = failed > 0 ? `${plural(failed, "file")} failed in the last hour` : "";
+  }
 }
 
 const startChoosing = ({ target }) => target.matches("select") && (choosingSince = Date.now());
@@ -225,7 +285,28 @@ document.getElementById("skip").addEventListener("click", (event) => {
 /** On a phone the navigation is behind a button. */
 const showMenu = (isOpen) => menu.setAttribute("aria-expanded", String(isOpen));
 menu.addEventListener("click", () => showMenu(menu.getAttribute("aria-expanded") !== "true"));
-addEventListener("keydown", ({ key }) => key === "Escape" && showMenu(false));
+document.getElementById("search").addEventListener("click", () => {
+  showMenu(false);
+  search();
+});
+
+listenToKeys({
+  search,
+  step: (by) => (visit.params.file || visit.page === "files") && (step(by), true),
+  leave: () => {
+    if (menu.getAttribute("aria-expanded") === "true") showMenu(false);
+    else if (visit.params.file) openFile(null);
+  },
+});
+
+/** A click from file to file replaces the address too, so that "back" leads to the page and not through all of them. */
+main.addEventListener("click", (event) => {
+  const link = event.target.closest?.("[data-file]");
+  const isPlain = event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+  if (!link || !isPlain || parse(link.hash).page !== visit.page) return;
+  event.preventDefault();
+  openFile(link.dataset.file);
+});
 
 addEventListener("hashchange", async () => {
   showMenu(false);

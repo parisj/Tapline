@@ -9,6 +9,11 @@ test("ticks are round numbers that cover the data", () => {
   assert.deepEqual(ticks(-0.3, 0.3, 4), [-0.4, -0.2, 0, 0.2, 0.4]);
 });
 
+test("what is counted has no half steps", () => {
+  assert.deepEqual(ticks(0, 2, 4, 1), [0, 1, 2, 3, 4]);
+  assert.deepEqual(ticks(0, 90, 4, 1), [0, 50, 100]);
+});
+
 test("a flat series still gets an axis", () => {
   assert.deepEqual(ticks(0, 0, 4), [0, 1]);
   const flat = ticks(5, 5, 4);

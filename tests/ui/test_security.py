@@ -113,7 +113,7 @@ def test_a_changed_file_is_named_and_leads_to_its_task(security) -> None:
     expect(page.get_by_role("region", name="Stored files").locator(".state.down")).to_have_text("Changed")
     problems = page.get_by_role("region", name="Problems")
     expect(problems).to_contain_text("The content does not match its hash")
-    expect(problems.get_by_role("link", name="overlay.png")).to_have_attribute("href", re.compile(f"task={TASK}"))
+    expect(problems.get_by_role("link", name="overlay.png")).to_have_attribute("href", re.compile(f"file={TASK}"))
 
 
 def test_problems_of_the_chains_are_listed(security) -> None:

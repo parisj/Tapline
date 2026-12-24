@@ -30,8 +30,8 @@ class TestAllowedBuckets:
 class TestNumericConstants:
     def test_rate_limit_values(self) -> None:
         assert constants.CLEANUP_CUTOFF_SECONDS == 300
-        assert constants.RATE_LIMIT_TOKENS_PER_SEC == 10.0
-        assert constants.RATE_LIMIT_BUCKET_CAPACITY == 100
+        assert constants.RATE_LIMIT_TOKENS_PER_SEC == 40.0
+        assert constants.RATE_LIMIT_BUCKET_CAPACITY == 400
 
     def test_rate_limit_types(self) -> None:
         assert isinstance(constants.RATE_LIMIT_TOKENS_PER_SEC, float)
