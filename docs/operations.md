@@ -226,8 +226,26 @@ and most of `flink.toml` without Flink.
 | `tapline_kafka_consume_errors_total` | Messages that could not be read |
 | `tapline_kafka_produce_errors_total` | Events Kafka did not take |
 
-Run the pipeline under a supervisor that restarts it, such as systemd. It ends with an error when it cannot do its
-work, and starts again where it left off.
+The rules in [`observability/alerts.yml`](../observability/alerts.yml) watch the first four of them:
+
+| Alert | Fires when |
+|---|---|
+| `TaplinePipelineSilent` | The pipeline has not reported for 2 minutes |
+| `TaplineTasksFail` | A task failed in the last 10 minutes |
+| `TaplineTasksPileUp` | The number of waiting tasks has been rising for 15 minutes |
+| `TaplineTasksStuck` | Tasks wait, and none has been finished for 20 minutes |
+| `TaplineClientUnreachable` | A device could not be read for 5 minutes |
+
+The Prometheus of `compose.yaml` uses them and shows them at `http://localhost:9091/alerts`. **It sends no messages.**
+For that, connect an [Alertmanager](https://prometheus.io/docs/alerting/latest/alertmanager/) in
+`observability/prometheus.yml`. The number of waiting tasks counts from the start of the pipeline, so it is too low when
+tasks from an earlier run were still waiting then.
+
+Grafana has one dashboard, *Tapline*: tasks, failures, durations, Kafka, the aggregation and other devices.
+
+Run the pipeline under a supervisor that restarts it, such as systemd. When it cannot do its work, it stops all its
+processes, shows its last output and ends with an error. After a restart it goes on where it left off. It ends with 0
+only when it was asked to stop.
 
 ## When something is wrong
 
