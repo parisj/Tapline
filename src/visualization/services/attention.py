@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from itertools import pairwise
 from typing import TYPE_CHECKING
@@ -65,49 +65,93 @@ class Trouble:
     name: str | None = None  # of the group, the processor or the client
 
 
-def trouble_of(key: str, course: Course, times: Sequence[float], step: float) -> Trouble | None:
-    """Say what is wrong with a station now. ``times`` are the ends of the steps."""
-    counts = [
+@dataclass(frozen=True)
+class Episode:
+    """A time in which something was wrong with a station. until: None while it lasts."""
+
+    kind: Kind
+    since: float
+    until: float | None
+    failed: int = 0
+    files: int = 0
+
+
+Counts = list[tuple[int, int] | None]  # files and failed ones per step, None where nothing was recorded
+
+
+def episodes(course: Course, times: Sequence[float], step: float) -> list[Episode]:
+    """Say what was wrong with a station, and when. ``times`` are the ends of the steps."""
+    counts: Counts = [
         None if done is None or failed is None else (done + failed, failed)
         for done, failed in zip(course.completed, course.failed, strict=True)
     ]
     busy = [i for i, count in enumerate(counts) if count and count[0] > 0]
     if not busy:
-        return None  # Nothing came for as long as anybody looks. That may be how it is meant to be.
-    silence = _silence(busy, counts, times, step)
-    if silence is not None:
-        return Trouble(Kind.SILENT, (key,), silence)
-    clean = 0
-    first = None
-    for i in reversed(busy):
-        if (counts[i] or (0, 0))[1]:
-            first, clean = i, 0
+        return []  # Nothing came for as long as anybody looks. That may be how it is meant to be.
+    silent = _silent(busy, counts, times, step)
+    is_silent = any(episode.until is None for episode in silent)
+    return sorted([*_failing(busy, counts, times, step, is_over=is_silent), *silent], key=lambda one: one.since)
+
+
+def linked(coarse: Iterable[Episode], exact: Iterable[Episode], border: float, tolerance: float) -> list[Episode]:
+    """Join a long view in long steps with an exact one that begins at ``border``. After it that one counts."""
+    across = {one.kind: one for one in exact if one.since <= border + tolerance}
+    found = []
+    for one in coarse:
+        if one.since >= border:
+            continue
+        if one.until is None or one.until > border:
+            rest = across.pop(one.kind, None)
+            found.append(replace(one, until=rest.until if rest else border))
         else:
-            clean += 1
-        if clean == CLEAN_STEPS:
-            break
-    if first is None:
-        return None
-    since = [count for count in counts[first:] if count]
-    return Trouble(
-        Kind.FAILING,
-        (key,),
-        times[first] - step,
-        failed=sum(failed for _, failed in since),
-        files=sum(files for files, _ in since),
-    )
+            found.append(one)
+    return [*found, *across.values(), *(one for one in exact if one.since > border + tolerance)]
 
 
-def _silence(busy: list[int], counts: Sequence[object], times: Sequence[float], step: float) -> float | None:
-    """Return since when a station is quiet, if that is longer than usual for it."""
-    if len(busy) < KNOWN_STEPS or counts[-1] is None:  # When nobody reports, nobody knows whether files came.
-        return None
+def trouble_of(key: str, course: Course, times: Sequence[float], step: float) -> Trouble | None:
+    """Say what is wrong with a station now."""
+    last = [episode for episode in episodes(course, times, step) if episode.until is None]
+    return Trouble(last[-1].kind, (key,), last[-1].since, last[-1].failed, last[-1].files) if last else None
+
+
+def _failing(
+    busy: Sequence[int], counts: Counts, times: Sequence[float], step: float, *, is_over: bool
+) -> list[Episode]:
+    """Join failures until enough steps in a row had none."""
+    runs: list[list[int]] = []  # places in ``busy`` of the steps with failures
+    for place, i in enumerate(busy):
+        if not (counts[i] or (0, 0))[1]:
+            continue
+        if runs and place - runs[-1][-1] <= CLEAN_STEPS:
+            runs[-1].append(place)
+        else:
+            runs.append([place])
+    found = []
+    for run in runs:
+        lasts = not is_over and len(busy) - 1 - run[-1] < CLEAN_STEPS
+        first, last = busy[run[0]], busy[-1] if lasts else busy[run[-1]]
+        own = [count for count in counts[first : last + 1] if count]
+        until = None if lasts else times[last]
+        failed = sum(failed for _, failed in own)
+        found.append(Episode(Kind.FAILING, times[first] - step, until, failed, sum(files for files, _ in own)))
+    return found
+
+
+def _silent(busy: Sequence[int], counts: Counts, times: Sequence[float], step: float) -> list[Episode]:
+    """Find the pauses that were longer than usual for the station."""
+    if len(busy) < KNOWN_STEPS:
+        return []
     # The first pause may have begun before the first step, so it is at least this long.
     pauses = sorted([busy[0], *(after - before - 1 for before, after in pairwise(busy))])
     usual = pauses[-2]  # What happened once may have been an outage. What happens twice is how the station works.
-    now = len(counts) - 1 - busy[-1]
-    is_long = now * step >= SHORTEST_SILENCE and now > SILENCE * usual
-    return times[busy[-1]] if is_long else None
+    found = []
+    for before, after in pairwise([*busy, len(counts)]):
+        pause = after - before - 1
+        is_known = None not in counts[before:after]  # When nobody reports, nobody knows whether files came.
+        if is_known and pause * step >= SHORTEST_SILENCE and pause > SILENCE * usual:
+            until = times[after] - step if after < len(counts) else None
+            found.append(Episode(Kind.SILENT, times[before], until))
+    return found
 
 
 def joined(troubles: Iterable[Trouble], stations: Sequence[Station]) -> list[Trouble]:

@@ -4,7 +4,17 @@ from __future__ import annotations
 
 import pytest
 
-from src.visualization.services.attention import Course, Kind, Station, Trouble, joined, trouble_of
+from src.visualization.services.attention import (
+    Course,
+    Episode,
+    Kind,
+    Station,
+    Trouble,
+    episodes,
+    joined,
+    linked,
+    trouble_of,
+)
 
 STEP = 120
 STEPS = 60
@@ -114,3 +124,39 @@ def test_the_order_is_that_in_which_somebody_should_look() -> None:
     found = joined([silent("weld0", since=10), failing("weld1", 2), failing("weld2", 9, since=9000), *line], STATIONS)
 
     assert [one.stations[0] for one in found] == ["paint0", "weld2", "weld1", "weld0"]
+
+
+def test_what_is_over_is_remembered_with_its_beginning_and_end() -> None:
+    completed: list[int | None] = [*STEADY[:20], *[0] * 15, *STEADY[35:]]
+
+    found = episodes(course(completed, {3: 1, 6: 2}), TIMES, STEP)
+
+    assert [(one.kind, one.since, one.until) for one in found] == [
+        (Kind.FAILING, TIMES[3] - STEP, TIMES[6]),
+        (Kind.SILENT, TIMES[18], TIMES[35] - STEP),
+    ]
+    assert found[0].failed == 3
+
+
+def test_failures_end_when_the_station_falls_silent() -> None:
+    found = episodes(course([*STEADY[:40], *[0] * 20], {39: 1}), TIMES, STEP)
+
+    assert [(one.kind, one.until) for one in found] == [(Kind.FAILING, TIMES[39]), (Kind.SILENT, None)]
+
+
+def test_a_long_view_agrees_with_the_exact_one_about_the_last_hours() -> None:
+    def failing_from(since: float, until: float | None) -> Episode:
+        return Episode(Kind.FAILING, since, until)
+
+    coarse = [failing_from(10, 40), failing_from(80, 130), failing_from(150, None)]
+    exact = [failing_from(100, 125), failing_from(160, 170)]
+
+    found = linked(coarse, exact, border=100, tolerance=5)
+
+    assert [(one.since, one.until) for one in found] == [(10, 40), (80, 125), (160, 170)]
+
+
+def test_what_a_long_view_takes_for_lasting_ends_when_the_exact_one_knows_nothing_of_it() -> None:
+    (one,) = linked([Episode(Kind.SILENT, 50, None)], [], border=100, tolerance=5)
+
+    assert one.until == 100

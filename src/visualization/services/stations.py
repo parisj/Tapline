@@ -7,10 +7,21 @@ import time
 from collections import Counter
 from dataclasses import asdict, dataclass
 from pathlib import PurePosixPath
+from statistics import median
 from typing import TYPE_CHECKING, Any
 
 from src.utils.logging import get_logger
-from src.visualization.services.attention import Course, Kind, Station, Trouble, joined, trouble_of
+from src.visualization.services.attention import (
+    TOGETHER,
+    Course,
+    Kind,
+    Station,
+    Trouble,
+    episodes,
+    joined,
+    linked,
+    trouble_of,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -24,6 +35,7 @@ logger = get_logger(__name__)
 # What is wrong now does not depend on the period somebody looks at, so it has a period of its own.
 _NOW_SECONDS = 6 * 3600
 _NOW_STEP = 120
+_LONG_STEP = 300
 _STEPS = 60
 _FRESH_SECONDS = 10.0  # Many screens ask for the same.
 _MOST_FAILED = 200
@@ -93,10 +105,12 @@ class StationService:
             "stations": [
                 {**self._station(folder, shown, troubles), "newest": newest.get(folder.key)} for folder in folders
             ],
+            "episodes": self._episodes(folders, recent, self._before(seconds, now)),
             "attention": _explained(troubles, folders, failed, newest),
             "load": {
                 **asdict(load),
                 "per_minute": per_minute,
+                "usually": _usually(recent),
                 "behind_minutes": behind if behind is not None and behind >= _BEHIND_MINUTES else None,
             },
         }
@@ -122,14 +136,51 @@ class StationService:
             if keys:
                 found.append(Trouble(Kind.UNREACHABLE, keys, 0, scope="client", name=client))
         if recent is not None:
-            silent = [0 if is_up else None for is_up in recent.was_up]
             for station in stations:
                 if station.client in away:
                     continue  # Of course nothing comes from there.
-                course = Course(recent.completed.get(station.key, silent), recent.failed.get(station.key, silent))
+                course = _course(recent, station.key)
                 if trouble := trouble_of(station.key, course, recent.times, _NOW_STEP):
                     found.append(trouble)
         return joined(found, stations)
+
+    def _before(self, seconds: int, now: float) -> StationCourses | None:
+        """Return a longer view for what happened before the last hours. Its steps are long, so that it stays quick."""
+        return self._stats.by_station(seconds, _LONG_STEP, now) if seconds > _NOW_SECONDS else None
+
+    @staticmethod
+    def _episodes(
+        folders: Sequence[Folder], recent: StationCourses | None, before: StationCourses | None
+    ) -> list[dict[str, Any]]:
+        """Return what was wrong with each line, and when. What began together on one line is one episode."""
+        if recent is None:
+            return []
+        found: list[dict[str, Any]] = []
+        for folder in folders:
+            line = place_of(folder).group or folder.key
+            own = episodes(_course(recent, folder.key), recent.times, _NOW_STEP)
+            if before is not None:
+                earlier = episodes(_course(before, folder.key), before.times, _LONG_STEP)
+                own = linked(earlier, own, recent.times[0] - _NOW_STEP, 2 * _NOW_STEP)
+            for one in own:
+                same = next(
+                    (
+                        other
+                        for other in found
+                        if (other["line"], other["kind"]) == (line, one.kind)
+                        and abs(other["since"] - one.since) <= TOGETHER
+                    ),
+                    None,
+                )
+                if same is None:
+                    found.append({"line": line, "stations": [folder.key], **asdict(one)})
+                    continue
+                same["stations"].append(folder.key)
+                same["since"] = min(same["since"], one.since)
+                same["until"] = None if None in (same["until"], one.until) else max(same["until"], one.until or 0)
+                same["failed"] += one.failed
+                same["files"] += one.files
+        return sorted(found, key=lambda one: float(one["since"]))
 
     def _station(self, folder: Folder, shown: StationCourses | None, troubles: Sequence[Trouble]) -> dict[str, Any]:
         place = place_of(folder)
@@ -152,6 +203,12 @@ class StationService:
         }
 
 
+def _course(courses: StationCourses, key: str) -> Course:
+    """Return what a station did. One that is not listed finished nothing, provided the pipeline reported."""
+    nothing = [0 if is_up else None for is_up in courses.was_up]
+    return Course(courses.completed.get(key, nothing), courses.failed.get(key, nothing))
+
+
 def _as_station(folder: Folder) -> Station:
     return Station(folder.key, folder.processor, place_of(folder).group, folder.client)
 
@@ -159,6 +216,16 @@ def _as_station(folder: Folder) -> Station:
 def _total(counts: Sequence[int | None]) -> int | None:
     known = [count for count in counts if count is not None]
     return sum(known) if known else None
+
+
+def _usually(recent: StationCourses | None) -> float | None:
+    """Return how many files a minute usually has: the middle of all periods of ten minutes that were seen."""
+    if recent is None or not recent.completed:
+        return None
+    rows = [*recent.completed.values(), *recent.failed.values()]
+    steps = [sum(row[i] or 0 for row in rows) for i in range(len(recent.times))]
+    wide = 600 // _NOW_STEP
+    return median(sum(steps[i : i + wide]) for i in range(0, len(steps), wide)) / 10
 
 
 def _finished(recent: StationCourses | None) -> int | None:

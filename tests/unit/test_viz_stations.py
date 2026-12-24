@@ -95,6 +95,23 @@ def test_a_silent_station_shows_the_last_file_that_came() -> None:
     assert [station["newest"] for station in answer["stations"]] == [last, None, None]
 
 
+def test_what_stops_together_on_a_line_is_one_episode_with_its_end() -> None:
+    stopped = [1] * 20 + [0] * 15 + [1] * 25
+    later = [1] * 21 + [0] * 16 + [1] * 23
+
+    (one,) = service(courses({"a": stopped, "b": later})).describe(3600)["episodes"]
+
+    start = NOW - 59 * 120
+    assert (one["line"], one["kind"], one["stations"]) == ("weld", "silent", ["a", "b"])
+    assert (one["since"], one["until"]) == (start + 19 * 120, start + 36 * 120)
+
+
+def test_how_much_is_usual_does_not_follow_a_single_rush() -> None:
+    answer = service(courses({"a": [2] * 55 + [40] * 5})).describe(3600)
+
+    assert (answer["load"]["per_minute"], answer["load"]["usually"]) == (20.0, 1.0)
+
+
 def test_the_facility_is_still_seen_when_the_storage_is_away() -> None:
     history = MagicMock()
     history.newest_by_folder.side_effect = history.find.side_effect = ConnectionError

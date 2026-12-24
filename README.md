@@ -19,7 +19,7 @@ dashboard.
 <p>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png">
-  <img src="docs/screenshots/overview.png" alt="The overview of a facility with 48 stations: all files over time with the moments something went wrong, what needs somebody, and every line with its newest picture" width="100%">
+  <img src="docs/screenshots/overview.png" alt="The overview of a facility with 48 stations: what needs somebody, and for every line what went wrong in the last hours, from when to when" width="100%">
 </picture>
 </p>
 

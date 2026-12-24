@@ -1,8 +1,8 @@
 /** The facility at a glance: what needs somebody, how every station does, and whether the machine keeps up. */
 
 import { failure, get } from "../api.js";
-import { attention, incidents, problems } from "../attention.js";
-import { board, pulse } from "../board.js";
+import { attention, problems } from "../attention.js";
+import { flow, timeline } from "../board.js";
 import { h } from "../dom.js";
 import { count, plural } from "../format.js";
 import { MISSING, empty, heading, link, loading, notice } from "../parts.js";
@@ -27,8 +27,8 @@ export function render({ facility, status }, params) {
   return [
     heading(headline(data, wrong), ranges),
     reason && status && notice(MISSING[reason]),
-    h("div", { class: "now" }, data.available && stations.length > 0 && pulse(data, incidents(wrong)), attention(wrong, stations, params)),
-    stations.length > 0 ? board(stations, params) : empty(["No folder is watched yet. ", link("pipeline", { add: "folder" }, h("span", { class: "link" }, "Add a folder"))]),
+    attention(wrong, stations, params),
+    stations.length > 0 ? data.available && [flow(data), timeline(data, params)] : empty(["No folder is watched yet. ", link("pipeline", { add: "folder" }, h("span", { class: "link" }, "Add a folder"))]),
     isNew && empty("No results yet. Put a file into one of the watched folders."),
   ];
 }

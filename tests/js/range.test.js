@@ -10,7 +10,7 @@ beforeEach(() => {
 });
 
 test("a range that was chosen once holds on the other pages", () => {
-  assert.equal(withRange({}, "overview", storage).range, "1h");
+  assert.equal(withRange({}, "files", storage).range, "1h");
   assert.equal(withRange({ range: "6h" }, "overview", storage).range, "6h");
   assert.equal(withRange({ processor: "blob" }, "processors", storage).range, "6h");
 });
@@ -23,5 +23,12 @@ test("all is for metrics only and is not carried on", () => {
 });
 
 test("a range nobody knows is not used", () => {
-  assert.equal(withRange({ range: "constructor" }, "overview", storage).range, "1h");
+  assert.equal(withRange({ range: "constructor" }, "files", storage).range, "1h");
+});
+
+test("the overview begins with six hours, until somebody chooses", () => {
+  assert.equal(withRange({}, "overview", storage).range, "6h");
+  assert.equal(withRange({}, "metrics", storage).range, "1h");
+  withRange({ range: "24h" }, "metrics", storage);
+  assert.equal(withRange({}, "overview", storage).range, "24h");
 });

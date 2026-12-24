@@ -38,6 +38,12 @@ def with_troubles(*troubles: dict, **load: object):
     def change(body: dict) -> None:
         body["attention"] = [{**one, "since": time.time() - 30 * 60} for one in troubles]
         body["load"].update({"behind_minutes": None, **load})
+        now = time.time()
+        body["episodes"] = [
+            {**one, "line": "", "since": now - 30 * 60, "until": None} for one in troubles if one["stations"]
+        ]
+        over = {"kind": "failing", "stations": ["paint_shop_film_2"], "failed": 3, "files": 9}
+        body["episodes"].append({**over, "line": "", "since": now - 3 * 3600, "until": now - 2 * 3600})
         kinds = {key: one["kind"] for one in troubles for key in one["stations"]}
         for station in body["stations"]:
             station["state"] = kinds.get(station["key"], "well")
@@ -144,26 +150,32 @@ def test_every_page_shows_what_is_wrong_now(facility) -> None:
     expect(page.locator("#sources .failures")).to_have_text(["", "1", "", "", ""])
 
 
-def test_the_chart_marks_when_each_problem_began(facility) -> None:
+def test_the_timeline_shows_where_when_and_how_long(facility) -> None:
     page = facility(STOPPED, FAILING)
-    marks = page.locator(".mark")
+    welding = page.locator(".plant").filter(has_text="Welding")
+    stopped = welding.locator(".episode.lasts")
 
-    expect(marks).to_have_text(["Welding", "Barcode 2"])
-    chart = page.locator(".pulse-chart").bounding_box()
-    middle = marks.first.bounding_box()["x"] - chart["x"]
-    assert 0.45 < middle / chart["width"] < 0.55, "it began in the middle of the hour"
-    first, second = (mark.locator("span").bounding_box() for mark in marks.all())
-    assert second["y"] >= first["y"] + first["height"], "names do not cover each other"
+    expect(stopped).to_have_text("8 stations, no files")
+    track, bar = welding.locator(".track").bounding_box(), stopped.bounding_box()
+    assert 0.07 < bar["width"] / track["width"] < 0.1, "30 minutes of 6 hours"
+    assert abs(bar["x"] + bar["width"] - track["x"] - track["width"]) < 2, "it lasts until now"
+    over = page.locator(".plant").filter(has_text="Paint shop").locator(".episode:not(.lasts)")
+    expect(over).to_have_attribute("title", re.compile(r"^Film 2, 3 of 9 failed, \d\d:\d\d to \d\d:\d\d$"))
 
 
-def test_a_moment_of_the_chart_is_read_above_it(facility) -> None:
+def test_the_axis_of_the_timeline_has_the_times_of_the_clock(facility) -> None:
     page = facility()
-    name = page.locator(".pulse dt").first
-    expect(name).to_have_text("Files per minute")
 
-    page.locator(".pulse-chart").hover(position={"x": 60, "y": 60})
+    times = page.locator(".axis-of-time span:not(.now-mark)").all_inner_texts()
+    assert len(times) >= 5
+    assert all(re.fullmatch(r"\d\d:00", time) for time in times)
 
-    expect(name).to_have_text(re.compile(r"^Files per minute, \d\d:\d\d$"))
+
+def test_an_episode_of_one_station_leads_to_it(facility) -> None:
+    page = facility(FAILING)
+    page.locator(".episode", has_text="Barcode 2").click()
+
+    expect(page.locator("h1")).to_have_text("Barcode 2")
 
 
 def test_every_line_shows_what_it_saw_last(facility) -> None:

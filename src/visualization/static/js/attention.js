@@ -63,6 +63,3 @@ export function attention(all, stations, params) {
     all.length > MOST && h("details", { id: "more-problems" }, h("summary", null, `${all.length - MOST} more`), list(all.slice(MOST))),
   );
 }
-
-/** The moments for the chart: when each problem began, by the name of the place. */
-export const incidents = (all) => all.filter(({ since: from }) => from).map((one) => ({ since: one.since, text: said(one)[0] }));
