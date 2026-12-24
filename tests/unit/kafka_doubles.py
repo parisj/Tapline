@@ -31,8 +31,11 @@ def kafka_config(bootstrap_servers: str = "unused:9092") -> KafkaConfig:
     return replace(load_kafka_config(Path("src/config/kafka.toml")), bootstrap_servers=bootstrap_servers)
 
 
-def task_created(task_id: str, path: str = "/data/image.png", directory_key: str = "inbox") -> EventEnvelope:
+def task_created(
+    task_id: str, path: str = "/data/image.png", directory_key: str = "inbox", file_hash: str | None = None
+) -> EventEnvelope:
     payload = {"task_id": task_id, "directory_key": directory_key, "path": path, "fingerprint": "fp"}
+    payload |= {"file_hash": file_hash} if file_hash else {}  # Older messages have none.
     return EventEnvelope.create(EventType.TASK_CREATED, directory_key, payload)
 
 
@@ -218,6 +221,7 @@ class FakeProducerClient:
         self.failing_topics: set[str] = set()
         self.stalled = False
         self.delivered: list[tuple[str, dict[str, Any]]] = []
+        self.keys: dict[str, bytes] = {}  # by event id, without the audit log, which has none
         self._queue: deque[dict[str, Any]] = deque()
 
     def produce(self, **message: Any) -> None:
@@ -232,7 +236,10 @@ class FakeProducerClient:
             message = self._queue.popleft()
             failed = message["topic"] in self.failing_topics
             if not failed:
-                self.delivered.append((message["topic"], json.loads(message["value"])))
+                event = json.loads(message["value"])
+                self.delivered.append((message["topic"], event))
+                if "key" in message:
+                    self.keys[event["event_id"]] = message["key"]
             error = KafkaError(KafkaError._MSG_TIMED_OUT) if failed else None
             message["callback"](error, FakeMessage(topic=message["topic"]))
             settled += 1

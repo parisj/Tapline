@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import threading
 import time
 from typing import TYPE_CHECKING, Any
@@ -390,3 +391,22 @@ def test_two_directories_run_one_processor_with_their_own_settings(
     payloads = [event["payload"] for topic, event in kafka.delivered if topic == "tapline.metrics"]
     measured = {p["task_id"]: p["value"] for p in payloads if p["metric_name"] == "threshold"}
     assert measured == {"strict": 0.9, "loose": 0.1}
+
+
+@pytest.mark.parametrize("path_exists", [True, False])
+def test_the_events_of_a_task_have_the_key_of_the_task(
+    make_pool: Callable[..., KafkaWorkerPool], processor: ThresholdProcessor, image: str, path_exists: bool
+) -> None:
+    """Whoever reads the topic finds the life of a task in one partition, in its order."""
+    kafka = FakeProducerClient()
+    content = hashlib.sha256(b"image").hexdigest()
+    event = task_created("t-0", image if path_exists else f"{image}.gone", file_hash=content)
+    consumer = FakeConsumerClient([FakeMessage(event.to_json().encode(), topic=TASKS)])
+    pool = make_pool(processor, event_producer(kafka), commit_batch_size=1)
+
+    _start(pool, consumer)
+    _wait_for(lambda: consumer.commits != [])
+
+    keys = {e["event_type"]: kafka.keys[e["event_id"]] for topic, e in kafka.delivered if topic == TASKS}
+    end = "TASK_COMPLETED" if path_exists else "TASK_FAILED"
+    assert keys == {"TASK_STARTED": content.encode(), end: content.encode()}

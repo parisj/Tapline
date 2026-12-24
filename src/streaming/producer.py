@@ -404,7 +404,10 @@ class EventProducer:
         fingerprint: str,
         file_hash: str | None = None,
     ) -> EventEnvelope:
-        """Publish TASK_CREATED event."""
+        """Publish TASK_CREATED event.
+
+        The content of the file decides the partition, so that the tasks of one directory are shared by several workers.
+        """
         from src.domain.events import task_created_payload
 
         payload = task_created_payload(
@@ -415,7 +418,7 @@ class EventProducer:
             file_hash=file_hash,
         )
         event = self.create_event(EventType.TASK_CREATED, source_id, payload)
-        self.publish_with_audit(self._config.topic_jobs, event)
+        self.publish_with_audit(self._config.topic_jobs, event, key=file_hash)
         return event
 
     def publish_job_started(
@@ -424,8 +427,9 @@ class EventProducer:
         task_id: str,
         processor_name: str,
         processor_version: str,
+        key: str | None = None,
     ) -> EventEnvelope:
-        """Publish TASK_STARTED event."""
+        """Publish TASK_STARTED event. ``key`` is the hash of the file, to stay in the partition of the task."""
         from src.domain.events import task_started_payload
 
         payload = task_started_payload(
@@ -434,7 +438,7 @@ class EventProducer:
             processor_version=processor_version,
         )
         event = self.create_event(EventType.TASK_STARTED, source_id, payload)
-        self.publish_with_audit(self._config.topic_jobs, event)
+        self.publish_with_audit(self._config.topic_jobs, event, key=key)
         return event
 
     def publish_job_completed(
@@ -444,8 +448,9 @@ class EventProducer:
         processor_name: str,
         processor_version: str,
         duration_ms: float,
+        key: str | None = None,
     ) -> EventEnvelope:
-        """Publish TASK_COMPLETED event."""
+        """Publish TASK_COMPLETED event. ``key`` is the hash of the file, to stay in the partition of the task."""
         from src.domain.events import task_completed_payload
 
         payload = task_completed_payload(
@@ -455,7 +460,7 @@ class EventProducer:
             duration_ms=duration_ms,
         )
         event = self.create_event(EventType.TASK_COMPLETED, source_id, payload)
-        self.publish_with_audit(self._config.topic_jobs, event)
+        self.publish_with_audit(self._config.topic_jobs, event, key=key)
         return event
 
     def publish_job_failed(
@@ -466,8 +471,9 @@ class EventProducer:
         processor_name: str | None = None,
         processor_version: str | None = None,
         error_type: str | None = None,
+        key: str | None = None,
     ) -> EventEnvelope:
-        """Publish TASK_FAILED event."""
+        """Publish TASK_FAILED event. ``key`` is the hash of the file, to stay in the partition of the task."""
         from src.domain.events import task_failed_payload
 
         payload = task_failed_payload(
@@ -478,7 +484,7 @@ class EventProducer:
             error_type=error_type,
         )
         event = self.create_event(EventType.TASK_FAILED, source_id, payload)
-        self.publish_with_audit(self._config.topic_jobs, event)
+        self.publish_with_audit(self._config.topic_jobs, event, key=key)
         return event
 
     def publish_result_produced(

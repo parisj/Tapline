@@ -10,9 +10,11 @@ from __future__ import annotations
 import threading
 from pathlib import Path
 from threading import Timer
+from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
 import pytest
+from confluent_kafka import KafkaError, KafkaException
 from prometheus_client import REGISTRY
 
 import src.app.main as main_mod
@@ -28,6 +30,9 @@ from tests.unit.kafka_doubles import (
     kafka_config,
     task_created,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 
 def _make_runtime_config(**overrides: object) -> MagicMock:
@@ -52,6 +57,57 @@ def _make_obs_config() -> MagicMock:
     obs.metrics_enabled = True
     obs.metrics_port = 9000
     return obs
+
+
+@pytest.fixture(autouse=True)
+def create_missing_topics() -> Iterator[MagicMock]:
+    """No test asks a broker for its topics."""
+    with patch.object(main_mod, "create_missing_topics") as create:
+        yield create
+
+
+class TestTopics:
+    def test_the_pipeline_begins_when_kafka_has_answered(self, create_missing_topics: MagicMock) -> None:
+        """Otherwise the first file would create a topic with the default number of partitions."""
+        pool, observer = MagicMock(), MagicMock()
+        stop_events: list[threading.Event] = []
+        begun_too_early = []
+
+        def away_twice(*_: object) -> None:
+            begun_too_early.append(pool.start.called or observer.start.called)
+            if create_missing_topics.call_count < 3:
+                raise KafkaException(KafkaError(KafkaError._TRANSPORT))
+
+        create_missing_topics.side_effect = away_twice
+        observer.start.side_effect = lambda: stop_events[0].set()
+        with (
+            patch.object(main_mod, "build_app", return_value=(observer, pool, MagicMock(), MagicMock())),
+            patch.object(main_mod, "install_signal_handlers", side_effect=stop_events.append),
+            patch.object(main_mod, "_KAFKA_RETRY_SEC", 0.01),
+        ):
+            main_mod.run(_make_runtime_config(workers_max=3), _make_obs_config())
+
+        assert begun_too_early == [False, False, False]
+        assert create_missing_topics.call_args.args[1] == 3
+        pool.start.assert_called_once()
+
+    def test_a_stop_while_kafka_is_away_starts_nothing(self, create_missing_topics: MagicMock) -> None:
+        pool, observer = MagicMock(), MagicMock()
+        stop_events: list[threading.Event] = []
+
+        def away(*_: object) -> None:
+            stop_events[0].set()
+            raise KafkaException(KafkaError(KafkaError._TRANSPORT))
+
+        create_missing_topics.side_effect = away
+        with (
+            patch.object(main_mod, "build_app", return_value=(observer, pool, MagicMock(), MagicMock())),
+            patch.object(main_mod, "install_signal_handlers", side_effect=stop_events.append),
+        ):
+            main_mod.run(_make_runtime_config(), _make_obs_config())
+
+        pool.start.assert_not_called()
+        observer.start.assert_not_called()
 
 
 class TestBuildApp:

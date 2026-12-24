@@ -281,6 +281,10 @@ class TestPublishWithAudit:
         assert header_dict["source-partition-key"] == b"partition-k"
 
 
+def _task_keys(client: MagicMock) -> list[bytes]:
+    return [c.kwargs["key"] for c in client.produce.call_args_list if c.kwargs["topic"] == "tapline.tasks"]
+
+
 class TestConvenienceEvents:
     def test_publish_job_created_writes_to_jobs_topic(self) -> None:
         producer, client = _build_producer()
@@ -299,6 +303,31 @@ class TestConvenienceEvents:
         assert client.produce.call_count == 2
         topics = {c.kwargs["topic"] for c in client.produce.call_args_list}
         assert topics == {"tapline.tasks", "tapline.audit"}
+
+    def test_tasks_of_one_folder_are_spread_by_the_content_of_their_file(self) -> None:
+        """AC-TASK-3.1: the key decides the partition, and a partition has one worker. The source stays the folder."""
+        producer, client = _build_producer()
+
+        events = [
+            producer.publish_job_created(
+                source_id="inbox", task_id=content, directory_key="inbox", path="p", fingerprint="f", file_hash=content
+            )
+            for content in ("aa", "bb")
+        ]
+
+        assert _task_keys(client) == [b"aa", b"bb"]
+        assert [event.source_id for event in events] == ["inbox", "inbox"]
+        assert events[1].prev_hash == events[0].content_hash
+
+    def test_what_happens_to_a_task_stays_in_the_partition_of_the_task(self) -> None:
+        producer, client = _build_producer()
+
+        producer.publish_job_started("inbox", "t", "proc", "1.0", key="aa")
+        producer.publish_job_completed("inbox", "t", "proc", "1.0", 1.0, key="aa")
+        producer.publish_job_failed("inbox", "t", "error", key="aa")
+        producer.publish_job_failed("inbox", "t", "error")
+
+        assert _task_keys(client) == [b"aa", b"aa", b"aa", b"inbox"]
 
     def test_publish_metric_uses_processor_name_as_key(self) -> None:
         producer, client = _build_producer()

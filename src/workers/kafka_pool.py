@@ -315,6 +315,7 @@ class KafkaWorkerPool:
             self._producer.publish_job_started(
                 source_id=source_id,
                 task_id=job.task_id,
+                key=job.file_hash,
                 processor_name=processor_name,
                 processor_version=processor_version,
             )
@@ -398,6 +399,7 @@ class KafkaWorkerPool:
             self._producer.publish_job_completed(
                 source_id=source_id,
                 task_id=job.task_id,
+                key=job.file_hash,
                 processor_name=processor_name,
                 processor_version=processor_version,
                 duration_ms=exec_result.duration_ms,
@@ -431,6 +433,7 @@ class KafkaWorkerPool:
             self._producer.publish_job_failed(
                 source_id=source_id,
                 task_id=job.task_id,
+                key=job.file_hash,
                 error=error,
                 processor_name=processor_name,
                 processor_version=processor_version,
@@ -549,9 +552,13 @@ def _task_from(event: EventEnvelope) -> Task:
 
     """
     fields = {name: event.payload[name] for name in ("task_id", "directory_key", "path", "fingerprint")}
-    for name, value in {**fields, "source_id": event.source_id}.items():
+    file_hash = event.payload.get("file_hash")
+    texts = {**fields, "source_id": event.source_id, "file_hash": "" if file_hash is None else file_hash}
+    for name, value in texts.items():
         if not isinstance(value, str):
             msg = f"{name} is not a text: {value!r}"
             raise TypeError(msg)
-    event.source_id.encode("utf-8")  # The Kafka key of every event about this task; JSON also carries what is no UTF-8
-    return Task(created_at_unix=event.timestamp.timestamp(), **fields)
+    # The Kafka keys of the events about this task; JSON also carries what is no UTF-8
+    for key in (texts["source_id"], texts["file_hash"]):
+        key.encode("utf-8")
+    return Task(created_at_unix=event.timestamp.timestamp(), file_hash=file_hash, **fields)

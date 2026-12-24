@@ -42,6 +42,9 @@ Every event has an id, a type, a source, a time and a payload (`src/domain/event
 | `tapline.aggregates` | `AGGREGATE_COMPUTED` |
 | `tapline.audit` | A copy of the task and result events, linked by hashes |
 
+A task goes to a partition by the content of its file, and so do the events about it. The files of one directory are
+shared by all workers this way, while the life of one task stays in one partition, in its order.
+
 Events of one source are linked: each carries the hash of the one before. This helps to find gaps and accidental
 changes. It is not proof against tampering, because the hash covers the payload only and nothing signs it.
 

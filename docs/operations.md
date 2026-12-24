@@ -9,9 +9,15 @@
 | Prometheus | `localhost:9091` | Figures and history in the dashboard |
 | Grafana, Loki, Jaeger | | Optional. Dashboards and settings are in [`observability/`](../observability) |
 
-Let Prometheus read the pipeline on port 8000 and the aggregation on port 8001. Kafka creates missing topics with its
-own default number of partitions. Create the topics yourself when more than one worker should share the load; see
-"Limits".
+Let Prometheus read the pipeline on port 8000 and the aggregation on port 8001.
+
+At its start the pipeline waits for Kafka and creates the topics that are missing, with the partitions in `kafka.toml`.
+A partition is read by one worker, so the topic of the tasks needs at least as many partitions as there are workers. A
+topic that exists is never changed. When it has too few partitions, the log says so; add some with the tools of Kafka:
+
+```bash
+kafka-topics.sh --bootstrap-server localhost:9092 --alter --topic tapline.tasks --partitions 32
+```
 
 ## Maintenance
 
@@ -177,14 +183,15 @@ Addresses and secrets come from the environment or from `.env`, everything else 
 | `routes.toml` | `[route.<folder>]` | Processor, version and settings file of a folder |
 | `algorithms/*.toml` | | Settings of the processors. Their meaning is on the page of each processor |
 | `kafka.toml` | `[security]` | TLS and SASL |
+| | `[topics] jobs_partitions` and the others | Partitions of a topic when it is created |
 | `minio.toml` | `[connection] secure` | HTTPS to the storage |
 | | `[buckets]` | Names of the buckets |
 | `flink.toml` | `[windows] tumbling_size_sec` | Length of a window |
 | `observability.toml` | `[metrics] port`, `[tracing]`, `[logging]` | Metrics, traces and logs |
 | `dashboard.toml` | `[links]` | Links from the System page to other tools |
 
-These settings can be found in the files and are **not applied**: `max_wait_sec` in `pipeline.toml`, retention and maximum object size in
-`minio.toml`, partitions and schema registry in `kafka.toml`, `queue_maxsize` and `[evaluation]` in `pipeline.toml`,
+These settings can be found in the files and are **not applied**: retention and maximum object size in
+`minio.toml`, schema registry in `kafka.toml`, `queue_maxsize`, `max_wait_sec` and `[evaluation]` in `pipeline.toml`,
 and most of `flink.toml` without Flink.
 
 ## Security
@@ -236,8 +243,7 @@ work, and starts again where it left off.
 - A folder can only be processed again as a whole. A single failed file is not tried again by itself.
 - What was processed is remembered without an end, with about 200 bytes per file. If the machine crashes between
   the confirmation of Kafka and the entry, the files of that moment are processed twice.
-- One directory is worked on by one worker at a time, whatever `max_workers` says. Use more directories to use more
-  workers.
+- Files of a directory are processed at the same time, so they do not finish in the order in which they came.
 - A task may take 5 minutes at most. A longer one is given to another worker and runs twice.
 - An image that cannot be decoded counts as completed for the included processors, with 0 as result.
 - The dashboard reads the first 10,000 objects of a bucket and says so when there are more. Nothing is deleted

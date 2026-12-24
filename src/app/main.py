@@ -10,6 +10,7 @@ import threading
 import time
 from pathlib import Path
 
+from confluent_kafka import KafkaException
 from dotenv import load_dotenv
 
 from src.access.store import data_directory
@@ -37,6 +38,7 @@ from src.storage.config import load_minio_config
 from src.storage.minio_service import MinioStorageService
 from src.streaming.config import load_kafka_config
 from src.streaming.producer import EventProducer
+from src.streaming.topics import create_missing_topics
 from src.utils.logging import configure_logging, get_logger
 from src.workers.kafka_pool import KafkaWorkerPool
 
@@ -44,6 +46,7 @@ logger = get_logger("pipeline.app.main")
 
 # How long a stop waits for the search for files, so that it can remember what it has published
 _OBSERVER_STOP_TIMEOUT_SEC = 6.0
+_KAFKA_RETRY_SEC = 2.0
 
 # Version
 __version__ = "0.1.0"
@@ -96,6 +99,26 @@ def build_app(
     return observer, worker_pool, producer, storage
 
 
+def _topics_are_there(workers: int, stop: threading.Event) -> bool:
+    """Wait for Kafka and create what is missing. Returns False if the pipeline is stopped before Kafka answers.
+
+    Nothing may be published earlier, because that would create a topic with the default number of partitions.
+    """
+    config = load_kafka_config(Path("src/config/kafka.toml"))
+    is_reported = False
+    while not stop.is_set():
+        try:
+            create_missing_topics(config, workers)
+        except KafkaException as error:
+            if not is_reported:
+                logger.warning("Kafka does not answer at %s, waiting for it: %s", config.bootstrap_servers, error)
+                is_reported = True
+            stop.wait(_KAFKA_RETRY_SEC)
+        else:
+            return True
+    return False
+
+
 def run(cfg: RuntimeConfig, obs_config: ObservabilityConfig) -> None:
     """Run the streaming pipeline (ingest + workers).
 
@@ -120,12 +143,13 @@ def run(cfg: RuntimeConfig, obs_config: ObservabilityConfig) -> None:
         PIPELINE_UP.set(1)
         WORKER_POOL_SIZE.set(cfg.workers_max)
 
-        worker_pool.start()
-        time.sleep(0.5)  # Allow consumer group stabilization
-        fetcher.start()
-        observer.start()
+        if _topics_are_there(cfg.workers_max, stop):
+            worker_pool.start()
+            time.sleep(0.5)  # Allow consumer group stabilization
+            fetcher.start()
+            observer.start()
+            logger.info("Pipeline started. Ctrl+C to stop.")
 
-        logger.info("Pipeline started. Ctrl+C to stop.")
         logger.info(
             "Workers: %d, Directories: %d",
             cfg.workers_max,

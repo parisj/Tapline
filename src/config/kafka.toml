@@ -31,7 +31,10 @@ socket_timeout_ms = 30000
 socket_connection_setup_timeout_ms = 10000
 
 [topics]
-# Job lifecycle events (partitioned by source_id for ordering)
+# The numbers of partitions are used when a topic is created. Topics that exist are not changed.
+
+# Job lifecycle events (partitioned by the content of the file). One partition is read by one worker, so at least as
+# many partitions as workers
 jobs = "tapline.tasks"
 jobs_partitions = 32
 
