@@ -2,7 +2,7 @@
 
 import { artifactPath, failure } from "./api.js";
 import { h } from "./dom.js";
-import { bytes, number } from "./format.js";
+import { bytes, number, words } from "./format.js";
 import { breakable, loading } from "./parts.js";
 
 const MOST_FACTS = 40;
@@ -43,7 +43,7 @@ function content(file, name, answer) {
   if (type !== "json") return h("p", { class: "muted" }, "There is no preview for this type of file.");
   const { rows, isWhole } = facts(data);
   return [
-    h("dl", { class: "facts-list" }, rows.map(([key, text]) => h("div", null, h("dt", null, breakable(key || "value")), h("dd", null, text)))),
+    h("dl", { class: "facts-list" }, rows.map(([key, text]) => h("div", null, h("dt", null, words(key || "value")), h("dd", null, text)))),
     !isWhole && h("details", { id: `whole-${file.key}` }, h("summary", null, "Show the whole file"), h("pre", { tabindex: "0", "aria-label": name }, JSON.stringify(data, null, 2))),
   ];
 }

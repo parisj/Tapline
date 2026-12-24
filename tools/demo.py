@@ -12,12 +12,14 @@ import argparse
 import atexit
 import hashlib
 import json
+import math
 import random
 import shutil
 import tempfile
 import threading
 import time
 import zlib
+from collections import defaultdict
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import lru_cache, partial
@@ -74,6 +76,15 @@ PROCESSORS = ("blob_detection", "edge_detection", "image_quality", "histogram_an
 _SECONDS_PER_FILE = dict(zip(PROCESSORS, (0.018, 0.043, 0.007, 0.061, 0.24), strict=True))
 NEWEST = hashlib.sha256(b"demo 0").hexdigest()  # the task of the newest file of the first processor, for links to it
 _MINUTE = 60
+_SHARP = 120  # below it a picture is out of focus
+# What is recorded over time: the name, how it is aggregated, and whether it is in the report.
+_METRICS = {
+    "blob_detection": (("blob_count", 3), ("centroid", 96)),
+    "edge_detection": (("edge_density", 3),),
+    "image_quality": (("sharpness", 3), ("in_focus", 24)),
+    "histogram_analysis": (("mean_intensity", 3),),
+    "contour_analysis": (("shape", 8),),
+}
 _NAMES = dict(zip(PROCESSORS, ("washer", "seam", "label", "film", "seal"), strict=True))
 _FAILURES = ("No edge is stronger than the threshold 150", "The seam touches the border of the picture")
 
@@ -231,18 +242,42 @@ class DemoPrometheus:
         return PrometheusQueryResult(success=True, data={"status": "success", "data": {"result": result}})
 
 
-def _report(processor: str, objects: int, rng: np.random.Generator) -> dict[str, Any]:
+def _wave(at: float, minutes: float, shift: float = 0) -> float:
+    """Return a slow change between -1 and 1, because nothing in a real process jumps from file to file."""
+    return math.sin(2 * math.pi * at / (minutes * _MINUTE) + shift)
+
+
+def _wear(at: float) -> float:
+    """Return how far the seam has drifted: it grows until files fail, and then somebody corrects it."""
+    of_hour = at / _MINUTE % 60
+    return max(0.0, 1 - abs(of_hour - 37) / 14) if of_hour <= 41 else 0.0
+
+
+def _report(processor: str, objects: int, at: float, rng: np.random.Generator) -> dict[str, Any]:
     """Return what the processor would write about one file."""
+    sharpness = round(148 + 22 * _wave(at, 190) + float(rng.normal(0, 13)), 1)
     reports: dict[str, dict[str, Any]] = {
-        "blob_detection": {"blob_count": objects, "avg_blob_size": round(float(rng.normal(22, 4)), 1), "passed": True},
-        "edge_detection": {"edge_density": round(float(rng.beta(2, 9)), 3), "dominant_direction": "horizontal"},
-        "image_quality": {
-            "sharpness": round(float(rng.gamma(9, 14)), 1),
-            "brightness": round(float(rng.normal(180, 12)), 1),
-            "in_focus": True,
+        "blob_detection": {
+            "blob_count": objects,
+            "avg_blob_size": round(22 + 2 * _wave(at, 75) + float(rng.normal(0, 1)), 1),
         },
-        "histogram_analysis": {"mean_intensity": round(float(rng.normal(128, 9)), 1), "peaks": 2},
-        "contour_analysis": {"contours": objects, "shape": str(rng.choice(["round", "oval", "open"]))},
+        "edge_detection": {
+            "edge_density": round(0.16 + 0.02 * _wave(at, 50) + 0.17 * _wear(at) + float(rng.normal(0, 0.012)), 3),
+            "dominant_direction": "horizontal",
+        },
+        "image_quality": {
+            "sharpness": sharpness,
+            "brightness": round(float(rng.normal(180, 6)), 1),
+            "in_focus": sharpness > _SHARP,
+        },
+        "histogram_analysis": {
+            "mean_intensity": round(126 + 9 * _wave(at, 100, 2) + float(rng.normal(0, 2)), 1),
+            "peaks": 2,
+        },
+        "contour_analysis": {
+            "contours": objects,
+            "shape": str(rng.choice(["round", "oval", "open"], p=[0.6, 0.3, 0.1])),
+        },
     }
     return reports[processor]
 
@@ -277,6 +312,13 @@ class _DemoFile:
     task_id: str
 
 
+def _variant(processor: str, minute: int, chance: int) -> int:
+    """Return which picture a file is. How many parts lie on the table changes slowly, everything else by chance."""
+    if processor != "blob_detection":
+        return chance % VARIANTS
+    return round((VARIANTS - 1) * (0.5 + 0.36 * _wave(minute * _MINUTE, 42))) + chance % 3 - 1
+
+
 def _files_since(start: float, now: float) -> list[_DemoFile]:
     """Return the files DemoPrometheus counts, in the order they came."""
     found = []
@@ -285,7 +327,7 @@ def _files_since(start: float, now: float) -> list[_DemoFile]:
             completed, failed = _files(processor, minute)
             for i in range(completed + failed):
                 name = f"{_NAMES[processor]}_{minute % 100_000:05}{i}.jpg"
-                variant = zlib.crc32(name.encode()) % VARIANTS
+                variant = _variant(processor, minute, zlib.crc32(name.encode()))
                 path = _folders()[processor] / name
                 if not path.exists():
                     path.hardlink_to(path.with_name(f".{variant}.jpg"))
@@ -334,54 +376,47 @@ def _hash_of(processor: str, variant: int) -> str:
 def _fill(storage: DemoStorage, now: float, seconds: int) -> None:
     rng = np.random.default_rng(7)
     log = AuditLog.open(cast("MinioStorageService", storage))
+    measured: dict[tuple[str, str, int, int], list[Any]] = defaultdict(list)  # by processor, metric, kind and minute
     for file in _files_since(now - seconds, now):
         labels = {"task_id": file.task_id, "processor_name": file.processor, "processor_version": "1.0.0"}
         stored = []
         if not file.failed:
-            report = _report(file.processor, picture(file.processor, file.variant)[1], rng)
+            report = _report(file.processor, picture(file.processor, file.variant)[1], file.at, rng)
             content = json.dumps(report).encode()
             stored.append(_put_file(storage, content, "application/json", file.at, name="report.json", **labels))
-        if not file.failed and file.processor in {"blob_detection", "edge_detection"}:
+            places = {"centroid": {"x": rng.normal(180, 40), "y": rng.normal(120, 22)}}
+            for name, mask in _METRICS[file.processor]:
+                measured[file.processor, name, mask, int(file.at) // _MINUTE].append({**report, **places}[name])
+        if not file.failed and file.processor in {"blob_detection", "edge_detection", "contour_analysis"}:
             png = marked(file.processor, file.variant)
             stored.append(_put_file(storage, png, "image/png", file.at, name="overlay.png", **labels))
         _record(log, file, stored)
     log.save()
+    for (processor, name, mask, minute), values in measured.items():
+        _put_window(storage, Metric(processor, "1.0.0", name), mask, minute * _MINUTE, values)
 
-    metrics: tuple[tuple[str, str, int, Any], ...] = (
-        ("blob_detection", "blob_count", 3, lambda: int(rng.poisson(9))),
-        ("blob_detection", "centroid", 96, lambda: {"x": rng.normal(180, 40), "y": rng.normal(120, 22)}),
-        ("edge_detection", "edge_density", 3, lambda: float(rng.beta(2, 9))),
-        ("image_quality", "sharpness", 3, lambda: float(rng.gamma(9, 14))),
-        ("image_quality", "in_focus", 24, lambda: bool(rng.random() < 0.94)),
-        ("contour_analysis", "shape", 8, lambda: str(rng.choice(["round", "oval", "open"], p=[0.6, 0.3, 0.1]))),
-        ("histogram_analysis", "mean_intensity", 3, lambda: float(rng.normal(128, 9))),
-    )
-    for processor, name, mask, draw in metrics:
-        for window in range(20):
-            start = int(now) // _MINUTE * _MINUTE - (window + 1) * _MINUTE
-            values = [draw() for _ in range(12)]
-            numbers = [float(v) for v in values if isinstance(v, int | float)]
-            # As the aggregation writes it: the sum of no numbers is 0.
-            summary = {
-                "count": len(values),
-                "numeric_count": len(numbers),
-                "sum": sum(numbers, 0.0),
-                "min": min(numbers, default=None),
-                "max": max(numbers, default=None),
-            }
-            document = {
-                "processor_name": processor,
-                "processor_version": "1.0.0",
-                "metric_name": name,
-                "aggregation_mask": mask,
-                "window_start_unix": start,
-                "window_end_unix": start + _MINUTE,
-                "summary": summary,
-                "values": values,
-            }
-            key = document_key(Metric.of(document), start, "demo")
-            data = json.dumps(document).encode()
-            storage.put("aggregates", key, data, "application/json", start, **metadata_of(document))
+
+def _put_window(storage: DemoStorage, metric: Metric, mask: int, start: int, values: list[Any]) -> None:
+    """Store what was measured in a minute as the aggregation writes it. The sum of no numbers is 0."""
+    numbers = [float(value) for value in values if isinstance(value, int | float)]
+    document = {
+        "processor_name": metric.processor,
+        "processor_version": metric.version,
+        "metric_name": metric.name,
+        "aggregation_mask": mask,
+        "window_start_unix": start,
+        "window_end_unix": start + _MINUTE,
+        "summary": {
+            "count": len(values),
+            "numeric_count": len(numbers),
+            "sum": sum(numbers, 0.0),
+            "min": min(numbers, default=None),
+            "max": max(numbers, default=None),
+        },
+        "values": values,
+    }
+    key = document_key(metric, start, "demo")
+    storage.put("aggregates", key, json.dumps(document).encode(), "application/json", start, **metadata_of(document))
 
 
 @lru_cache(maxsize=1)

@@ -37,3 +37,16 @@ def test_the_files_of_the_demo_are_the_ones_its_figures_count() -> None:
     assert [file["state"] for file in files].count("failed") == edges["failed"] > 0
     assert len(files) == edges["completed"] + edges["failed"]
     assert client.get(f"/api/files/{files[0]['task_id']}/picture").mimetype == "image/webp"
+
+
+def test_what_the_demo_measures_over_time_is_what_its_reports_say() -> None:
+    client = demo.create_demo("data").test_client()
+
+    metrics = client.get("/api/metrics?refresh=true&time_range=60&algorithm=edge_detection").get_json()["metrics"]
+    newest = client.get("/api/files?processor=edge_detection&limit=50").get_json()["files"]
+    report = next(file for file in newest if file["state"] == "done")["artifacts"][0]
+    content = client.get(f"/api/artifacts/view/{report['bucket']}/{report['key']}").get_json()
+
+    (density,) = (metric for metric in metrics if metric["metric_name"] == "edge_density")
+    last = next(step for step in reversed(density["trend"]) if step["avg"] is not None)
+    assert last["min"] <= content["data"]["edge_density"] <= last["max"]

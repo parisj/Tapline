@@ -3,7 +3,7 @@
 import { failure, get } from "../api.js";
 import { h } from "../dom.js";
 import { fileLink, nameOf, preview, state } from "../file.js";
-import { clock, duration } from "../format.js";
+import { clock, duration, words } from "../format.js";
 import { breakable, choice, empty, heading, loading, notice, select, when } from "../parts.js";
 import { address } from "../router.js";
 
@@ -24,7 +24,7 @@ export const first = ({ files }) => (matchMedia("(min-width: 64rem)").matches ? 
 export function render({ files, names }, params) {
   const { processor = "", state: which = "", since, until } = params;
   const to = (changes) => address("files", { ...params, file: null, limit: null, ...changes });
-  const options = (names?.data?.names ?? []).map((name) => [name, name]);
+  const options = (names?.data?.names ?? []).map((name) => [name, words(name)]);
   return [
     heading("Files", [
       since && h("a", { class: "chip", href: to({ since: null, until: null }), "aria-label": `${clock(since)} to ${clock(until)}, remove` }, `${clock(since)} to ${clock(until)}`, h("span", { "aria-hidden": "true" }, "×")),
@@ -56,7 +56,7 @@ const row = (file, params) =>
     address("files", { ...params, file: file.task_id }),
     file.task_id === params.file,
     preview(file),
-    h("span", { class: "what" }, h("span", { class: "key" }, breakable(nameOf(file))), h("span", { class: file.error ? "danger" : "muted" }, file.error ?? breakable(file.processor_name ?? ""))),
+    h("span", { class: "what" }, h("span", { class: "key" }, breakable(nameOf(file))), h("span", { class: file.error ? "danger" : "muted" }, file.error ?? words(file.processor_name ?? ""))),
     file.duration_ms || file.error ? null : state(file),
     h("span", { class: "muted took" }, file.duration_ms && duration(file.duration_ms)),
     h("span", { class: "muted ended" }, when(file.at)),

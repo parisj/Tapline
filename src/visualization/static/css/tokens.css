@@ -1,57 +1,60 @@
-/* The design system in values. */
+/* The design system in values: black or paper, type the colour of bone or ink, cool for what is measured, warm for what needs somebody. */
 
 @font-face { font-family: Geist; font-weight: 100 900; font-display: swap; src: url("/static/fonts/Geist/Geist-Variable.woff2") format("woff2"); }
 @font-face { font-family: "Geist Mono"; font-weight: 100 900; font-display: swap; src: url("/static/fonts/Geist/GeistMono-Variable.woff2") format("woff2"); }
 
 :root {
-  --surface: #ffffff;
-  --ground: #fafaf8;
-  --selected: #eeeeea;
-  --line: #e4e4df;
-  --edge: #cbcbc4;
-  --text: #161616;
-  --muted: #666661;
-  --accent: #2c55b0;
-  --data: #4b78d0;
-  --art: #f4f4f1;
-  --art-line: #e2e2dc;
-  --good: #17704a;
-  --warning: #8f5f00;
-  --danger: #bf2f1a;
-  --failed: #d6452b;
-
+  --surface: #f4f3f0;
+  --ground: #eceae6;
+  --selected: #e3e1dc;
+  --line: #dcdad4;
+  --edge: #bdbbb4;
+  --text: #17181b;
+  --muted: #5f6169;
+  --accent: #46608f;
+  --data: #46608f;
+  --data-soft: #a9b8d3;
+  --art: #eceae6;
+  --art-line: #dedcd6;
+  --good: #46608f;
+  --warning: #86560a;
+  --danger: #ab4416;
+  --failed: #d2602b;
 
   --sans: Geist, system-ui, sans-serif;
   --mono: "Geist Mono", ui-monospace, monospace;
-  --label: 0.8125rem;
-  --body: 0.9375rem;
-  --title: 1.125rem;
-  --figure: 2.125rem;
+  --label: 0.875rem;
+  --body: 1rem;
+  --title: 1.25rem;
+  --figure: 2.75rem;
+  --page: 2.25rem;
+  --thin: 300;
 
   --s1: 0.25rem;
   --s2: 0.5rem;
   --s3: 0.75rem;
   --s4: 1rem;
-  --s5: 1.5rem;
-  --s6: 2.5rem;
+  --s5: 1.75rem;
+  --s6: 3rem;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --surface: #171716;
-    --ground: #111110;
-    --selected: #262624;
-    --line: #2b2b29;
-    --edge: #454541;
-    --text: #ededea;
-    --muted: #a1a19a;
-    --accent: #9db8f5;
-    --data: #5f8be0;
-    --art: #1c1c1a;
-    --art-line: #292927;
-    --good: #4cc38a;
-    --warning: #e2ad4a;
-    --danger: #ff8f78;
-    --failed: #ee6a50;
+    --surface: #000000;
+    --ground: #0b0c0e;
+    --selected: #15171b;
+    --line: #1b1d21;
+    --edge: #363a42;
+    --text: #e6e4df;
+    --muted: #8f929b;
+    --accent: #9fb3dc;
+    --data: #9fb3dc;
+    --data-soft: #3a4a6b;
+    --art: #000000;
+    --art-line: #101216;
+    --good: #9fb3dc;
+    --warning: #d9b888;
+    --danger: #f0986c;
+    --failed: #ec8453;
   }
 }

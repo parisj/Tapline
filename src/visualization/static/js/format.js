@@ -67,4 +67,10 @@ export const date = (seconds) => new Date(seconds * 1000).toLocaleDateString("en
 /** All files that were worked on, or null when one part is unknown. */
 export const worked = ({ completed, failed }) => (typeof completed === "number" && typeof failed === "number" ? completed + failed : null);
 
+/** A name from the code as it is read: blob_count becomes "Blob count". */
+export const words = (name) => {
+  const text = name.replaceAll("_", " ").trim();
+  return text ? text[0].toUpperCase() + text.slice(1) : name;
+};
+
 export const plural = (value, noun) => `${count(value)} ${noun}${value === 1 ? "" : "s"}`;
