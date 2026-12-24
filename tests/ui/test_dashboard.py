@@ -50,7 +50,6 @@ def test_no_page_shows_a_figure_it_cannot_know(open_page) -> None:
     expect(open_page("#/metrics", state="down").locator(".notice")).to_contain_text("storage does not answer")
     system = open_page("#/system", state="down")
     expect(system.get_by_text("The buckets are unknown: the storage does not answer.")).to_be_visible()
-    expect(system.get_by_text("The event history is unknown: the storage does not answer.")).to_be_visible()
     expect(system.locator("td .state.unknown")).to_have_text("Unknown")
 
 

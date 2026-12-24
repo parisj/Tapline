@@ -6,28 +6,18 @@ import { bytes, count } from "../format.js";
 import { heading, loading, notice, part, table } from "../parts.js";
 
 const STATES = { up: ["Up", null], down: ["Down", "danger"], unknown: ["Unknown", "warning"] };
-const AUDIT = {
-  valid: "The stored events match their hashes, and none is missing.",
-  invalid: "The stored event history was changed or is damaged.",
-  unknown: "The stored event history could not be read completely, so it is not verified.",
-  kafka_only: "Events are in Kafka but are not stored yet, so their history cannot be verified.",
-  no_events: "No event history is stored, so there is nothing to verify.",
-};
 
 export const title = () => "System";
 
-export const load = () => ({ status: get("status"), buckets: get("buckets"), audit: get("audit/verify") });
+export const load = () => ({ status: get("status"), buckets: get("buckets") });
 
-export const render = ({ status, buckets, audit }) => [
+export const render = ({ status, buckets }) => [
   heading("System"),
   section("Services", status, "The services are", ({ services }) => serviceTable(services)),
   section("Storage", buckets, "The buckets are", ({ buckets: rows }) => [
     rows.some(({ object_count }) => object_count === null) && notice("The storage does not answer, so its size is unknown."),
     storageTable(rows),
   ]),
-  section("Event history", audit, "The event history is", (result) =>
-    h("p", { class: result.status === "invalid" ? "danger" : null }, AUDIT[result.status]),
-  ),
 ];
 
 function section(name, result, subject, show) {

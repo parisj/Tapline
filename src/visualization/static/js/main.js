@@ -11,6 +11,7 @@ import * as metrics from "./views/metrics.js";
 import * as overview from "./views/overview.js";
 import * as pipeline from "./views/pipeline.js";
 import * as processors from "./views/processors.js";
+import * as security from "./views/security.js";
 import * as system from "./views/system.js";
 import * as tasks from "./views/tasks.js";
 import * as users from "./views/users.js";
@@ -21,7 +22,7 @@ import * as users from "./views/users.js";
  *   render(parts, params) -> nodes; a part that is still loading is undefined
  *   title(params)         -> text
  */
-const VIEWS = { overview, tasks, metrics, processors, pipeline, log, users, system, account };
+const VIEWS = { overview, tasks, metrics, processors, pipeline, log, users, security, system, account };
 const REFRESH_MS = 30_000;
 const PATIENCE_MS = 200;
 const CHOOSING_MS = 60_000;
