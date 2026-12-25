@@ -525,6 +525,7 @@ class EventProducer:
         value: Any,
         aggregation_mask: int,
         meta: dict[str, Any] | None = None,
+        directory_key: str | None = None,
     ) -> EventEnvelope:
         """Publish METRIC_EMITTED event to metrics topic.
 
@@ -540,6 +541,7 @@ class EventProducer:
             value=value,
             aggregation_mask=aggregation_mask,
             meta=meta,
+            directory_key=directory_key,
         )
         # Use processor_name as partition key for metric aggregation
         event = self.create_event(EventType.METRIC_EMITTED, processor_name, payload)

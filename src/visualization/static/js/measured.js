@@ -2,6 +2,7 @@
 
 import { failure, get } from "./api.js";
 import { course, scatter } from "./charts.js";
+import { distance } from "./compare.js";
 import { h } from "./dom.js";
 import { number, percent, plural, timeAxis, words } from "./format.js";
 import { loading, notice } from "./parts.js";
@@ -52,13 +53,26 @@ export function panel(metric, range, more, hasProcessor = true) {
   );
 }
 
-function numeric(metric) {
+/** The same for one station, with its distance to the middle of all stations that are measured in the same way. */
+export function stationPanel(group, one, range) {
+  const metric = { ...group, count: one.count, avg: one.mean, min: one.min, max: one.max, trend: one.trend };
+  const name = words(group.metric_name);
+  const others = group.stations.length - 1;
+  return h(
+    "section",
+    { class: "panel", "aria-label": name },
+    h("header", null, h("h2", null, h("a", { href: address("metrics", { metric: group.metric_name, processor: group.processor_name, version: group.processor_version, station: one.station, range }) }, name)), h("span", { class: "muted" }, plural(one.count, "value"))),
+    isNumeric(metric) ? numeric(metric, others > 0 && distance(one.mean, group.middle), one.differs) : Object.keys(one.tally).length ? shares(one.tally) : h("p", { class: "muted" }, "Places are only drawn for all stations together."),
+  );
+}
+
+function numeric(metric, away, differs) {
   const { metric_name: name, processor_name: processor, avg, min, max } = metric;
   const steps = stepsOf(metric);
   const rate = isRate(metric);
   const text = show(metric);
   return [
-    facts([["Latest", text(newestOf(steps)?.avg)], [rate ? "Yes, in total" : "Mean", text(avg)], ...(rate ? [] : [["Lowest", text(min)], ["Highest", text(max)]])]),
+    facts([["Latest", text(newestOf(steps)?.avg)], [rate ? "Yes, in total" : "Mean", text(avg)], ...(rate ? [] : [["Lowest", text(min)], ["Highest", text(max)]]), ...(away ? [["To the median of all", h("span", { class: differs && "needs" }, away)]] : [])]),
     steps.length > 1 &&
       course({
         label: `${words(name)} of ${words(processor)}`,

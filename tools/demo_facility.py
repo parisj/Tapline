@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     import random
@@ -36,6 +36,7 @@ _LINES = {
     "assembly": [("screws", "blob", 4), ("gasket", "contour", 4)],
     "packaging": [("barcode", "image", 5), ("count", "blob", 3)],
 }
+_FAR_OFF = {"welding_seam_5": 1.6, "packaging_barcode_3": 0.62, "paint_shop_film_2": 1.18}
 _KINDS = {name.split("_")[0]: name for name in PROCESSORS}
 
 
@@ -62,6 +63,18 @@ class Facility:
             came += 1
         failed = sum(chance.random() < 0.4 for _ in range(came)) if is_failing else 0
         return came - failed, failed
+
+    def measured_at(self, station: Station, report: dict[str, Any]) -> dict[str, Any]:
+        """Shift the numbers of a station: no two cameras see the same, and a few see something else entirely."""
+        place = self.stations.index(station)
+        factor = 1 + 0.05 * ((place * 7 % 11) / 5 - 1)
+        factor *= _FAR_OFF.get(station.key, 1)
+        found = {
+            name: round(value * factor, 3) if isinstance(value, float) else value for name, value in report.items()
+        }
+        if "in_focus" in found:
+            found["in_focus"] = found["sharpness"] > 120
+        return found
 
     @staticmethod
     def _running(minute: int, begin: int, length: int) -> list[int]:

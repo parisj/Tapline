@@ -40,7 +40,7 @@ from src.dispatch.routes import load_routes_toml
 from src.domain.events import EventEnvelope, EventType
 from src.setup.edit import Change
 from src.setup.review import fingerprint
-from src.storage.metric_documents import Metric, document_key, metadata_of
+from src.storage.metric_documents import Metric, by_station, document_key, metadata_of
 from src.storage.minio_service import ConflictError
 from src.storage.models import hash_to_key
 from src.visualization import api_server
@@ -441,10 +441,11 @@ class DemoFiles:
             newest = max(i for i, file in enumerate(files) if file.processor == PROCESSORS[0] and not file.failed)
             files[newest] = replace(files[newest], task_id=NEWEST)
         self._until, self._is_first = now, False
-        measured: dict[tuple[str, str, int, int], list[Any]] = defaultdict(list)  # by processor, metric, kind, minute
+        # Values and where they came from, by processor, metric, kind and minute
+        measured: dict[tuple[str, str, int, int], list[tuple[Any, str]]] = defaultdict(list)
         for file in files:
             for name, mask, value in self._process(file):
-                measured[file.processor, name, mask, int(file.at) // _MINUTE].append(value)
+                measured[file.processor, name, mask, int(file.at) // _MINUTE].append((value, file.station.key))
         if files:
             self._log.save()
         for (processor, name, mask, minute), values in measured.items():
@@ -464,6 +465,8 @@ class DemoFiles:
         rng = self._rng
         labels = {"task_id": file.task_id, "processor_name": file.processor, "processor_version": "1.0.0"}
         report = _report(file.processor, picture(file.processor, file.variant)[1], file.at, rng)
+        if file.station.group:
+            report = FACILITY.measured_at(file.station, report)
         if is_known:
             content = json.dumps(report).encode()
             stored = [_put_file(self._storage, content, "application/json", file.at, name="report.json", **labels)]
@@ -472,7 +475,10 @@ class DemoFiles:
                 stored.append(_put_file(self._storage, png, "image/png", file.at, name="overlay.png", **labels))
             _record(self._log, file, stored)
         places = {"centroid": {"x": rng.normal(180, 40), "y": rng.normal(120, 22)}}
-        return [(name, mask, {**report, **places}[name]) for name, mask in _METRICS[file.processor]]
+        found = [(name, mask, {**report, **places}[name]) for name, mask in _METRICS[file.processor]]
+        if file.station.group and file.processor == "edge_detection":  # Two processors can measure the same.
+            found.append(("sharpness", 3, round(float(rng.normal(62, 4)), 1)))
+        return found
 
 
 def _keep_going(files: DemoFiles) -> None:
@@ -482,8 +488,9 @@ def _keep_going(files: DemoFiles) -> None:
         files.catch_up(time.time())
 
 
-def _put_window(storage: DemoStorage, metric: Metric, mask: int, start: int, values: list[Any]) -> None:
+def _put_window(storage: DemoStorage, metric: Metric, mask: int, start: int, measured: list[tuple[Any, str]]) -> None:
     """Store what was measured in a minute as the aggregation writes it. The sum of no numbers is 0."""
+    values = [value for value, _ in measured]
     numbers = [float(value) for value in values if isinstance(value, int | float)]
     document = {
         "processor_name": metric.processor,
@@ -500,6 +507,7 @@ def _put_window(storage: DemoStorage, metric: Metric, mask: int, start: int, val
             "max": max(numbers, default=None),
         },
         "values": values,
+        "stations": by_station(values, [station for _, station in measured]),
     }
     key = document_key(metric, start, "demo")
     storage.put("aggregates", key, json.dumps(document).encode(), "application/json", start, **metadata_of(document))
