@@ -22,7 +22,7 @@ HOSTS = ["zurich_host_1", "zurich_host_2", "zurich_host_3", "zurich_host_5"]
 def cause(kind: str, folders: list[str], **more: object) -> dict:
     known = {"failed": 0, "files": 0, "scope": "folder", "name": None, "reason": None, "file": None, "metric": None}
     course = {"value": None, "usual": [1.0, 3.0], "values": [2.0] * 40 + [None] * 20}
-    return {**known, **course, "kind": kind, "folders": folders, "since": time.time() - 1800, **more}
+    return {**known, **course, "kind": kind, "folders": folders, **more}
 
 
 FAILING = cause(
@@ -43,7 +43,8 @@ STRANGE = cause(
 
 def with_causes(*causes: dict, **load: object):
     def change(body: dict) -> None:
-        states = {key: (one["kind"], one["metric"], one["since"]) for one in causes for key in one["folders"]}
+        since = time.time() - 1800  # from when it is asked: the tests may run for minutes
+        states = {key: (one["kind"], one["metric"], since) for one in causes for key in one["folders"]}
         owners = {folder["key"]: folder["processor"] for folder in body["folders"]}
         for folder in body["folders"]:
             folder["state"], folder["metric"], folder["since"] = states.get(folder["key"], ("well", None, None))
@@ -55,8 +56,8 @@ def with_causes(*causes: dict, **load: object):
                 if owners[key] == signal["processor"]
                 and (one["kind"] != "drifting" or one["metric"] == signal["metric"])
             ]
-            signal.update(wrong=len(own), since=time.time() - 1800 if own else None)
-        body["attention"] = list(causes)
+            signal.update(wrong=len(own), since=since if own else None)
+        body["attention"] = [{**one, "since": since} for one in causes]
         body["load"].update({"behind_minutes": None, **load})
 
     return lambda page: answer_with(page, "**/api/signals?*", change)
