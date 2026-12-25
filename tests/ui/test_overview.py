@@ -193,6 +193,32 @@ def test_the_times_of_the_axis_never_cover_each_other(facility, width: int) -> N
         assert band >= 96
 
 
+@pytest.mark.parametrize("width", [390, 1100, 1280, 1440])
+def test_the_times_of_the_axis_have_room_at_every_time_of_the_day(open_page, width: int) -> None:
+    """Where a round time stands on the axis changes with the clock, so one look says little."""
+    page = open_page("#/system", width=width, stations=FACILITY.stations)
+    collisions = []
+    for minutes in range(0, 240, 10):
+
+        def later(body: dict, seconds: int = minutes * 60) -> None:
+            body["times"] = [time + seconds for time in body["times"]]
+
+        page.unroute_all(behavior="wait")
+        answer_with(page, "**/api/stations?*", later)
+        page.evaluate("location.hash = '#/system'")
+        expect(page.locator("h1")).to_have_text("System")
+        page.evaluate("location.hash = '#/overview?range=6h'")
+        page.locator(".line-row").first.wait_for()
+        ends = page.evaluate(
+            """() => [...document.querySelectorAll(".axis-of-time > span")].map((name) => name.getBoundingClientRect())
+              .filter(({ width }) => width).map(({ left, right }) => [left, right]).sort((a, b) => a[0] - b[0])"""
+        )
+        if any(end + 4 > begin for (_, end), (begin, _) in pairwise(ends)):
+            collisions.append(minutes)
+
+    assert collisions == []
+
+
 def test_all_lines_fit_on_one_screen(facility) -> None:
     page = facility(STOPPED, FAILING)
     page.set_viewport_size({"width": 1440, "height": 900})

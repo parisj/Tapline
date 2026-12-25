@@ -145,7 +145,7 @@ select, .button { height: 2.25rem; padding-inline: var(--s3); border: 1px solid 
 .axis-of-time { container-type: inline-size; position: relative; height: 1.25rem; }
 .axis-of-time > span { position: absolute; transform: translateX(-50%); }
 /* The names of the times need room. Where there is little, every other one goes, and then all but the ends. */
-@container (max-width: 17rem) { .axis-of-time > span:nth-child(even):not(.is-now) { display: none; } }
+@container (max-width: 17rem) { .axis-of-time > :is(span:nth-child(even):not(.is-now), .is-near-now) { display: none; } }
 @container (max-width: 11rem) { .axis-of-time > span:not(.is-now) { display: none; } }
 .axis-of-time > .is-now { right: 0; transform: none; }
 .line-row { height: 4.5rem; border-top: 1px solid var(--line); }
