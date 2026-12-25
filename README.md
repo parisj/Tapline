@@ -9,23 +9,47 @@
 
 [Try it](#try-it) · [Run it](#run-it) · [Set it up](#set-it-up) · [Write a processor](#write-a-processor) · [Work with Claude](#work-with-claude) · [How it works](#how-it-works) · [Documentation](#documentation)
 
-Tapline watches folders, here and on other devices, and runs a processor of yours on every new file: an image from a
-camera, a scan from a machine, an export from another system. It keeps what the processor produced and sums up its
-measurements minute by minute, so that you see at once when something drifts.
+Tapline watches folders, here and on other devices, and runs code of yours on every new file: a picture, a table, a log, a
+recording, whatever your code can read. It keeps what your code measured, learns what is usual, and shows you when
+something is not.
 
-You write the processor, one Python class. Tapline brings the queue, the workers, the storage, the statistics and the
-dashboard.
+You write one Python class. Tapline brings the queue, the workers, the storage, the statistics and the dashboard.
+
+<p>
+<a href="docs/video/tapline.mp4"><img src="docs/video/tapline.webp" alt="A film of 38 seconds: files become values, a value becomes a curve, the curve leaves its usual range and ends up as a card in the control center. A click leads to the signal and its newest file. A setting is tried before it is saved. The same on a phone" width="100%"></a>
+</p>
+
+## What you see
 
 <p>
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png">
-  <img src="docs/screenshots/overview.png" alt="The overview of a facility with 48 stations: one row per line with its figures and the times something was wrong, and beside them the stations of the chosen line" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/control-dark.png">
+  <img src="docs/screenshots/control.png" alt="The control center: three cards show what is wrong, a log with an unreadable line, a sensor that stopped and a recording that got too quiet. Below them one row for each signal with its value, its course and its usual range" width="100%">
 </picture>
 </p>
 
+**The control center shows what is wrong, with its evidence.** The file that failed with the place marked, or the curve from
+the moment it changed. What has one cause is one card, also when it concerns 20 folders. It fits on one screen, with 5
+folders or 2,000.
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src="docs/screenshots/signal.png" alt="One signal: the loudness of a line with its usual range, its course, the newest recording and the newest files"><br><b>What happened there?</b> One signal, with its value, its usual range, its newest files and where they come from.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/files.png" alt="The list of files, and the open one beside it"><br><b>What became of a file?</b> Every file with what is in it, what was measured, or the reason why it failed.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/screenshots/values.png" alt="All folders that measure the same, next to each other on one scale"><br><b>Is it only this one?</b> All places that measure the same, on one scale.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/edit.png" alt="Settings of a processor, with a comparison of what they would measure"><br><b>What if?</b> Try other settings on your files before you save them.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/screenshots/log.png" alt="The log of changes"><br><b>Who changed it?</b> Old value, new value, name, time and reason.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/security.png" alt="The page Security, with the state of the stored files, the event history and the log of changes"><br><b>Is it still what was stored?</b> Files, events and changes, checked by their hashes.</td>
+</tr>
+</table>
+
 ## Try it
 
-The demo is the real dashboard with a made-up facility of 48 stations. On Linux it needs nothing but [pixi](https://pixi.sh).
+The demo is the real dashboard with made-up files in 48 folders. On Linux it needs nothing but [pixi](https://pixi.sh).
 
 ```bash
 git clone https://github.com/parisj/Tapline.git
@@ -36,23 +60,8 @@ pixi run demo          # http://localhost:5007
 Everybody can look around. To change settings, sign in as `editor` with the password `tapline-demo`; `viewer`,
 `developer` and `admin` have the same one. Changes stay in the demo and are gone when it stops.
 
-<kbd>Ctrl</kbd> <kbd>K</kbd> finds pages, settings, metrics and files. A file opens beside the page you are on, <kbd>↑</kbd> and
-<kbd>↓</kbd> go to the next one, <kbd>Esc</kbd> closes it.
-
-<table>
-<tr>
-<td width="50%" valign="top"><img src="docs/screenshots/files.png" alt="The list of files, and the open one beside it with its picture and what was measured"><br><b>What became of a file?</b> Every file with its picture, its result, or the reason why it failed.</td>
-<td width="50%" valign="top"><img src="docs/screenshots/metric.png" alt="All metrics: their latest value, mean and range, and how they changed"><br><b>What was measured?</b> Every metric with its range, over time.</td>
-</tr>
-<tr>
-<td width="50%" valign="top"><img src="docs/screenshots/edit.png" alt="Settings of a processor, with a comparison of what they would measure"><br><b>What if?</b> Try other settings on your files before you save them.</td>
-<td width="50%" valign="top"><img src="docs/screenshots/log.png" alt="The log of changes"><br><b>Who changed it?</b> Old value, new value, name, time and reason.</td>
-</tr>
-<tr>
-<td width="50%" valign="top"><img src="docs/screenshots/security.png" alt="The page Security, with the state of the stored files, the event history and the log of changes"><br><b>Is it still what was stored?</b> Files, events and changes, checked by their hashes.</td>
-<td width="50%" valign="top"><img src="docs/screenshots/pipeline.png" alt="The folders with their processors, and the settings of the pipeline"><br><b>What runs, and with which settings?</b> Folders, devices and behaviour, on one page.</td>
-</tr>
-</table>
+<kbd>Ctrl</kbd> <kbd>K</kbd> finds pages, signals, places, settings and files. A file opens beside the page you are on,
+<kbd>↑</kbd> and <kbd>↓</kbd> go to the next one, <kbd>Esc</kbd> closes it.
 
 ## Run it
 
@@ -69,19 +78,20 @@ pixi run pipeline                       # ingest, workers and aggregation
 pixi run dashboard                      # in a second terminal: http://localhost:5007
 ```
 
-Put an image into `input/blob_detection`, and it appears in the dashboard a few seconds later. How to open the dashboard
+Put an image into `input/blob_detection`, and it appears in the dashboard a few seconds later. For other files, let one of
+the processors [below](#write-a-processor) watch a folder. How to open the dashboard
 to others, and what to watch: [docs/operations.md](docs/operations.md).
 
 ## Set it up
 
 | You want to | In the dashboard | Or on the command line |
 |---|---|---|
-| Change a setting | Open the processor, *Settings*, *Edit*. *Try it* shows first what would change | Edit its file in [`src/config/algorithms`](src/config/algorithms) |
-| Watch another folder | *Pipeline*, *Add a folder* | `pixi run watch-folder input/line2 --processor blob_detection` |
-| Watch a folder on another device | *Pipeline*, *Add a client*, then the folder | `pixi run add-client line_pc 192.168.1.30 --user camera` |
+| Change a setting | *Processors*, the processor, *Settings*, *Edit*. *Try it* shows first what would change | Edit its file in [`src/config/algorithms`](src/config/algorithms) |
+| Watch another folder | *Settings*, *Pipeline*, *Add a folder* | `pixi run watch-folder input/line2 --processor blob_detection` |
+| Watch a folder on another device | *Settings*, *Pipeline*, *Add a client*, then the folder | `pixi run add-client line_pc 192.168.1.30 --user camera` |
 | Add a processor | With Claude | `pixi run new-processor part_size --folder input/parts` |
-| Manage users | *Users* | `pixi run user add eve --role editor` |
-| Know whether everything is right | *Pipeline* | `pixi run check-setup` |
+| Manage users | *Settings*, *Users* | `pixi run user add eve --role editor` |
+| Know whether everything is right | *Settings*, *Pipeline* | `pixi run check-setup` |
 
 **Restart the pipeline after a change.** It reads its settings when it starts. *Pipeline* says whether the running one
 already uses what is shown.
@@ -158,8 +168,8 @@ Its settings file holds what differs from the defaults, or all of them:
 dark_below = 60
 ```
 
-Restart the pipeline and the dashboard. The folder has a line on the overview, `dark.png` belongs to every task,
-`dark_below` can be changed in the dashboard, and `brightness` has a distribution. The flags say how a measurement is
+Restart the pipeline and the dashboard. `brightness` is a signal with its course and, after two hours, its usual range.
+`dark.png` stands beside every file, and `dark_below` can be changed in the dashboard. The flags say how a measurement is
 summed up:
 
 | Flag | For | Shown as |
@@ -171,8 +181,19 @@ summed up:
 | `SCATTER_ELLIPSE` | Positions `{"x": …, "y": …}` | Points, with an outline at two standard deviations |
 | `DENSITY_MAP` | Positions | Heat map |
 
-Processors for blobs, edges, contours, brightness, image quality and YOLO segmentation are included. More:
-[docs/processors.md](docs/processors.md).
+**Any file will do.** A processor gets the bytes of the file and says which endings it reads, such as
+`files = (".csv",)`. Tables, texts, WAV sound and pictures are shown in the dashboard. Included are:
+
+| Processor | Measures |
+|---|---|
+| `table_check` | Missing values in CSV files, and whether columns of numbers hold numbers |
+| `log_scan` | Errors per 1,000 lines of a log |
+| `vibration` | Level and main frequency of a sensor, from a CSV file |
+| `sound_level` | Loudness and silence of WAV files |
+| `blob_detection`, `edge_detection`, `contour_analysis`, `histogram_analysis`, `image_quality` | Pictures |
+| `model_yolo_segmentation` | Objects in pictures, with YOLO |
+
+More: [docs/processors.md](docs/processors.md).
 
 ## Work with Claude
 
@@ -216,7 +237,7 @@ Every part can stop and start on its own; what was not finished is done again. M
 - **No result is lost silently.** A file counts as done only when its results are stored and Kafka has confirmed its
   events.
 - **The numbers are right.** Statistics match NumPy. Broken values are left out and counted. What cannot be read is shown
-  as unknown, with the reason, and never as zero.
+  as unknown, with the reason, and never as zero. A usual range is only said after two hours of values.
 - **It is tested.** The pipeline, the dashboard in a real browser, and every command and example on this page.
 
 And what it does not do: a single failed file is not tried again by itself, and stored results are kept without an end.
