@@ -11,6 +11,8 @@ import { address } from "../router.js";
 
 export const title = () => "Overview";
 
+export const local = ["line"];
+
 export const load = ({ range }) => ({ facility: get("stations", { range }), status: get("status") });
 
 export function render({ facility, status }, params) {

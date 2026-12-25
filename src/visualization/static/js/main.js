@@ -11,6 +11,7 @@ import { address, parse } from "./router.js";
 import { createSearch } from "./search.js";
 import { CHANGED, ROLES, includes, session } from "./session.js";
 import * as account from "./views/account.js";
+import * as connections from "./views/connections.js";
 import * as files from "./views/files.js";
 import * as log from "./views/log.js";
 import * as metrics from "./views/metrics.js";
@@ -26,9 +27,11 @@ import * as users from "./views/users.js";
  *   load(params)          -> { part: promise }; a slow part does not hold up the others
  *   render(parts, params) -> nodes; a part that is still loading is undefined
  *   title(params)         -> text
+ *   local                 -> params that only change what is shown of the answers (optional)
+ *   isOther(before, after) -> whether these params are about something else, which begins at its top (optional)
  *   first(parts)          -> the file that is open when the address names none (optional)
  */
-const VIEWS = { overview, files, metrics, processors, pipeline, log, users, security, system, account };
+const VIEWS = { overview, connections, files, metrics, processors, pipeline, log, users, security, system, account };
 const REFRESH_MS = 30_000;
 const PATIENCE_MS = 200;
 const CHOOSING_MS = 60_000;
@@ -53,13 +56,20 @@ function open() {
   }
   const { page, params: named } = parse(location.hash);
   const params = withRange(named, page);
-  const { file, line: _, ...rest } = params; // Neither a file nor a line needs other answers.
+  const { file } = params;
+  const held = ["file", ...(VIEWS[page].local ?? [])]; // What needs no other answers from the server.
+  const rest = Object.fromEntries(Object.entries(params).filter(([key]) => !held.includes(key)));
   const place = JSON.stringify([page, rest]);
   inspector.show(page === "account" ? null : file);
   if (place === visit.place) {
     // Only another file or line: the page stays as it is and marks what is open.
+    const isOther = VIEWS[page].isOther?.(visit.params, params);
     Object.assign(visit, { hash: location.hash, params, hasOpenedFirst: true });
     if (visit.drawn !== null && !main.querySelector("form")) redraw(visit); // What was typed must stay.
+    if (isOther) {
+      main.querySelector("nav.scroll [aria-current]")?.scrollIntoView({ block: "nearest" });
+      scrollTo(0, 0);
+    }
     return;
   }
   visit = { hash: location.hash, page, params, place, parts: {}, drawn: null, isNewPage: visit.page !== null && visit.page !== page };
@@ -132,13 +142,14 @@ function draw(target) {
 }
 
 function redraw(target, isFirst = false) {
+  const trail = focusTrail(); // Before drawing, because a field that stays the same element is moved by it.
   const nodes = VIEWS[target.page].render(target.parts, target.params).flat(Infinity).filter(Boolean);
   if (isFirst && target.isNewPage) {
     main.replaceChildren(...nodes);
     main.querySelector("h1").focus({ preventScroll: true });
     scrollTo(0, 0);
   } else {
-    replaceInPlace(nodes, isFirst);
+    replaceInPlace(nodes, isFirst, trail);
   }
   showChosen(target);
 }
@@ -155,9 +166,7 @@ function showChosen(target) {
  * Swaps the content but keeps the reader's place: focus, opened tables and scrolled areas.
  * For another address only the areas stay that say they have the same content. The others start at their top.
  */
-function replaceInPlace(nodes, isOtherAddress) {
-  const focused = main.contains(document.activeElement) && document.activeElement !== main ? document.activeElement : null;
-  const trail = focused && trailTo(focused);
+function replaceInPlace(nodes, isOtherAddress, trail) {
   const opened = [...main.querySelectorAll("details[open]")].map((details) => details.id);
   const scrolled = [...main.querySelectorAll(SCROLLED)].map((area) => ({ content: area.dataset.content, place: [area.scrollLeft, area.scrollTop] }));
 
@@ -171,6 +180,8 @@ function replaceInPlace(nodes, isOtherAddress) {
   });
   if (trail) restoreFocus(trail, visit);
 }
+
+const focusTrail = () => (main.contains(document.activeElement) && document.activeElement !== main ? trailTo(document.activeElement) : null);
 
 /** Describes an element so that its successor can be found after the content was replaced. */
 function trailTo(element) {

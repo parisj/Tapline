@@ -2,6 +2,7 @@
 
 import { h } from "./dom.js";
 import { fileLink, nameOf, preview } from "./file.js";
+import { keepFitted } from "./fit.js";
 import { clock, count, percent, since, words } from "./format.js";
 import { when } from "./parts.js";
 import { address } from "./router.js";
@@ -9,7 +10,8 @@ import { address } from "./router.js";
 const TICKS = 4;
 const MOST_FILES = 3;
 const MOST_REASONS = 4;
-const MOST_HAPPENED = 6;
+const MOST_HAPPENED = 12;
+const MOST_WRONG = 4;
 const TOGETHER = 600; // seconds between the first and the last station of one cause, as on the server
 
 export const stationAddress = ({ key, processor }, params = {}) => address("processors", { processor, station: key, ...params });
@@ -107,18 +109,13 @@ export function facility(data, params, seconds) {
   const chosen = lines.find(({ key }) => key === params.line) ?? urgent(lines, attention);
   const [from, to] = [times[0] - step, times.at(-1)];
   const name = (text) => h("span", null, text);
-  const grid = h(
-    "section",
-    { class: "facility", "aria-label": "Lines" },
+  const table = h(
+    "div",
+    { class: "lines scroll", "data-content": "lines" },
     h("div", { class: "lines-row lines-names muted" }, name("Line"), axis(from, to), name("Files"), name("Failed"), name("Running")),
-    lines.flatMap((line) => {
-      const row = lineRow(line, episodes.filter((one) => one.line === line.key), [from, to], line === chosen, params, seconds);
-      return line === chosen ? [row, detail(line, attention, params, seconds)] : [row];
-    }),
+    lines.map((line) => lineRow(line, episodes.filter((one) => one.line === line.key), [from, to], line === chosen, params, seconds)),
   );
-  grid.append(...[history(data, lines, params)].filter(Boolean));
-  grid.style.setProperty("--lines", lines.length + 1);
-  return grid;
+  return keepFitted(h("section", { class: `facility ${params.line ? "has-choice" : ""}`, "aria-label": "Lines" }, table, history(data, lines, params), detail(chosen, attention, params, seconds)));
 }
 
 /** Joins what began together on one line, the newest first: [{ line, kind, since, until, failed, files, stations }] */
@@ -209,8 +206,8 @@ function lineRow({ key, name, stations }, episodes, [from, to], isChosen, params
 }
 
 /** Everything about one line: what is wrong now, how each station does, why files fail, and what the newest look like. */
-function detail({ name, stations }, attention, params, seconds) {
-  const keys = new Set(stations.map(({ key }) => key));
+function detail({ key, name, stations }, attention, params, seconds) {
+  const keys = new Set(stations.map((station) => station.key));
   const wrong = attention.filter((one) => one.stations.some((key) => keys.has(key)));
   const reasons = new Map();
   for (const [text, n] of stations.flatMap((station) => station.reasons)) reasons.set(text, (reasons.get(text) ?? 0) + n);
@@ -221,12 +218,11 @@ function detail({ name, stations }, attention, params, seconds) {
     "section",
     { class: "detail", "aria-label": `Details of ${words(name)}` },
     h("h2", null, stations.length === 1 ? h("a", { href: stationAddress(stations[0], { range: params.range }) }, words(name)) : words(name)),
-    wrong.length ? h("ul", { class: "wrong-now" }, wrong.map((one) => h("li", null, sentence(one, keys.size)))) : h("p", { class: "muted" }, condition(stations)),
+    wrong.length ? h("ul", { class: "wrong-now" }, wrong.slice(0, MOST_WRONG).map((one) => h("li", null, sentence(one, keys.size))), wrong.length > MOST_WRONG && h("li", { class: "muted" }, `${count(wrong.length - MOST_WRONG)} more`)) : h("p", { class: "muted" }, condition(stations)),
     stations.length > 1 && stationTable(stations, params, seconds),
-    files.length > 0 && h("h3", null, failed.length ? "Newest failures" : "Newest files"),
-    files.length > 0 && h("ul", { class: "detail-files" }, files.map((file) => h("li", null, fileLink(file, address("overview", { ...params, file: file.task_id }), file.task_id === params.file, preview(file, "newest", "10rem"), h("span", { class: "key" }, nameOf(file)), h("span", { class: "muted" }, when(file.at)))))),
-    reasons.size > 0 && h("h3", null, "Why files failed"),
-    reasons.size > 0 && h("ul", { class: "reasons" }, [...reasons].sort((a, b) => b[1] - a[1]).slice(0, MOST_REASONS).map(([text, n]) => h("li", null, h("span", null, text), h("span", { class: "muted" }, count(n))))),
+    stations.length > 1 && h("p", { class: "more-stations", hidden: true }, h("a", { class: "link muted", href: address("connections", { by: "line", name: key }) }, `All ${count(stations.length)} stations`)),
+    reasons.size > 0 && h("div", { "data-part": "why" }, h("h3", null, "Why files failed"), h("ul", { class: "reasons" }, [...reasons].sort((a, b) => b[1] - a[1]).slice(0, MOST_REASONS).map(([text, n]) => h("li", null, h("span", null, text), h("span", { class: "muted" }, count(n)))))),
+    files.length > 0 && h("div", { "data-part": "pictures" }, h("h3", null, failed.length ? "Newest failures" : "Newest files"), h("ul", { class: "detail-files" }, files.map((file) => h("li", null, fileLink(file, address("overview", { ...params, file: file.task_id }), file.task_id === params.file, preview(file, "newest", "10rem"), h("span", { class: "key" }, nameOf(file)), h("span", { class: "muted" }, when(file.at))))))),
   );
 }
 
