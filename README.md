@@ -16,7 +16,7 @@ something is not.
 You write one Python class. Tapline brings the queue, the workers, the storage, the statistics and the dashboard.
 
 <p>
-<a href="docs/video/tapline.mp4"><img src="docs/video/tapline.webp" alt="A film of 38 seconds: files become values, a value becomes a curve, the curve leaves its usual range and ends up in the control center, beside two other problems. A click leads to its page, where every place stands on one scale. A setting is tried before it is saved. The same on a phone" width="100%"></a>
+<a href="docs/video/tapline.mp4"><img src="docs/video/tapline.webp" alt="A film of 53 seconds: files become values, a value becomes a curve that leaves its usual range. The view moves away until 1,058 folders are seen, of which 27 are irregular, and back into the control center. Then the page of a signal, the search, a setting that is tried before it is saved, the log of changes with the check of the files, and the same on a phone" width="100%"></a>
 </p>
 
 ## What you see
