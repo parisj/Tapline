@@ -16,7 +16,7 @@ something is not.
 You write one Python class. Tapline brings the queue, the workers, the storage, the statistics and the dashboard.
 
 <p>
-<a href="docs/video/tapline.mp4"><img src="docs/video/tapline.webp" alt="A film of 53 seconds: files become values, a value becomes a curve that leaves its usual range. The view moves away until 1,058 folders are seen, of which 27 are irregular, and back into the control center. Then the page of a signal, the search, a setting that is tried before it is saved, the log of changes with the check of the files, and the same on a phone" width="100%"></a>
+<a href="docs/video/tapline.mp4"><img src="docs/video/tapline.webp" alt="A film of 68 seconds: a camera, a machine, a server, a line, an export and a label printer write files. Lines run from them into the logo of Tapline, the last one after a command. Then a row for each: its file, the code that runs on it, the value and its course. One course leaves its usual range, among 1,058 folders of which 27 need a look, and leads through the control center to the file. After that an algorithm as one class, a setting that is tried before it is saved, the four roles, the log of changes and the check of the files by their hashes" width="100%"></a>
 </p>
 
 ## What you see
@@ -149,7 +149,7 @@ class Brightness(Processor):
         gray = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_GRAYSCALE)
         dark = gray < self.values(settings)["dark_below"]
         marked = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
-        marked[dark] = (64, 87, 228)
+        marked[dark] = (138, 115, 229)
 
         png = cv2.imencode(".png", marked)[1].tobytes()
 
@@ -260,3 +260,6 @@ All of it: [Limits](docs/operations.md#limits) and [Security](docs/operations.md
 [PolyForm Noncommercial 1.0.0](LICENSE). You may use, change and share Tapline for any noncommercial purpose, such as
 research, teaching and personal projects. For commercial use, please ask for a license in an
 [issue](https://github.com/parisj/Tapline/issues).
+
+The music in the film is ["A New Year"](https://www.scottbuckley.com.au/library/a-new-year/) by Scott Buckley, released under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). It is shortened, and its loud parts are quieter.
