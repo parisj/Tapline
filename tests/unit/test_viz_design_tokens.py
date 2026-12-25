@@ -39,5 +39,12 @@ def test_text_is_readable(theme: str, ink: str, ground: str) -> None:
     assert contrast(palette[ink], palette[ground]) >= 4.5
 
 
+@pytest.mark.parametrize("theme", [LIGHT, DARK], ids=["light", "dark"])
+def test_the_faintest_text_is_readable_on_the_page(theme: str) -> None:
+    palette = colours(theme)
+
+    assert contrast(palette["faint"], palette["surface"]) >= 4.5
+
+
 def test_both_themes_define_the_same_colours() -> None:
     assert colours(LIGHT).keys() == colours(DARK).keys()

@@ -1,80 +1,105 @@
-/** Everything at a glance: what is wrong with its evidence, and how every signal does. */
+/** What is wrong, said completely, and beside it everything that is as usual. It fits on one screen. */
 
 import { failure, get } from "../api.js";
-import { causeCard, causeLine, newestCard, rowsHead, signalRow } from "../board.js";
+import { calmList, work } from "../calm.js";
+import { previewOf } from "../drawing.js";
 import { h } from "../dom.js";
-import { keepFitted } from "../fit.js";
-import { count, plural, words } from "../format.js";
+import { clock, count, number, plural } from "../format.js";
 import { MISSING, UNREAD, empty, link, loading, notice } from "../parts.js";
-import { rangeChoice } from "../range.js";
 import { address } from "../router.js";
-import { to, wrongFirst } from "../signals.js";
+import { hrefOfCause, inOrder, namesOf, said, to, whereOf } from "../signals.js";
+import { causeSubject } from "../subject.js";
 
-const CARDS = 3;
-const MOST_LINES = 4;
-const ROWS_ON_A_PHONE = 8;
+const LARGE = 3; // causes that are said completely
+const SHORT = 4; // causes below them
+const PERIOD = "6h"; // always the same, so that a screen on a wall always says the same
 
 export const title = () => "Control center";
 
-export const load = ({ range }) => ({ signals: get("signals", { range }), status: get("status") });
+export const load = () => {
+  const signals = get("signals", { range: PERIOD });
+  return { signals, status: get("status"), previews: signals.then(previewsOf) };
+};
 
+/** What is in the files that failed, by their task. */
+async function previewsOf({ data }) {
+  const files = inOrder(data?.attention ?? []).slice(0, LARGE).filter(({ kind, file }) => kind === "failing" && file).map(({ file }) => file);
+  return Object.fromEntries(await Promise.all(files.map(async (file) => [file.task_id, (await previewOf(file)).data])));
+}
 
 const heading = () => h("h1", { class: "unseen", tabindex: "-1" }, "Control center");
 
-export function render({ signals: answer, status }, { range }) {
+export function render({ signals: answer, status, previews }) {
   if (!answer) return [heading(), loading()];
   const services = status?.data?.services ?? [];
   if (!answer.ok) return [heading(), notice(failure(answer, "The signals are"))];
-  const { available, complete, attention, folders: all, load: work, newest, signals, times } = answer.data;
+  const { available, complete, attention, folders: all, load: busy, pace, signals, times } = answer.data;
   if (!all.length) return [heading(), empty(["No folder is watched yet. ", link("pipeline", { add: "folder" }, h("span", { class: "link" }, "Add a folder"))])];
   const reason = available ? null : services.some(({ name, state }) => name === "Prometheus" && state === "up") ? "no_pipeline_data" : "prometheus_unreachable";
   const folders = new Map(all.map((folder) => [folder.key, folder]));
-  /** The signal of a metric in a folder. A processor can be in use in two versions, and each has signals of its own. */
-  const signalOf = (metric, folder) => signals.find((one) => one.metric === metric && one.processor === folders.get(folder)?.processor);
-  const cards = attention.length ? attention.slice(0, CARDS).map((cause) => causeCard(cause, folders, times, signalOf(cause.metric, cause.folders[0]))) : newest.map((one) => newestCard(one, folders, signalOf(one.metric, one.folder)));
-  const others = attention.slice(CARDS);
-  const board = h(
-    "div",
-    { class: "board", "data-most": ROWS_ON_A_PHONE },
-    machine(services, work),
-    cards.length > 0 && h("section", { class: `cards of-${cards.length}`, "aria-label": attention.length ? "Problems" : "Newest files" }, cards),
-    others.length > 0 && h("p", { class: "other-causes" }, others.slice(0, MOST_LINES).map((cause) => causeLine(cause, folders, signalOf(cause.metric, cause.folders[0]))), others.length > MOST_LINES && h("a", { class: "muted", href: to({}) }, `${count(others.length - MOST_LINES)} more`)),
-    signals.length > 0 && [
-      h("section", { class: "signal-rows", "aria-label": "Signals" }, rowsHead(times, "Usually", rangeChoice(range, (value) => address("control", { range: value }))), wrongFirst(signals, ({ wrong }) => wrong > 0).map((signal) => row(signal, signals, attention, folders, times))),
-      h("p", { class: "more-signals", hidden: true }, h("a", { href: to({}) })),
-    ],
-  );
-  return [heading(), reason && status && notice(MISSING[reason]), keepFitted(board), !signals.length && (complete ? empty("Nothing was measured yet. Put a file into one of the watched folders.") : notice(UNREAD))];
+  const causes = inOrder(attention);
+  const known = { signals, folders, times };
+  const calm = signals.filter(({ wrong }) => !wrong);
+  const [first, ...others] = causes.slice(0, LARGE).map((cause, i) => causeSubject(cause, known, { look: i ? "is-half" : "is-hero", preview: previews?.[cause.file?.task_id] }));
+  return [
+    heading(),
+    ...machine(services, busy),
+    reason && status && notice(MISSING[reason]),
+    signals.length > 0 || causes.length > 0
+      ? h(
+          "div",
+          { class: `center ${causes.length ? "" : "is-still"}` },
+          causes.length > 0 && h("section", { class: `irregular ${others.length ? "" : "is-alone"}`, "aria-label": "Irregular" }, first, others.length > 0 && h("div", { class: "pair" }, others), causes.length > LARGE && further(causes.slice(LARGE), known)),
+          calmList(calm, times, (signal) => hrefOf(signal, folders, isTwice(signal, signals)), figures(all, pace, busy)),
+        )
+      : complete
+        ? empty("Nothing was measured yet. Put a file into one of the watched folders.")
+        : notice(UNREAD),
+  ];
 }
 
-/** A row of the table: a metric in all its folders. */
-export function row(signal, signals, attention, folders, times) {
-  const twice = isTwice(signal, signals);
-  const own = attention.filter((cause) => cause.folders.some((key) => folders.get(key)?.processor === signal.processor) && (cause.kind !== "drifting" || cause.metric === signal.metric));
-  const isSilent = signal.wrong === signal.folders && own.every(({ kind }) => ["silent", "unreachable"].includes(kind));
-  return signalRow({ ...signal, isSilent }, times, {
-    href: hrefOf(signal, folders, twice),
-    name: words(signal.metric),
-    more: `${words(signal.processor)}${twice ? ` ${signal.version}` : ""}`,
-    isOut: signal.folders === 1 && own.some(({ kind }) => kind === "drifting"),
-  });
+/** Causes for which there is no room to be said completely. */
+function further(causes, { signals, folders, times }) {
+  const shown = causes.length > SHORT ? causes.slice(0, SHORT - 1) : causes;
+  const rest = causes.slice(shown.length);
+  return h(
+    "div",
+    { class: "further" },
+    shown.map((cause) => {
+      const { number: value, unit } = said(cause, times.at(-1));
+      return h("a", { href: hrefOfCause(cause), "data-item": true }, h("b", null, namesOf(cause, signals, folders)), " ", h("i", null, [value, unit].filter(Boolean).join(" ")), h("span", null, `${cause.since ? `Since ${clock(cause.since)}, ` : ""}${whereOf(cause, folders)}`));
+    }),
+    rest.length > 0 && h("a", { href: to({}), "data-item": true }, h("b", null, `${count(rest.length)} more`), h("span", null, rest.map((cause) => namesOf(cause, signals, folders)).join(", "))),
+  );
+}
+
+const one = (value) => (value === null || value === undefined ? null : number(Number(value.toFixed(1))));
+
+/** Whether the machine keeps up, and how much is as it should be. */
+function figures(folders, pace, { is_stuck: isStuck, waiting, behind_minutes: behind }) {
+  const hourly = (value) => (value === null || value === undefined ? null : count(Math.round(value * 60)));
+  const well = folders.filter(({ state }) => state === "well").length;
+  const isKnown = folders.some(({ state }) => state !== "unknown");
+  return work([
+    ["Files per minute", one(pace?.before), one(pace?.now)],
+    ["Failed per hour", hourly(pace?.failed_before), hourly(pace?.failed_now)],
+    ["Places as usual", null, isKnown ? `${count(well)} of ${count(folders.length)}` : null],
+    ...(isStuck || behind ? [["Waiting files", null, count(waiting)]] : []),
+  ]);
 }
 
 /** Whether the same metric is also measured by another version of its processor. */
-export const isTwice = (signal, signals) => signals.some((one) => one !== signal && one.metric === signal.metric && one.processor === signal.processor);
+export const isTwice = (signal, signals) => signals.some((other) => other !== signal && other.metric === signal.metric && other.processor === signal.processor);
 
-/** A signal that is measured in one folder has no level of its own. */
-export function hrefOf({ metric, processor, version, folders: many }, folders, twice) {
-  if (twice) return to({ metric, processor, version });
-  const only = many === 1 && [...folders.values()].find((folder) => folder.processor === processor);
-  return only ? to({ metric, folder: only.key }) : to({ metric, processor });
+export function hrefOf({ metric, processor, version }, _folders, twice) {
+  return to({ metric, processor, version: twice ? version : null });
 }
 
 /** What is about the machine and not about a signal stands above everything. */
 function machine(services, { behind_minutes: minutes, waiting, is_stuck: isStuck }) {
   const line = (figure, name, where) => h("a", { class: "machine", href: address("system") }, h("span", { class: "hot" }, figure), h("span", null, name), where && h("span", { class: "muted" }, where));
   return [
-    services.filter(({ state }) => state === "down").map(({ name }) => line("No answer", name)),
+    ...services.filter(({ state }) => state === "down").map(({ name }) => line("No answer", name)),
     isStuck && line("Nothing finished", "All files", `${plural(waiting, "file")} waiting for 10 min`),
     minutes && line(`${Math.round(minutes)} min behind`, "All files", `${plural(waiting, "file")} waiting`),
   ];

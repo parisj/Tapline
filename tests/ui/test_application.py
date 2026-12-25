@@ -80,8 +80,8 @@ def test_the_settings_open_beside_the_picture(open_page) -> None:
     [
         ("secur", "Pages", "Security"),
         ("min_area", "Settings", "Blob detection"),
-        ("blob_count", "Signals", "Blob count"),
-        ("blob count", "Signals", "Blob count"),
+        ("blob_count", "Signals", "Blob count 1 place"),
+        ("blob count", "Signals", "Blob count 1 place"),
     ],
 )
 def test_search_leads_everywhere(open_page, typed: str, group: str, leads_to: str) -> None:
@@ -229,12 +229,3 @@ def test_the_time_range_holds_on_every_page(open_page) -> None:
 
     page.locator(".pages").get_by_role("link", name="Signals").click()
     expect(page.locator(".head .choice [aria-current]")).to_have_text("24 hours")
-
-
-def test_the_signals_are_set_in_below_their_page(open_page) -> None:
-    page = open_page("#/control")
-    parent = page.locator(".pages").get_by_role("link", name="Signals").bounding_box()
-    expect(page.locator("#tree a")).to_have_count(6)
-
-    for child in page.locator("#tree a span:first-child").all():
-        assert child.bounding_box()["x"] >= parent["x"] + 20

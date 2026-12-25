@@ -17,6 +17,16 @@ import numpy as np
 
 from src.utils.logging import get_logger
 from src.visualization.services.attention import Course, Kind, Source, Trouble, joined, trouble_of
+from src.visualization.services.evidence import (
+    change,
+    elsewhere,
+    failures,
+    others,
+    pace,
+    plain,
+    rhythm,
+    short,
+)
 from src.visualization.services.signal_store import (
     MINUTES,
     STEP,
@@ -49,7 +59,6 @@ _MOST_READ = 20_000  # documents for one answer; the rest follows with the next 
 _FEWEST_READ = 100  # of one metric
 _BEHIND_MINUTES = 5
 _CURRENT_STEPS = _NOW_SECONDS // 60 // STEP  # after that a folder counts as not in use
-_NEWEST = 3
 
 Key = tuple[str, str, str]  # processor, its version and metric
 
@@ -99,8 +108,8 @@ class _Signal:
             day = day[0]
         known = day[~np.isnan(day)]
         return {
-            "value": _short(float(known[-1])) if len(known) else None,
-            "usual": None if np.isnan(low) else [_short(float(low)), _short(float(high))],
+            "value": short(float(known[-1])) if len(known) else None,
+            "usual": None if np.isnan(low) else [short(float(low)), short(float(high))],
         }
 
 
@@ -216,7 +225,7 @@ class SignalService:
                         "is_leading": now.leading(key) is signal,
                         **signal.figures([key]),
                         "since": since.get((key, None)) or since.get((key, signal.metric.metric_name)),
-                        "values": _plain(curve),
+                        "values": plain(curve),
                     }
                     for key, curve in zip(own, curves, strict=True)
                 ]
@@ -298,7 +307,7 @@ class SignalService:
             "signals": [_described(signal, now, period) for signal in now.signals.values()],
             "folders": [_folder(folder, now, newest) for folder in now.folders],
             "attention": [_explained(trouble, now, period, failed, newest) for trouble in now.troubles],
-            "newest": _newest_files(now, newest),
+            "pace": pace(now.recent),
             "load": {
                 **asdict(load),
                 "per_minute": per_minute,
@@ -420,7 +429,7 @@ def _described(signal: _Signal, now: _Now, period: _Period) -> dict[str, Any]:
         "name": signal.course.leading,
         "is_leading": bool(signal.folders) and now.leading(signal.folders[0]) is signal,
         **signal.figures(signal.folders),
-        "values": _plain(period.curve(signal.course, signal.folders)),
+        "values": plain(period.curve(signal.course, signal.folders)),
         "folders": len(own),
         "wrong": len({key for trouble in wrong for key in trouble.folders} & own),
         "since": min((trouble.since for trouble in wrong if trouble.since), default=None),
@@ -484,27 +493,54 @@ def _explained(
         "metric": signal.metric.metric_name if signal else None,
         "reason": reasons.most_common(1)[0][0] if reasons else None,
         "file": own[0] if own else last,
-        **(signal.figures(same) if signal else {"value": None, "usual": None}),
-        "values": _plain(period.curve(signal.course, same)) if signal else [],
+        **_compared(trouble, signal, same, now, period),
+        **_counted(trouble, now),
     }
 
 
-def _newest_files(now: _Now, newest: Mapping[str, dict[str, Any]]) -> list[dict[str, Any]]:
-    """Return the newest file of a few processors with what is measured there, to be shown while all is well."""
-    by_key = {folder.key: folder for folder in now.folders}
-    found: dict[str, dict[str, Any]] = {}
-    for file in sorted(newest.values(), key=lambda file: str(file["at"]), reverse=True):
-        folder = by_key.get(file["folder"])
-        signal = now.leading(folder.key) if folder else None
-        if folder and signal and str(folder.processor) not in found:
-            found[str(folder.processor)] = {
-                "file": file,
-                "folder": folder.key,
-                "processor": folder.processor,
-                "metric": signal.metric.metric_name,
-                **signal.figures([folder.key]),
-            }
-    return list(found.values())[:_NEWEST]
+def _compared(
+    trouble: Trouble, signal: _Signal | None, own: Sequence[str], now: _Now, period: _Period
+) -> dict[str, Any]:
+    """Add the course of the value, what it was before, and how the places do where all is well."""
+    if signal is None:
+        return {"value": None, "usual": None, "values": [], "others": others(np.zeros((0, 0)), [])}
+    away = {key for one in now.troubles for key in one.folders}
+    well = [i for i, key in enumerate(signal.folders) if key not in away]
+    latest = [_latest(signal.day[i]) for i in well]
+    curve = period.curve(signal.course, own)
+    figures = signal.figures(own)
+    is_drift = trouble.kind == Kind.DRIFTING and figures["usual"]
+    return {
+        **figures,
+        "kind_of_value": signal.kind,
+        "unit": signal.course.unit,
+        "values": plain(curve),
+        "others": others(period.curves(signal.course, [signal.folders[i] for i in well]), latest),
+        **(change(curve, period.times, trouble.since, figures["usual"]) if is_drift else {}),
+    }
+
+
+def _counted(trouble: Trouble, now: _Now) -> dict[str, Any]:
+    """Add how many files failed over time, or how many did not come."""
+    if trouble.kind == Kind.SILENT:
+        return rhythm(now.recent, trouble.folders, trouble.since, now.at)
+    if trouble.kind != Kind.FAILING:
+        return {}
+    owner = {folder.key: folder.processor for folder in now.folders}
+    processor = owner[trouble.folders[0]]
+    groups = {folder.key: place_of(folder).group for folder in now.folders if folder.processor == processor}
+    is_one = all(owner[key] == processor for key in trouble.folders)
+    failing = {key for one in now.troubles if one.kind == Kind.FAILING for key in one.folders}
+    found = elsewhere(trouble.folders, groups) if is_one else None
+    if found:
+        found["wrong"] = sum(1 for key, group in groups.items() if group == found["group"] and key in failing)
+    return {"failures": failures(now.recent, trouble.folders, trouble.since), "elsewhere": found}
+
+
+def _latest(values: Numbers) -> float:
+    """Return the last value that is known, or NaN."""
+    known = values[~np.isnan(values)]
+    return float(known[-1]) if len(known) else float("nan")
 
 
 def _course(courses: FolderCourses, key: str) -> Course:
@@ -525,12 +561,3 @@ def _finished(recent: FolderCourses | None) -> int | None:
     return sum(
         count or 0 for side in (recent.completed, recent.failed) for row in side.values() for count in row[-last:]
     )
-
-
-def _short(value: float | None) -> float | None:
-    """Six digits are more than anybody sees, and half of what would be sent."""
-    return None if value is None else float(f"{value:.6g}")
-
-
-def _plain(values: Numbers) -> list[float | None]:
-    return [None if np.isnan(value) else _short(float(value)) for value in values]

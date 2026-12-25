@@ -1,22 +1,20 @@
-/** Everything that is measured, from a metric over the places where it is measured to a single one. */
+/** Everything that is measured: all signals, one of them with its places, and one of its places. */
 
 import { failure, get } from "../api.js";
-import { folderRow, rowsHead, signalRow } from "../board.js";
-import { curve } from "../curve.js";
+import { signalRow } from "../calm.js";
+import { previewOf } from "../drawing.js";
 import { h } from "../dom.js";
-import { fileLink, nameOf, preview } from "../file.js";
-import { clock, count, percent, since, words } from "../format.js";
-import { UNREAD, breakable, empty, heading, loading, notice, processorLink, tabs, when } from "../parts.js";
+import { UNKNOWN, count, words } from "../format.js";
+import { UNREAD, empty, heading, loading, notice, tabs, when } from "../parts.js";
 import { ALL, MINUTES, RANGES, rangeChoice } from "../range.js";
 import { address } from "../router.js";
-import { figure, fits, isWrong, placeOf, range as rangeOf, to, together, wrongFirst } from "../signals.js";
-import { timeline } from "../timeline.js";
-import { row as signalOf } from "./control.js";
+import { compared, fits, inOrder, isWrong, latest, placeOf, said, to, whereOf, wrongFirst } from "../signals.js";
+import { signalPage } from "../signalpage.js";
+import { hrefOf, isTwice } from "./control.js";
 import { valuesOf } from "./values.js";
 
-const NEWEST = 7;
-const MANY = 24; // more folders are shown by their groups first
 const MOST_ROWS = 200;
+const TILES = 12; // more signals are a list
 const EVERY = [...RANGES, [ALL, "All"]];
 
 /** What is typed is looked for in the answers there are. */
@@ -24,30 +22,58 @@ export const local = ["text", "all"];
 
 export const title = ({ metric, group, folder }) => (folder ? words(folder) : metric ? words(metric) : group ? words(group) : "Signals");
 
-export function load({ range, metric, processor, version: chosen, group, folder, tab }) {
+/** Which signal the address means: a folder alone stands for the metric that stands for it. */
+function meant({ data }, { metric, processor, version, folder }) {
+  const owner = processor ?? data?.folders.find(({ key }) => key === folder)?.processor;
+  const all = (data?.signals ?? []).filter((one) => (!owner || one.processor === owner) && (!version || one.version === version));
+  return all.find((one) => one.metric === metric) ?? (metric ? undefined : (all.find((one) => one.is_leading) ?? all[0]));
+}
+
+/** What is wrong with a signal, or with one of its places. */
+function causeOf({ attention }, signal, rows, folder) {
+  const own = new Set(rows.map((row) => row.folder));
+  return inOrder(attention).find((cause) => (cause.kind !== "drifting" || cause.metric === signal.metric) && cause.folders.some((key) => (folder ? key === folder : own.has(key))));
+}
+
+export function load(params) {
+  const { range, metric, processor, version, group, folder, tab, list } = params;
+  const signals = get("signals", { range: range === ALL ? "24h" : range });
   if (tab === "values" && metric) {
     const minutes = MINUTES[range]; // none for all
-    const signals = get("signals", { range: range === ALL ? "24h" : range });
-    const version = (answer) => answer.data?.signals.find((one) => one.metric === metric && one.processor === processor)?.version;
     return {
       signals,
-      metric: signals.then((answer) => get(`metrics/${encodeURIComponent(metric)}/data`, { algorithm: processor, version: chosen ?? version(answer), time_range: minutes })),
+      metric: signals.then((answer) => get(`metrics/${encodeURIComponent(metric)}/data`, { algorithm: processor, version: version ?? meant(answer, params)?.version, time_range: minutes })),
       compared: get("comparison", { metric, time_range: minutes }),
     };
   }
-  const signals = get("signals", { range });
-  if (folder) return { signals, values: get("signals/values", { range, folder }), files: get("files", { folder, limit: NEWEST }) };
-  return { signals, ...((metric || group) && { values: get("signals/values", { range, metric, processor, group }) }) };
+  if (group && !metric) return { signals, values: get("signals/values", { range, group }) };
+  if (!metric && !folder) return { signals };
+  const values = signals.then((answer) => {
+    const signal = meant(answer, params);
+    return signal ? get("signals/values", { range, metric: signal.metric, processor: signal.processor }) : { ok: answer.ok, status: answer.status, data: { rows: [], times: [], complete: answer.data?.complete } };
+  });
+  return { signals, values, ...(folder && { beside: get("signals/values", { range, folder }) }), ...(!list && { evidence: signals.then((answer) => evidenceOf(answer, params)) }) };
+}
+
+/** The file to look at: the one that failed, otherwise the newest there is, with what can be drawn of it. */
+async function evidenceOf(answer, params) {
+  if (!answer.ok) return null;
+  const signal = meant(answer, params);
+  const cause = causeOf(answer.data, signal, answer.data.folders.filter(({ processor }) => processor === signal?.processor).map(({ key }) => ({ folder: key })), params.folder);
+  const isFailing = cause?.kind === "failing";
+  const folder = params.folder ?? (cause && !isFailing ? cause.folders[0] : null);
+  const newest = await get("files", { folder, processor: folder ? null : signal?.processor, state: isFailing ? "failed" : null, limit: 20 });
+  const file = newest.data?.files.find(({ state }) => ["done", "failed"].includes(state));
+  return { file: file ?? null, preview: file ? (await previewOf(file)).data : null };
 }
 
 export function render(parts, params) {
   const { signals: answer } = parts;
   if (!answer) return [heading(title(params)), loading()];
   if (!answer.ok) return [heading(title(params)), notice(failure(answer, "The signals are"))];
-  const { folders: all } = answer.data;
-  const folders = new Map(all.map((folder) => [folder.key, folder]));
-  if (params.folder) return single(parts, params, folders);
-  if (params.metric || params.group) return level(parts, params, folders);
+  const folders = new Map(answer.data.folders.map((folder) => [folder.key, folder]));
+  if (params.group && !params.metric) return groupPage(parts, params, folders);
+  if (params.metric || params.folder) return oneSignal(parts, params, folders);
   return everything(answer.data, params, folders);
 }
 
@@ -68,157 +94,91 @@ function filter(params) {
 
 /** The way from all signals to this one. On a phone only the last step is shown, as the way back. */
 const crumbs = (...steps) => h("span", { class: "crumbs" }, steps.map(([name, href]) => h("a", { href }, name)));
+const ranges = (params, options) => rangeChoice(params.range, (range) => address("signals", { ...params, range }), options);
 
-const controls = (params, options) => [filter(params), rangeChoice(params.range, (range) => address("signals", { ...params, range }), options)];
-
-/** All metrics, and with a text also the single places that fit it. */
+/** All signals, those with a problem first, and with a text also the single places that fit it. */
 function everything({ signals, attention, times, complete }, params, folders) {
   const { text } = params;
-  const head = heading("Signals", controls(params));
+  const head = heading("Signals", [filter(params), ranges(params)]);
   if (!signals.length) return [head, complete ? empty("Nothing was measured yet.") : notice(UNREAD)];
   const shown = wrongFirst(signals.filter(({ metric, processor }) => fits(text, metric, processor)), ({ wrong }) => wrong > 0);
-  const places = text ? [...folders.values()].filter((one) => fits(text, one.name, one.group, one.processor, one.key)) : [];
-  if (!shown.length && !places.length) return [head, empty("Nothing has this name.")];
+  const found = text ? wrongFirst([...folders.values()].filter((one) => fits(text, one.name, one.group, one.processor, one.key)), isWrong) : [];
+  if (!shown.length && !found.length) return [head, empty("Nothing has this name.")];
+  const row = (signal) => {
+    const twice = isTwice(signal, signals);
+    const causes = inOrder(attention).filter((cause) => (cause.kind !== "drifting" || cause.metric === signal.metric) && folders.get(cause.folders[0])?.processor === signal.processor);
+    const drift = causes.find(({ kind }) => kind === "drifting");
+    const other = !drift && signal.wrong > 0 && causes[0];
+    const own = drift ? { ...signal, values: drift.values, usual: drift.usual, value: drift.value, since: drift.since } : { ...signal, since: null };
+    return h("li", null, signalRow(own, times, { href: hrefOf(signal, folders, twice), name: twice ? `${words(signal.metric)} ${signal.version}` : words(signal.metric), more: (drift ?? other) && whereOf(drift ?? other, folders), trouble: other && troubleOf(other, times.at(-1)) }));
+  };
   return [
     head,
-    shown.length > 0 && h("section", { class: "signal-rows", "aria-label": "Signals" }, rowsHead(times, "Usually"), shown.map((signal) => signalOf(signal, signals, attention, folders, times))),
-    places.length > 0 &&
-      h(
-        "section",
-        { class: "places", "aria-label": "Places" },
-        wrongFirst(places, isWrong).slice(0, MOST_ROWS).map((one) => h("a", { href: to({ folder: one.key }) }, h("strong", null, placeOf(one)), h("span", { class: "muted" }, words(one.processor)), h("span", { class: `num ${isWrong(one) ? "hot" : "muted"}` }, isWrong(one) ? STATES[one.state] : one.last ? when(moment(one.last)) : "–"))),
-      ),
+    shown.length > 0 && h("ul", { class: `signals ${shown.length <= TILES && !text ? "is-tiled" : ""}`, "aria-label": "Signals" }, shown.map(row)),
+    found.length > 0 && h("section", { class: "found-places", "aria-label": "Places" }, found.slice(0, MOST_ROWS).map((one) => h("a", { href: to({ folder: one.key }) }, h("strong", null, placeOf(one)), h("span", { class: "muted" }, words(one.processor)), h("span", { class: `num ${isWrong(one) ? "hot" : "muted"}` }, isWrong(one) ? STATES[one.state] : one.last ? when(moment(one.last)) : UNKNOWN)))),
   ];
 }
 
-const STATES = { failing: "Failing", silent: "No files", unreachable: "No connection", drifting: "Unusual" };
+function troubleOf(cause, now) {
+  const { number, unit } = said(cause, now);
+  return { failing: `${number} ${unit} fail`, silent: `no file for ${number} ${unit}` }[cause.kind] ?? "no connection";
+}
+
+const STATES = { failing: "Files fail", silent: "No file", unreachable: "No connection", drifting: "Unusual" };
 const moment = (time) => (typeof time === "number" ? new Date(time * 1000).toISOString() : time);
-
-/** One metric in its folders, or the folders of one group. Many are shown by their groups first. */
-function level(parts, params, folders) {
-  const { metric, processor, version, group, tab, text } = params;
-  const own = parts.signals.data.signals.find((one) => one.metric === metric && (!processor || one.processor === processor) && (!version || one.version === version));
-  const views = metric && !group && [["", "Course"], ["values", "Values"]];
-  const parent = crumbs(["Signals", to({})], ...(metric && group ? [[words(metric), to({ metric, processor })]] : []));
-  const about = metric ? [own && processorLink(own.processor), own?.usual && `, usually ${rangeOf(own.usual, own)}${own.unit ? ` ${own.unit}` : ""}`] : null;
-  const name = metric && group ? `${words(metric)}, ${words(group)}` : words(metric ?? group);
-  const head = heading(name, tab === "values" ? controls(params, EVERY).slice(1) : controls(params), parent, views && tabs("Parts of the signal", views, tab ?? "", (value) => address("signals", { ...params, tab: value })), about);
-  if (tab === "values") return [head, valuesOf(parts, params, folders)];
-  if (!parts.values) return [head, loading()];
-  if (!parts.values.ok) return [head, notice(failure(parts.values, "The values are"))];
-  const { rows: all, times, complete } = parts.values.data;
-  const found = version ? all.filter((row) => row.version === version) : all;
-  const rows = found.filter((row) => folders.has(row.folder)).filter((row) => fits(text, folders.get(row.folder).name, folders.get(row.folder).group, row.metric, row.folder));
-  if (!rows.length) return [head, text ? empty("Nothing has this name.") : unmeasured(complete)];
-  const groups = new Set(found.map((row) => folders.get(row.folder)?.group));
-  if (metric && !group && !text && found.length > MANY && groups.size > 1) return [head, byGroup(rows, times, params, folders)];
-  const isMixed = !metric;
-  const sorted = wrongFirst(rows, (row) => isWrong(folders.get(row.folder)) && row.since);
-  const most = params.all ? sorted.length : MOST_ROWS;
-  return [
-    head,
-    h(
-      "section",
-      { class: "signal-rows", "aria-label": name },
-      rowsHead(times, "Last file"),
-      sorted.slice(0, most).map((row) => {
-        const folder = folders.get(row.folder);
-        return folderRow(row, folder, times, { href: to({ metric: row.metric, folder: row.folder }), more: isMixed ? words(row.metric) : !group && folder.group ? words(folder.group) : null });
-      }),
-    ),
-    sorted.length > most && h("p", { class: "more-signals" }, h("a", { href: address("signals", { ...params, all: "1" }) }, `${count(sorted.length - most)} more`)),
-  ];
-}
-
 const unmeasured = (complete) => (complete ? empty("Nothing was measured here yet.") : notice(UNREAD));
 
-function byGroup(rows, times, { metric, processor, version }, folders) {
-  const groups = Map.groupBy(rows, (row) => folders.get(row.folder).group ?? row.folder);
-  const joined = [...groups].map(([group, own]) => {
-    const wrong = own.filter((row) => row.since && isWrong(folders.get(row.folder)));
-    return { ...own[0], ...together(own), group, folder: folders.get(own[0].folder).group ? null : own[0].folder, wrong: wrong.length, folders: own.length, isSilent: wrong.length === own.length && wrong.every((row) => folders.get(row.folder).state === "silent") };
-  });
-  return h(
-    "section",
-    { class: "signal-rows", "aria-label": words(metric) },
-    rowsHead(times, "Usually"),
-    wrongFirst(joined, ({ wrong }) => wrong > 0).map((one) => signalRow(one, times, { href: one.folder ? to({ metric, folder: one.folder }) : to({ metric, processor, version, group: one.group }), name: words(one.group), more: count(one.folders) })),
-  );
-}
+/** A value that is strange concerns only this one metric of a place, and a file that is missing all of them. */
+const isTrouble = (folder, metric) => isWrong(folder) && (folder.state !== "drifting" || folder.metric === metric);
 
-/** One metric in one folder: its value, its course, the newest file, and where that comes from. */
-function single(parts, params, folders) {
-  const folder = folders.get(params.folder);
-  if (!folder) return [heading("Signals", null, crumbs(["Signals", to({})])), empty("This folder is not watched any more.")];
-  const rows = parts.values?.data?.rows ?? [];
-  const row = rows.find(({ metric }) => metric === params.metric) ?? rows.find((one) => one.is_leading) ?? rows[0];
-  const alike = [...folders.values()].filter(({ processor }) => processor === folder.processor);
-  const metric = row?.metric ?? params.metric;
-  const name = metric ? (alike.length > 1 ? `${words(metric)}, ${words(folder.name)}` : words(metric)) : words(folder.name);
-  const parent = crumbs(
-    ["Signals", to({})],
-    ...(metric && alike.length > 1 ? [[words(metric), to({ metric, processor: folder.processor })]] : []),
-    ...(folder.group && alike.length > 1 ? [[words(folder.group), alike.length > MANY && metric ? to({ metric, processor: folder.processor, group: folder.group }) : to({ group: folder.group })]] : []),
-  );
-  const views = rows.length > 1 && tabs("Metrics", rows.map((one) => [one.metric, words(one.metric)]), metric, (value) => to({ metric: value, folder: folder.key, range: params.range }));
-  const cause = parts.signals.data.attention.find((one) => one.folders.includes(folder.key) && (one.kind !== "drifting" || one.metric === metric));
-  const head = heading(name, [steps(alike, folder, params), rangeChoice(params.range, (range) => address("signals", { ...params, range }))], parent, views);
-  if (!parts.values) return [head, loading()];
-  if (!parts.values.ok) return [head, notice(failure(parts.values, "The values are"))];
+/** Many places as rows, whatever is measured there. */
+function placeRows(rows, times, folders, params, isMixed) {
+  const { text } = params;
+  const fitting = rows.filter((row) => folders.has(row.folder) && fits(text, folders.get(row.folder).name, folders.get(row.folder).group, row.metric, row.folder));
+  const sorted = wrongFirst(fitting, (row) => isTrouble(folders.get(row.folder), row.metric));
+  if (!sorted.length) return empty("Nothing has this name.");
+  const most = params.all ? sorted.length : MOST_ROWS;
   return [
-    head,
     h(
-      "div",
-      { class: "single" },
-      reading(row, cause, folder),
-      row ? course(row, parts.values.data.times, folder, name) : unmeasured(parts.values.data.complete),
-      h("div", { class: "single-files" }, newestFile(parts.files, cause), fileList(parts.files, params, folder)),
+      "ul",
+      { class: "signals", "aria-label": "Places" },
+      sorted.slice(0, most).map((row) => {
+        const folder = folders.get(row.folder);
+        const state = isTrouble(folder, row.metric) ? STATES[folder.state] : null;
+        return h("li", null, signalRow({ ...row, since: folder.state === "drifting" && state ? folder.since : null }, times, { href: to({ metric: row.metric, folder: row.folder }), name: isMixed ? `${words(folder.name)}, ${words(row.metric)}` : placeOf(folder), trouble: folder.state !== "drifting" && state }));
+      }),
     ),
+    sorted.length > most && h("p", { class: "more" }, h("a", { class: "button", href: address("signals", { ...params, all: "1" }) }, `${count(sorted.length - most)} more`)),
   ];
 }
 
-/** The folders with the same processor, one after the other, those with a problem first. */
-function steps(alike, folder, { metric }) {
-  if (alike.length < 2) return null;
-  const sorted = wrongFirst(alike, isWrong);
-  const at = sorted.indexOf(folder);
-  const step = (by, label, sign) => h("a", { class: "tool", href: to({ metric, folder: sorted[(at + by + sorted.length) % sorted.length].key }), "aria-label": label, title: label }, sign);
-  return h("span", { class: "steps" }, step(-1, "Previous", "\u2039"), step(1, "Next", "\u203a"));
+function groupPage(parts, params, folders) {
+  const head = heading(words(params.group), [filter(params), ranges(params)], crumbs(["Signals", to({})]));
+  if (!parts.values) return [head, loading()];
+  if (!parts.values.ok) return [head, notice(failure(parts.values, "The values are"))];
+  const { rows, times, complete } = parts.values.data;
+  return [head, rows.length ? placeRows(rows, times, folders, params, true) : unmeasured(complete)];
 }
 
-function reading(row, cause, folder) {
-  const pair = (text, of, isHot) => h("span", { class: "pair" }, h("span", { class: isHot && "hot" }, text), of && h("span", { class: "muted" }, ` ${of}`));
-  return h(
-    "p",
-    { class: "single-figure" },
-    row && pair(figure(row.value, row), row.usual && `usually ${rangeOf(row.usual, row)}`, cause?.kind === "drifting"),
-    cause?.kind === "failing" && pair(percent(cause.failed / cause.files), "files failed", true),
-    cause?.kind === "silent" && pair(since(folder.since), "since the last file", true),
-    cause?.kind === "unreachable" && pair("No connection", null, true),
-  );
-}
+/** One signal in all its places, or in one of them. */
+function oneSignal(parts, params, folders) {
+  const { data } = parts.signals;
+  const signal = meant(parts.signals, params);
+  const folder = params.folder && folders.get(params.folder);
+  if (params.folder && !folder) return [heading("Signals", null, crumbs(["Signals", to({})])), empty("This folder is not watched any more.")];
+  const name = words(signal?.metric ?? params.metric ?? params.folder);
+  const views = !params.folder && [["", "Course"], ["values", "Values"]];
+  const back = params.folder && signal ? crumbs(["Signals", to({})], [words(signal.metric), to({ metric: signal.metric, processor: signal.processor, version: params.version })]) : crumbs(["Signals", to({})]);
+  const head = (controls, more) => heading(name, controls, back, views && tabs("Parts of the signal", views, params.tab ?? "", (value) => address("signals", { ...params, tab: value })), more);
+  if (params.tab === "values") return [head(ranges(params, EVERY)), valuesOf(parts, params, folders)];
+  if (!parts.values) return [head(ranges(params)), loading()];
+  if (!parts.values.ok) return [head(ranges(params)), notice(failure(parts.values, "The values are"))];
+  const { times, complete } = parts.values.data;
+  const cause = signal && causeOf(data, signal, parts.values.data.rows.filter((row) => row.version === signal.version), params.folder);
+  const rows = parts.values.data.rows.filter((row) => folders.has(row.folder) && row.version === signal?.version).map((row) => ({ ...row, value: latest(row.values) ?? row.value, isWrong: isTrouble(folders.get(row.folder), row.metric) }));
+  if (!signal || !rows.length) return [head(ranges(params)), folder && h("p", { class: "origin muted" }, h("span", { class: "mono" }, folder.path)), unmeasured(complete)];
+  if (params.list) return [head([filter(params), ranges(params)]), placeRows(rows, times, folders, params, false)];
 
-function course(row, times, folder, label) {
-  const now = h("span", { class: "single-reading", "aria-live": "off" });
-  const read = (i) => now.replaceChildren(...(i === null ? [] : [h("span", { class: "muted" }, clock(times[i])), ` ${figure(row.values[i], row)}`]));
-  return h("div", { class: "single-course" }, now, curve({ ...row, isSilent: ["silent", "unreachable"].includes(folder.state) }, times, { label, onread: read }), h("div", { class: "muted" }, timeline(times)));
-}
-
-function newestFile(answer, cause) {
-  if (!answer) return loading();
-  const files = answer.data?.files ?? [];
-  const file = (cause?.kind === "failing" && files.find(({ state }) => state === "failed")) || files.find(({ state }) => ["done", "failed"].includes(state));
-  if (!file) return h("p", { class: "muted" }, answer.ok ? "No files yet." : failure(answer, "The files are"));
-  return h("div", null, h("p", { class: file.error ? "hot single-why" : "muted single-why" }, file.error ?? "Newest file"), preview(file, "sight", "(max-width: 48rem) 100vw, 40rem"));
-}
-
-function fileList(answer, params, folder) {
-  const files = answer?.data?.files ?? [];
-  return h(
-    "div",
-    null,
-    h("ul", { class: "short-files" }, files.map((file) => h("li", null, fileLink(file, address("signals", { ...params, file: file.task_id }), file.task_id === params.file, h("span", { class: "key" }, breakable(nameOf(file))), h("span", { class: file.error ? "hot" : "muted" }, file.error ? "Failed" : null), h("span", { class: "muted num" }, when(file.at)))))),
-    files.length >= NEWEST && h("p", { class: "all-files" }, h("a", { href: address("files", { folder: folder.key }) }, "All files")),
-    h("p", { class: "origin muted" }, h("span", { class: "mono" }, breakable(folder.path)), " \u2192 ", processorLink(folder.processor)),
-  );
+  const tools = [ranges(params), h("a", { class: "quiet-link", href: address("signals", { metric: signal.metric, processor: signal.processor, version: params.version, tab: "values" }) }, "Values")];
+  return [signalPage({ signal, rows, folders, times, cause, params, back, tools, signals: data.signals, evidence: parts.evidence, beside: parts.beside?.data?.rows })];
 }

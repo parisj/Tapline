@@ -8,18 +8,19 @@
     <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="/static/css/tokens.css">
     <link rel="stylesheet" href="/static/css/app.css">
+    <link rel="stylesheet" href="/static/css/signals.css">
     <script type="module" src="/static/js/main.js"></script>
     <link rel="modulepreload" href="/static/js/activity.js">
     <link rel="modulepreload" href="/static/js/api.js">
-    <link rel="modulepreload" href="/static/js/board.js">
+    <link rel="modulepreload" href="/static/js/calm.js">
     <link rel="modulepreload" href="/static/js/charts.js">
     <link rel="modulepreload" href="/static/js/compare.js">
-    <link rel="modulepreload" href="/static/js/curve.js">
+    <link rel="modulepreload" href="/static/js/course.js">
     <link rel="modulepreload" href="/static/js/dom.js">
     <link rel="modulepreload" href="/static/js/drawing.js">
     <link rel="modulepreload" href="/static/js/entry.js">
+    <link rel="modulepreload" href="/static/js/evidence.js">
     <link rel="modulepreload" href="/static/js/file.js">
-    <link rel="modulepreload" href="/static/js/fit.js">
     <link rel="modulepreload" href="/static/js/format.js">
     <link rel="modulepreload" href="/static/js/forms.js">
     <link rel="modulepreload" href="/static/js/inspector.js">
@@ -27,6 +28,8 @@
     <link rel="modulepreload" href="/static/js/log.js">
     <link rel="modulepreload" href="/static/js/measured.js">
     <link rel="modulepreload" href="/static/js/parts.js">
+    <link rel="modulepreload" href="/static/js/places.js">
+    <link rel="modulepreload" href="/static/js/plot.js">
     <link rel="modulepreload" href="/static/js/range.js">
     <link rel="modulepreload" href="/static/js/result.js">
     <link rel="modulepreload" href="/static/js/router.js">
@@ -36,9 +39,10 @@
     <link rel="modulepreload" href="/static/js/settingsform.js">
     <link rel="modulepreload" href="/static/js/setup.js">
     <link rel="modulepreload" href="/static/js/shares.js">
+    <link rel="modulepreload" href="/static/js/signalpage.js">
     <link rel="modulepreload" href="/static/js/signals.js">
     <link rel="modulepreload" href="/static/js/sources.js">
-    <link rel="modulepreload" href="/static/js/timeline.js">
+    <link rel="modulepreload" href="/static/js/subject.js">
     <link rel="modulepreload" href="/static/js/trial.js">
     <link rel="modulepreload" href="/static/js/views/account.js">
     <link rel="modulepreload" href="/static/js/views/control.js">
@@ -62,9 +66,8 @@
       <div class="navigation" id="navigation">
         <button class="find" id="search" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7 11.500a4.500 4.500 0 1 0 0-9 4.500 4.500 0 0 0 0 9zM10.250 10.250L14 14"/></svg>Search<kbd>Ctrl K</kbd></button>
         <nav class="pages" aria-label="Main">
-          <a href="#/control" data-name="Control center"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 11a6 6 0 0 1 12 0M8 11l3-3.500M2 13.500h12"/></svg>Control center<span class="wrong" id="wrong"></span></a>
+          <a href="#/control" data-name="Control center"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 11a6 6 0 0 1 12 0M8 11l3-3.500M2 13.500h12"/></svg>Control center</a>
           <a href="#/signals"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2v12h12M4.500 10.500l3-3.500 2.500 2 4-5"/></svg>Signals</a>
-          <div class="tree" id="tree"></div>
           <a href="#/files"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2h5l3 3v9H4zM9 2v3h3"/></svg>Files</a>
           <a href="#/processors"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4h8v8H4zM6.500 1.500V4M9.500 1.500V4M6.500 12v2.500M9.500 12v2.500M1.500 6.500H4M1.500 9.500H4M12 6.500h2.500M12 9.500h2.500"/></svg>Processors</a>
         </nav>
