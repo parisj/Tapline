@@ -1,4 +1,4 @@
-"""The logo is drawn in four files. It has to be the same in all of them, and its halves have to meet, also in the icon."""
+"""The logo is drawn in four files and the icon. It has to be the same everywhere, and its halves have to meet."""
 
 import re
 from pathlib import Path
