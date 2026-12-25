@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tracemalloc
 from pathlib import Path
 
 import numpy as np
@@ -33,6 +34,14 @@ def test_the_row_a_failure_names_is_marked_and_in_sight() -> None:
     assert found["rows"][found["mark"] - found["first"]] == ["17", "17.5"]
 
 
+def test_a_line_of_a_table_is_found_as_the_row_it_belongs_to() -> None:
+    table = b'time,note\n1,a\n\n2,"b\nc"\n3,d\n4,e\n'
+
+    found = [preview("a.csv", table, f"Line {line} is not valid UTF-8") for line in (1, 2, 5, 6)]
+
+    assert [one and one["mark"] for one in found] == [None, 1, 2, 3]
+
+
 def test_a_long_column_of_numbers_is_a_curve() -> None:
     table = "v\n" + "\n".join(str(i % 7) for i in range(5000))
 
@@ -57,6 +66,23 @@ def test_a_sound_is_a_curve() -> None:
 
     assert found is not None
     assert (found["kind"], found["seconds"], len(found["curve"])) == ("sound", 2, 240)
+
+
+def test_a_long_sound_is_not_read_at_once() -> None:
+    data = sound(np.sin(np.arange(4_000_000)), width=1)
+    tracemalloc.start()
+
+    found = preview("a.wav", data)
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+
+    assert found is not None
+    assert found["curve"][0] == pytest.approx([-1, 1], abs=0.02)
+    assert peak < len(data)
+
+
+def test_a_sound_that_ends_early_has_no_preview() -> None:
+    assert preview("a.wav", sound(np.zeros(1000))[:-900]) is None
 
 
 @pytest.mark.parametrize("data", [b"", b"%PDF\0\1\2", b"RIFF1234WAVEfmt "])

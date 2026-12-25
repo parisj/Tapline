@@ -72,9 +72,17 @@ def read_wave(data: bytes) -> tuple[np.ndarray[Any, np.dtype[np.float64]], int]:
     except (wave.Error, EOFError) as error:
         msg = f"This is no WAV file that can be read: {error or 'it ends too early'}"
         raise FileError(msg) from error
+    if rate < 1:
+        msg = "The recording does not say how fast it was sampled"
+        raise FileError(msg)
     if len(raw) < count * channels * width:
         msg = f"The recording ends too early: {len(raw) // (channels * width):,} of {count:,} samples"
         raise FileError(msg)
+    return numbers_in(raw, width).reshape(-1, channels).mean(axis=1), rate
+
+
+def numbers_in(raw: bytes, width: int) -> np.ndarray[Any, np.dtype[np.float64]]:
+    """Return samples of 1 to 4 bytes as numbers between -1 and 1."""
     if width == 1:  # the only width without a sign
         samples = (np.frombuffer(raw, np.uint8).astype(np.float64) - 128) / 128
     elif width == 3:
@@ -83,7 +91,7 @@ def read_wave(data: bytes) -> tuple[np.ndarray[Any, np.dtype[np.float64]], int]:
         samples = padded.view("<i4")[:, 0] / 2**31
     else:
         samples = np.frombuffer(raw, f"<i{width}") / 2 ** (8 * width - 1)
-    return samples.reshape(-1, channels).mean(axis=1), rate
+    return np.asarray(samples)
 
 
 def _level(samples: np.ndarray[Any, np.dtype[np.float64]]) -> float:
