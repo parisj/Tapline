@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The navigation has four areas and the settings. On a phone they are at the bottom, every level leads back to the one above, and the settings are behind a button on the control center
 - New design: black or paper, three sizes of text, blue for what is measured, and one red for what is irregular and for nothing else
 - The control center and the page of a signal fit on one screen, with 5 folders or 2,000
+- `pixi run demo --large` shows it with more than 1,000 folders at 24 places
 - A processor names the measurement that stands for it (`leading`), and the unit of a measurement is shown
 - **`tapline_tasks_completed_total` and `tapline_tasks_failed_total` have the new label `directory_key`.** Sum over it where a query names labels
 - **Events and stored windows of measurements say which folder they came from** (`directory_key`, and `folders` in the documents of `aggregates`). Nothing that is stored has to be changed. Windows from before have no folders, and the Flink job does not write them yet

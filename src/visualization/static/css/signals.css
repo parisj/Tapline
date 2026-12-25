@@ -121,9 +121,9 @@ main:has(.center) { height: 100dvh; padding: var(--s6); display: flex; flex-dire
 .signal.is-all { display: flex; color: var(--muted); }
 .signal.is-all:hover { color: var(--text); }
 .pace { margin-top: auto; padding-top: 0.875rem; border-top: 1px solid var(--line); }
-.pace > div { display: grid; grid-template-columns: minmax(0, 1fr) auto 5.25rem; align-items: center; height: 1.75rem; }
+.pace > div { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(5.25rem, auto); align-items: center; height: 1.75rem; }
 .pace dt { color: var(--muted); }
-.pace dd { text-align: right; }
+.pace dd { text-align: right; white-space: nowrap; }
 .pace .before { color: var(--faint); font-size: var(--label); }
 
 /* Many signals with room for each: the course is as wide as its column. */

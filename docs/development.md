@@ -12,7 +12,7 @@ pixi run check
 
 | Command | Does |
 |---|---|
-| `pixi run demo` | The dashboard with made-up files of many kinds in 48 folders. `--small` has five with pictures, `--state empty` and `--state down` show the other cases |
+| `pixi run demo` | The dashboard with made-up files of many kinds in 48 folders. `--large` has more than a thousand at 24 places and takes a minute to begin, `--small` has five with pictures, `--state empty` and `--state down` show the other cases |
 | `pixi run check` | Lint, format, types, unit tests and security check, as in CI |
 | `pixi run test-unit` | Unit tests only, no services needed |
 | `pixi run -e ui test-js` | Logic of the page |

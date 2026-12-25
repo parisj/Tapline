@@ -66,7 +66,10 @@ export function drawCourse({ signal, times, cause, begin, others, isOne, isLarge
     if (middle.length) nodes.push(svg("path", { class: "other-middle", d: line(middle) }));
     if (!isSmall && others?.count) {
       const at = isSilent ? known(others.middle).at(-1) : others.now ? (others.now[0] + others.now[1]) / 2 : null;
-      if (at !== null && at !== undefined) nodes.push(svg("text", { x: right + 12, y: round(y(at) + 4.5) }, cause || isOne ? plural(others.count, "other") : plural(others.count, "place")));
+      const out = cause === "drifting" ? beyond(known(values).at(-1), usual) : 0;
+      // The measure of the distance stands beside it and begins at the limit.
+      const clear = (place) => (out < 0 ? Math.min(place, y(usual[0]) - 12) : out > 0 ? Math.max(place, y(usual[1]) + 12) : place);
+      if (at !== null && at !== undefined) nodes.push(svg("text", { x: right + 12, y: round(clear(y(at)) + 4.5) }, cause || isOne ? plural(others.count, "other") : plural(others.count, "place")));
     }
 
     /* The value itself, cut where the trouble begins. */

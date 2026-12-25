@@ -55,6 +55,7 @@ The demo is the real dashboard with made-up files in 48 folders. On Linux it nee
 git clone https://github.com/parisj/Tapline.git
 cd Tapline
 pixi run demo          # http://localhost:5007
+pixi run demo --large  # the same with more than 1,000 folders
 ```
 
 Everybody can look around. To change settings, sign in as `editor` with the password `tapline-demo`; `viewer`,

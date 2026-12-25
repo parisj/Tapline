@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { shareOut } from "../../src/visualization/static/js/calm.js";
 import { rowsOf } from "../../src/visualization/static/js/evidence.js";
 import { arranged, othersOf } from "../../src/visualization/static/js/places.js";
+import { shares } from "../../src/visualization/static/js/signalpage.js";
 import { hours, joined, path, scaleOf } from "../../src/visualization/static/js/plot.js";
 
 test("a line is open where nothing was measured", () => assert.equal(path([[0, 1], [1, 2], null, [3, 4]]), "M0 1L1 2M3 4"));
@@ -54,4 +55,11 @@ test("a few places are a line each, and many the area most of them are in", () =
   assert.deepEqual([few.count, few.now, few.lines.length, few.low.length], [3, [0, 2], 3, 0]);
   const crowd = othersOf(rows(21));
   assert.deepEqual([crowd.lines.length, crowd.low, crowd.high, crowd.middle], [0, [2, null], [18, null], [10, null]]);
+});
+
+test("of many groups those with a problem are named, and the others counted together", () => {
+  const group = (name, wrong, of) => [name, Array.from({ length: of }, (_, i) => ({ isWrong: i < wrong }))];
+  assert.deepEqual(shares([group("a", 0, 5), group("b", 2, 4)]), [["B", 2, 4], ["A", 0, 5]]);
+  const many = ["a", "b", "c", "d", "e"].map((name) => group(name, name === "d" ? 1 : 0, 3));
+  assert.deepEqual(shares(many), [["D", 1, 3], ["4 other groups", 0, 12]]);
 });
