@@ -1,5 +1,5 @@
-/* The design system in values. What was measured is a blue line, everything else ordinary is grey. What needs somebody is the only thing in full light:
-   white on black, or black on paper. It works by brightness, so nobody has to tell colours apart. */
+/* The design system in values: neutral grey, a quiet blue for the course of what was measured, and berry for what is wrong.
+   Berry never stands alone: what is wrong also has a tinted area, dots or a number, for whoever cannot tell it from blue. */
 
 @font-face { font-family: Geist; font-weight: 100 900; font-display: swap; src: url("/static/fonts/Geist/Geist-Variable.woff2") format("woff2"); }
 @font-face { font-family: "Geist Mono"; font-weight: 100 900; font-display: swap; src: url("/static/fonts/Geist/GeistMono-Variable.woff2") format("woff2"); }
@@ -10,9 +10,9 @@
   --selected: #e8e8e5;
   --line: #e2e2df;
   --edge: #b9b8b4;
-  --text: #45443f;
+  --text: #24231f;
   --muted: #65645f;
-  --hot: #000000;
+  --hot: #a83250;
   --accent: #35549a;
   --data: #35549a;
   --data-dim: #8f9fc4;
@@ -44,11 +44,11 @@
     --selected: #1a1a19;
     --line: #1d1d1c;
     --edge: #3d3c3a;
-    --text: #c6c4be;
+    --text: #dddbd5;
     --muted: #91908b;
-    --hot: #ffffff;
+    --hot: #e5738a;
     --accent: #7f9fdc;
-    --data: #7f9fdc;
+    --data: #7d95c6;
     --data-dim: #46536e;
     --usual: #1c1c1b;
     --art: #050505;

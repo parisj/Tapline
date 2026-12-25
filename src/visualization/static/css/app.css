@@ -21,7 +21,7 @@ p, h1, h2, td { overflow-wrap: anywhere; }
 .muted { color: var(--muted); }
 .mono { font-family: var(--mono); font-size: 0.8667em; }
 .danger, .warning { color: var(--hot); }
-/* What needs somebody. Everything around it is dimmer. */
+/* What is wrong. Nothing else has this colour. */
 .hot { color: var(--hot); font-weight: 500; }
 .unseen { position: absolute; clip-path: inset(50%); }
 .link { text-decoration: underline; text-underline-offset: 2px; }
@@ -162,6 +162,7 @@ section.signal-rows:not(.board *), .places, .processors { padding: 0 var(--s6) v
 .signal-name strong { font-weight: 400; }
 .signal-name > * { overflow: hidden; text-overflow: ellipsis; }
 .signal-name .muted { flex-shrink: 4; font-size: var(--label); }
+.signal-name .hot { flex: none; margin-left: auto; font-size: var(--label); }
 .signal-row > :last-child { font-size: var(--label); }
 .signal-row > .curve { height: 2rem; }
 .board .more-signals { margin-top: calc(-1 * var(--s4)); }
@@ -171,7 +172,9 @@ section.signal-rows:not(.board *), .places, .processors { padding: 0 var(--s6) v
 .curve path { fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .curve .usual { fill: var(--usual); }
 .curve .calm { stroke: var(--data); }
-.curve .wrong { stroke: var(--hot); }
+.curve .wrong { stroke: var(--hot); stroke-width: 2.25; }
+/* The time in which something is wrong, so that it is seen before the line is read. */
+.curve .since { fill: var(--hot); fill-opacity: 0.16; }
 .curve .nothing-came { stroke: var(--hot); stroke-dasharray: 1 6; }
 .curve .cursor { stroke: var(--edge); stroke-width: 1; }
 .axis-of-time { container-type: inline-size; position: relative; display: block; height: 1.25rem; font-size: var(--label); }

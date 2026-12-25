@@ -54,7 +54,7 @@ export function signalRow(signal, times, { href, name, more, isOut }) {
   return h(
     "a",
     { class: "signal-row", href, "data-wrong": signal.wrong > 0 && count(signal.wrong) },
-    h("span", { class: "signal-name" }, h("strong", null, name), more && h("span", { class: "muted" }, more)),
+    h("span", { class: "signal-name" }, h("strong", null, name), more && h("span", { class: "muted" }, more), signal.wrong > 0 && signal.folders > 1 && h("span", { class: "hot" }, `${count(signal.wrong)} of ${count(signal.folders)}`)),
     h("span", { class: `num ${isOut ? "hot" : ""}` }, figure(signal.value, signal)),
     curve({ ...signal, isSilent: signal.isSilent }, times),
     h("span", { class: "num muted signal-usual" }, range(signal.usual, signal)),

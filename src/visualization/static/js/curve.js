@@ -47,11 +47,14 @@ export function curve({ values, usual, since, isSilent }, times, { label, onread
   // The highlighted part begins at the last calm point, so that the line has no gap.
   const wrong = isSilent || !since ? [] : all.map((points) => points.filter(([at], i) => at > from || points[i + 1]?.[0] > from)).filter((points) => points.length);
   const last = all.at(-1)?.at(-1);
+  // From when it is wrong: since the last file, or since the value or the files changed.
+  const marked = isSilent && last ? last[0] : since ? from : WIDTH;
   const cursor = svg("path", { class: "cursor", visibility: "hidden" });
   const drawing = svg(
     "svg",
     { class: "curve", viewBox: `0 0 ${WIDTH} ${HEIGHT}`, preserveAspectRatio: "none", ...(label ? { role: "img", "aria-label": `${label}, ${clock(times[0])} to ${clock(times.at(-1))}` } : { "aria-hidden": "true" }) },
     usual && svg("rect", { class: "usual", y: y(usual[1]), width: WIDTH, height: Math.max(1, y(usual[0]) - y(usual[1])) }),
+    marked < WIDTH && svg("rect", { class: "since", x: marked.toFixed(1), width: (WIDTH - marked).toFixed(1), height: HEIGHT }),
     calm.length > 0 && svg("path", { class: "calm", d: calm.map(line).join("") }),
     wrong.length > 0 && svg("path", { class: "wrong", d: wrong.map(line).join("") }),
     isSilent && last && svg("path", { class: "nothing-came", d: `M${last[0].toFixed(1)} ${last[1].toFixed(1)}H${WIDTH}` }),

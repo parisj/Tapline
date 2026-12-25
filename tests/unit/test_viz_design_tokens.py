@@ -39,13 +39,5 @@ def test_text_is_readable(theme: str, ink: str, ground: str) -> None:
     assert contrast(palette[ink], palette[ground]) >= 4.5
 
 
-@pytest.mark.parametrize("theme", [LIGHT, DARK], ids=["light", "dark"])
-def test_what_needs_somebody_stands_out_by_brightness_alone(theme: str) -> None:
-    palette = colours(theme)
-
-    for ordinary in ("text", "data", "muted"):
-        assert contrast(palette["hot"], palette[ordinary]) >= 1.7
-
-
 def test_both_themes_define_the_same_colours() -> None:
     assert colours(LIGHT).keys() == colours(DARK).keys()

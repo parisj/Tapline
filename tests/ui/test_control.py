@@ -102,16 +102,16 @@ def test_a_failure_is_shown_by_the_file_with_the_place_marked(center) -> None:
     expect(page.locator(".card .drawing .wrong")).to_be_visible()
 
 
-def test_what_is_wrong_is_the_only_thing_in_full_light(center) -> None:
+def test_only_what_is_wrong_has_its_colour(center) -> None:
     page = center(FAILING, STRANGE, scheme="dark")
 
     lit = page.evaluate(
         """() => [...document.querySelectorAll("body *")].filter((one) => one.checkVisibility()
              && [...one.childNodes].some((child) => child.nodeType === 3 && child.data.trim())
-             && getComputedStyle(one).color === "rgb(255, 255, 255)").map((one) => one.textContent)"""
+             && getComputedStyle(one).color === "rgb(229, 115, 138)").map((one) => one.textContent)"""
     )
 
-    assert lit == ["42 %", "\N{MINUS SIGN}33.2 dB"]
+    assert lit == ["42 %", "\N{MINUS SIGN}33.2 dB", "4 of 8", "1 of 6"]
 
 
 def test_causes_without_room_for_a_card_stand_on_one_line(center) -> None:
@@ -129,8 +129,9 @@ def test_signals_with_a_problem_come_first_and_lead_to_their_folders(center) -> 
     rows = page.locator("a.signal-row")
 
     expect(rows.first).to_contain_text("Loudness")
-    expect(rows.first.locator(".curve .wrong")).to_be_attached()
-    expect(rows.nth(1).locator(".curve .wrong")).to_have_count(0)
+    expect(rows.first).to_contain_text("1 of 6")
+    expect(rows.first.locator(".curve .since")).to_be_attached()
+    expect(rows.nth(1).locator(".curve .wrong, .curve .since")).to_have_count(0)
     rows.first.click()
 
     expect(page.locator("h1")).to_have_text("Loudness")
