@@ -27,6 +27,7 @@ _POINTS = 240
 _FEWEST_POINTS = 48  # with fewer rows the table itself says more than a curve
 _SIGNAL_COLUMNS = 2
 _READ = 4 * 1024**2
+_MOST_UNREADABLE = 0.1  # of a line that is still shown as text
 _AT_ONCE = 65_536  # samples
 _BEFORE = 2
 _TABLES = (".csv", ".tsv")
@@ -39,8 +40,7 @@ def preview(name: str, data: bytes, error: str | None = None) -> dict[str, Any] 
         return _sound(data)
     if not data or b"\0" in data[:4096]:
         return None
-    text = data[:_READ].decode("utf-8", "replace")
-    lines = text.lstrip("\ufeff").splitlines()
+    lines = _lines(data[:_READ].removeprefix(b"\xef\xbb\xbf"))
     kind, mark = _place(error)
     if name.lower().endswith(_TABLES):
         return _table(lines, mark, is_line=kind == "line")
@@ -51,6 +51,22 @@ def preview(name: str, data: bytes, error: str | None = None) -> dict[str, Any] 
         "mark": mark,
         "lines": [_shown(line, _LONGEST_LINE) for line in lines[first - 1 : first - 1 + ROWS]],
     }
+
+
+def _lines(data: bytes) -> list[str]:
+    """Split a text into lines. What is no text is shown by its bytes: 9f d0 a4."""
+    try:
+        return data.decode().splitlines()
+    except UnicodeDecodeError:
+        return [_readable(line) for line in data.splitlines()]
+
+
+def _readable(line: bytes) -> str:
+    text = line.decode("utf-8", "replace")
+    if "\ufffd" not in text:
+        return text
+    is_mostly_text = text.count("\ufffd") <= _MOST_UNREADABLE * len(text)
+    return line.decode("utf-8", "backslashreplace") if is_mostly_text else line[:_LONGEST_LINE].hex(" ")
 
 
 def _place(error: str | None) -> tuple[str, int | None]:
@@ -67,7 +83,7 @@ def _first(mark: int | None, count: int) -> int:
 
 def _shown(text: str, longest: int) -> str:
     """Leave out what a browser cannot show, and cut what is long."""
-    return "".join(sign if sign.isprintable() else "\ufffd" for sign in text.replace("\t", "  ")[:longest])
+    return "".join(sign if sign.isprintable() else "\u00b7" for sign in text.replace("\t", "  ")[:longest])
 
 
 def _table(lines: list[str], mark: int | None, *, is_line: bool) -> dict[str, Any] | None:

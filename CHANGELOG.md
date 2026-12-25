@@ -9,12 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Control center and signals
 
-- The dashboard opens with the *Control center*. What is wrong is shown by its evidence: the file that failed with the place marked, or the course of the value from the moment it changed. What has one cause is one card
+- The dashboard opens with the *Control center*. What is irregular is said completely: how much, compared with what, since when, and how the other places do, with a chart that has a scale, a unit and the usual range. Beside it stand all signals that are as usual, and how much work is done now and was before. What has one cause is one entry
 - **A value that leaves its usual range is a problem, like a file that fails or does not come.** What is usual is learned from the last 24 hours, for every number in every folder
-- New area *Signals*: from a metric over the places where it is measured to a single one, with its value, its usual range, its course, its newest files and where it comes from. The values of all folders stand on one scale, and those far from the others are marked
+- New area *Signals*: every signal as a large chart, and a page for each with its course, all places on one scale, a file that shows what happened, and what changed. Pointing at a place draws its line in the chart, and pointing at a chart reads it
 - The navigation has four areas and the settings. On a phone they are at the bottom, every level leads back to the one above, and the settings are behind a button on the control center
-- New colours: neutral black or paper, blue for what is measured, and full light only for what needs somebody
-- The control center fits on one screen, with 5 folders or 2,000
+- New design: black or paper, three sizes of text, blue for what is measured, and one red for what is irregular and for nothing else
+- The control center and the page of a signal fit on one screen, with 5 folders or 2,000
 - A processor names the measurement that stands for it (`leading`), and the unit of a measurement is shown
 - **`tapline_tasks_completed_total` and `tapline_tasks_failed_total` have the new label `directory_key`.** Sum over it where a query names labels
 - **Events and stored windows of measurements say which folder they came from** (`directory_key`, and `folders` in the documents of `aggregates`). Nothing that is stored has to be changed. Windows from before have no folders, and the Flink job does not write them yet

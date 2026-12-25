@@ -457,7 +457,7 @@ def test_unreachable_services_show_unknown_figures(open_page) -> None:
     page = open_page("#/control", state="down")
 
     expect(page.locator(".machine")).to_have_text(["No answerKafka", "No answerStorage", "No answerPrometheus"])
-    expect(page.locator(".cards, .signal-row")).to_have_count(0)  # not empty, which would look as if all was well
+    expect(page.locator(".subject, .signal, .calm")).to_have_count(0)  # not empty, which would look as if all was well
     expect(page.locator("#health")).to_have_text("3 services are down")
     page = open_page("#/processors", state="down")
     expect(page.locator("a.processor-row > :nth-child(4)")).to_have_text([UNKNOWN] * 5)
@@ -542,21 +542,6 @@ def test_every_processor_says_what_it_measures_and_how_many_files_it_had(open_pa
     expect(page.locator("h1")).to_have_text("Edge detection")
 
 
-def test_the_signals_in_the_navigation_arrive_later_when_the_first_answer_failed(open_page) -> None:
-    clock = Clock()
-
-    def fail_once(page: Page) -> None:
-        clock.install(page)
-        page.route("**/api/signals?*", lambda route: route.fulfill(status=429, json={}), times=1)
-
-    page = open_page("#/files", prepare=fail_once)
-    expect(page.locator("#tree a")).to_have_count(0)
-
-    clock.next_refresh()
-
-    expect(page.locator("#tree a")).to_have_count(6)
-
-
 def test_pictures_do_not_blink_when_the_page_is_drawn_again(open_page) -> None:
     clock = Clock()
     page = open_page(BLOB, prepare=clock.install)
@@ -597,8 +582,8 @@ def test_a_service_that_hangs_does_not_hold_up_the_rest(open_page) -> None:
 
     page.evaluate("location.hash = '#/signals?folder=blob_detection'")
 
-    expect(page.locator(".single-figure")).to_have_text(re.compile(r"\d"))
-    expect(page.locator(".single-files").get_by_text("Loading")).to_be_visible()
+    expect(page.locator(".subject-number")).to_have_text(re.compile(r"\d"))
+    expect(page.locator(".file-of").get_by_text("Loading")).to_be_visible()
 
 
 def test_data_has_one_colour_and_failures_another(open_page) -> None:

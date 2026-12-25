@@ -1,55 +1,86 @@
-/* The design system in values. Everything ordinary is grey or blue. What needs somebody is the only thing in full light:
-   white on black, or black on paper. It works by brightness, so nobody has to tell colours apart. */
+/* The design system in values: black, white in a few steps, a quiet blue for the course of what was measured, and berry
+   for what is irregular. Berry never stands alone: a heavier line, an area, a place in the picture or a word says it too. */
 
 @font-face { font-family: Geist; font-weight: 100 900; font-display: swap; src: url("/static/fonts/Geist/Geist-Variable.woff2") format("woff2"); }
 @font-face { font-family: "Geist Mono"; font-weight: 100 900; font-display: swap; src: url("/static/fonts/Geist/GeistMono-Variable.woff2") format("woff2"); }
 
 :root {
-  --surface: #fafaf9;
-  --ground: #f1f1ef;
-  --selected: #e8e8e5;
-  --line: #e2e2df;
-  --edge: #b9b8b4;
-  --text: #45443f;
-  --muted: #65645f;
-  --hot: #000000;
-  --accent: #35549a;
-  --data: #35549a;
-  --data-soft: #d9e1f1;
+  /* Surfaces */
+  --surface: #fcfcfb;
+  --ground: #f4f4f2;
+  --selected: #ebebe9;
+  --hover: #f2f2f0;
+  --line: rgb(0 0 0 / 0.1);
+  --edge: #b5b5b2;
+
+  /* Text */
+  --text: #1c1c1b;
+  --muted: #62625f;
+  --faint: #6e6e6b;
+
+  /* What was measured */
+  --data: #3f5d9c;
+  --data-dim: #95a5c9;
+  --hot: #ab3150;
+  --usual: #f0f0ee;
+  --others: rgb(0 0 0 / 0.2);
+  --grid: rgb(0 0 0 / 0.07);
+
+  --accent: #1c1c1b;
   --art: #f1f1ef;
   --art-line: #e4e4e1;
 
   --sans: Geist, system-ui, sans-serif;
   --mono: "Geist Mono", ui-monospace, monospace;
-  --label: 0.875rem;
-  --body: 1rem;
+  --label: 0.8125rem;
+  --body: 0.9375rem;
   --title: 1.25rem;
-  --figure: 1.75rem;
-  --page: 2rem;
+  --figure: 2.5rem;
+  --hero: 4.5rem;
   --thin: 300;
 
   --s1: 0.25rem;
   --s2: 0.5rem;
   --s3: 0.75rem;
   --s4: 1rem;
-  --s5: 1.75rem;
-  --s6: 3rem;
+  --s5: 1.5rem;
+  --s6: 2rem;
+  --s7: 3rem;
+
+  --side: 13.5rem;
+  --list: 25.5rem;
+  --radius: 0.375rem; /* for what the pointer or the keyboard is on */
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
     --surface: #050505;
-    --ground: #0f0f0e;
-    --selected: #1a1a19;
-    --line: #1d1d1c;
-    --edge: #3d3c3a;
-    --text: #c6c4be;
-    --muted: #91908b;
-    --hot: #ffffff;
-    --accent: #7f9fdc;
-    --data: #7f9fdc;
-    --data-soft: #141c33;
+    --ground: #0f0f0f;
+    --selected: #1b1b1b;
+    --hover: #131313;
+    --line: rgb(255 255 255 / 0.09);
+    --edge: #454545;
+    --text: #ededed;
+    --muted: #9b9b9b;
+    --faint: #7f7f7f;
+    --data: #8aa2d3;
+    --data-dim: #46536e;
+    --hot: #e5738a;
+    --accent: #ededed;
+    --usual: #151515;
+    --others: rgb(255 255 255 / 0.2);
+    --grid: rgb(255 255 255 / 0.06);
     --art: #050505;
     --art-line: #121211;
   }
+}
+
+@media (max-width: 104.99rem) {
+  :root { --hero: 3.75rem; --side: 11.75rem; --list: 21.75rem; --s6: 1.75rem; --s7: 2.5rem; }
+}
+
+/* A screen on a wall */
+@media (min-width: 105rem) and (min-height: 75rem) {
+  :root { --hero: 6rem; --figure: 3.5rem; }
 }

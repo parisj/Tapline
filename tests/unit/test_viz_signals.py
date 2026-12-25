@@ -300,15 +300,6 @@ def test_a_silent_folder_shows_the_last_file_that_came() -> None:
     assert [folder["last"] for folder in answer["folders"]] == ["2026-01-01", None, None]
 
 
-def test_while_all_is_well_the_newest_files_are_shown_with_their_values() -> None:
-    newest = {"a": {"folder": "a", "at": "2026-01-01"}, "b": {"folder": "b", "at": "2026-01-02"}}
-
-    answer = service(WELL, metrics={"width": measured()}, newest=newest).describe(3600)
-
-    (one,) = answer["newest"]  # one for each processor
-    assert (one["folder"], one["metric"], one["value"]) == ("b", "width", pytest.approx(10))
-
-
 def test_the_folders_are_still_seen_when_the_history_is_away() -> None:
     asked = service(courses({"a": [1] * 60}, {"a": [0] * 55 + [1] * 5}))
     history = MagicMock()
