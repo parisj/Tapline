@@ -141,7 +141,7 @@ select, .button { height: 2.25rem; padding-inline: var(--s3); border: 1px solid 
 .card-figure, .single-figure { font-size: var(--figure); font-weight: var(--thin); letter-spacing: -0.03em; line-height: 1.25; }
 :is(.card-figure, .single-figure) .hot { font-weight: 400; }
 :is(.card-figure, .single-figure) .muted { font-size: var(--label); font-weight: 400; letter-spacing: 0; }
-.card-figure { overflow: hidden; color: var(--data); text-overflow: ellipsis; white-space: nowrap; }
+.card-figure { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-name { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s4); }
 .card-name h2 { overflow: hidden; font-size: 1.125rem; text-overflow: ellipsis; white-space: nowrap; }
 .card-name .muted { flex: none; font-size: var(--label); }
@@ -162,15 +162,14 @@ section.signal-rows:not(.board *), .places, .processors { padding: 0 var(--s6) v
 .signal-name strong { font-weight: 400; }
 .signal-name > * { overflow: hidden; text-overflow: ellipsis; }
 .signal-name .muted { flex-shrink: 4; font-size: var(--label); }
-.signal-row > .num:not(.hot, .muted) { color: var(--data); }
 .signal-row > :last-child { font-size: var(--label); }
 .signal-row > .curve { height: 2rem; }
 .board .more-signals { margin-top: calc(-1 * var(--s4)); }
-.more-signals { padding-top: var(--s3); border-top: 1px solid var(--line); color: var(--data); font-size: var(--label); }
+.more-signals { padding-top: var(--s3); border-top: 1px solid var(--line); color: var(--muted); font-size: var(--label); }
 .more-signals a:hover, .all-files a:hover, .origin a { text-decoration: underline; text-underline-offset: 2px; }
 .curve { display: block; width: 100%; height: 100%; }
 .curve path { fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
-.curve .usual { fill: var(--data-soft); }
+.curve .usual { fill: var(--usual); }
 .curve .calm { stroke: var(--data); }
 .curve .wrong { stroke: var(--hot); }
 .curve .nothing-came { stroke: var(--hot); stroke-dasharray: 1 6; }
@@ -193,7 +192,7 @@ div.processor-row > :nth-child(n + 3) { text-align: right; }
 
 /* One signal in one folder: its value, its course, the newest file, and where that comes from. */
 .single { display: grid; gap: var(--s4); padding: 0 var(--s6) var(--s5); }
-.single-figure { font-size: 2.5rem; color: var(--data); }
+.single-figure { font-size: 2.5rem; }
 .single-figure .muted { font-size: var(--body); }
 .single-figure .pair { display: inline-block; margin-right: var(--s5); }
 .single-course { position: relative; }
@@ -209,7 +208,7 @@ div.processor-row > :nth-child(n + 3) { text-align: right; }
 .short-files .key { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .short-files a:hover { background: var(--ground); }
 .short-files a[aria-current] { background: var(--selected); }
-.all-files { padding-top: var(--s2); border-top: 1px solid var(--line); color: var(--data); font-size: var(--label); }
+.all-files { padding-top: var(--s2); border-top: 1px solid var(--line); color: var(--muted); font-size: var(--label); }
 .origin { margin-top: var(--s4); font-size: var(--label); overflow-wrap: anywhere; }
 
 /* Beside an open file, and on a small window, the usual range goes first. */
@@ -236,7 +235,7 @@ a.compared[aria-current] { background: var(--selected); }
 @container (max-width: 13rem) { .scale-of-values > span:nth-child(even) { display: none; } }
 .values i { position: absolute; }
 .values .middle { top: -0.8125rem; bottom: -0.8125rem; border-left: 1px solid var(--edge); }
-.values .spread { top: 0.5rem; height: 0.25rem; border-radius: 0.125rem; background: var(--data-soft); }
+.values .spread { top: 0.5rem; height: 0.25rem; border-radius: 0.125rem; background: var(--edge); }
 .values .mean { top: 0.25rem; width: 0.75rem; height: 0.75rem; margin-left: -0.375rem; border: 2px solid var(--surface); border-radius: 50%; background: var(--data); }
 .values .mean.differs { background: var(--hot); }
 .of-names .compared { grid-template-columns: minmax(11rem, 1fr) repeat(calc(var(--names) + 1), 5.5rem); }
@@ -248,9 +247,9 @@ a.compared[aria-current] { background: var(--selected); }
 .drawing { display: block; width: 100%; height: 100%; }
 .drawing text { fill: var(--text); font: 400 9.5px var(--mono); white-space: pre; }
 .drawing .quiet { fill: var(--muted); }
-.drawing .wrong { fill: var(--hot); font-weight: 600; }
+.drawing .wrong { fill: var(--hot); }
 .drawing path { vector-effect: non-scaling-stroke; }
-.body-of-file { fill: var(--data); }
+.body-of-file { fill: var(--data-dim); }
 .course-of-file { fill: none; stroke: var(--data); stroke-width: 1.5; }
 .drawn { aspect-ratio: 3 / 2; background: var(--ground); }
 .sight { display: block; overflow: hidden; background: var(--ground); }
@@ -295,8 +294,8 @@ td a:hover, td a:hover .key { text-decoration: underline; text-underline-offset:
 .shares progress { grid-column: 1 / -1; }
 progress { width: 100%; height: 0.375rem; border: 0; background: var(--selected); appearance: none; }
 progress::-webkit-progress-bar { background: var(--selected); }
-progress::-webkit-progress-value { background: var(--data); }
-progress::-moz-progress-bar { background: var(--data); }
+progress::-webkit-progress-value { background: var(--data-dim); }
+progress::-moz-progress-bar { background: var(--data-dim); }
 
 /* Before the dashboard: signing in */
 body:has(.entry) { display: block; }
@@ -451,11 +450,12 @@ td > select { margin-left: -1.0625rem; }
 .chart text { fill: var(--muted); font: 400 13px var(--sans); }
 .chart .grid { stroke: var(--line); }
 .chart .axis { stroke: var(--edge); }
-.band { fill: var(--data); fill-opacity: 0.2; stroke: var(--data); stroke-opacity: 0.2; }
+.band { fill: var(--usual); stroke: var(--usual); }
 .line { fill: none; stroke: var(--data); stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
-.pauses { fill: none; stroke: var(--data-soft); stroke-width: 1.25; }
+.pauses { fill: none; stroke: var(--edge); stroke-width: 1.25; }
 .chart .outline { fill: none; stroke: var(--text); stroke-dasharray: 5 4; }
-.chart .bar, .chart .dot, .chart .cell { fill: var(--data); }
+.chart .bar { fill: var(--data-dim); }
+.chart .dot, .chart .cell { fill: var(--data); }
 .chart .bar.failed { fill: var(--hot); }
 .chart .dot { fill-opacity: 0.65; }
 .chart .cursor { stroke: var(--edge); }
