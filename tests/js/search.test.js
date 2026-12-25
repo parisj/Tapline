@@ -17,22 +17,24 @@ test("a name that begins with the text comes first", () => {
 });
 
 test("a group with a name that begins with the text comes before one that only mentions it", () => {
-  const groups = [["Pages", []], ["Settings", [{ name: "min_blob_count" }]], ["Metrics", [{ name: "blob_count" }]]];
-  assert.deepEqual(ordered(groups, "blob_c").map(([name]) => name), ["Metrics", "Settings"]);
-  assert.deepEqual(ordered(groups, "").map(([name]) => name), ["Settings", "Metrics"]);
+  const groups = [["Pages", []], ["Settings", [{ name: "min_blob_count" }]], ["Signals", [{ name: "blob_count" }]]];
+  assert.deepEqual(ordered(groups, "blob_c").map(([name]) => name), ["Signals", "Settings"]);
+  assert.deepEqual(ordered(groups, "").map(([name]) => name), ["Settings", "Signals"]);
 });
 
-test("processors, settings and metrics lead to their place", () => {
+test("processors, settings, signals and places lead to their place", () => {
   const groups = Object.fromEntries(
     known([], {
       processors: [{ name: "blobs", folders: [{}] }, { name: "unused", folders: [] }],
       folders: [{ processor: "blobs", path: "input/a", settings: [{ name: "low", meaning: "Lowest" }] }],
-      metrics: [{ metric_name: "count", processor_name: "blobs", processor_version: "1" }],
+      signals: [{ metric: "count", processor: "blobs" }],
+      places: [{ key: "a", name: "a", path: "input/a", processor: "blobs" }, { key: "b_1", name: "line_1", group: "b", path: "input/b/line_1", processor: "blobs" }],
     }),
   );
   assert.deepEqual(groups.Processors.map(({ href }) => href), ["#/processors?processor=blobs"]);
   assert.equal(groups.Settings[0].href, "#/processors?processor=blobs&tab=settings");
-  assert.equal(groups.Metrics[0].href, "#/metrics?metric=count&processor=blobs&version=1");
+  assert.equal(groups.Signals[0].href, "#/signals?metric=count&processor=blobs");
+  assert.deepEqual([groups.Places[1].name, groups.Places[1].note, groups.Places[1].href], ["Line 1", "B", "#/signals?folder=b_1"]);
 });
 
 test("a name is found as it is read and as it is written in the code", () => {

@@ -12,7 +12,6 @@ VARIANTS = 8  # different pictures per processor
 _SIZE = (480, 720)
 # Colours are blue, green, red, as OpenCV has them.
 _FOUND = (236, 198, 164)  # ice
-_EDGE = (108, 152, 240)  # copper
 _COLD = np.array((1.16, 1.02, 0.90))  # the lamp on the upper left
 _WARM = np.array((74, 116, 176))  # and a weaker one on the lower right
 
@@ -87,7 +86,7 @@ def _plates(rng: np.random.Generator, _: int) -> tuple[Ground, int]:
 
 
 def _label(rng: np.random.Generator, _: int) -> tuple[Ground, int]:
-    ground = _bench(rng, (52, 70, 92), 2.5)
+    ground = _bench(rng, (84, 74, 66), 2.5)
     mask = np.zeros(_SIZE, np.uint8)
     cv2.rectangle(mask, (150, 90), (570, 390), 255, -1)
     _lay(ground, mask, (186, 190, 190), 6)
@@ -162,7 +161,7 @@ def marked(processor: str, variant: int) -> bytes:
     if processor == "edge_detection":
         body = cv2.morphologyEx(cv2.Canny(smooth, 30, 80), cv2.MORPH_CLOSE, np.ones((9, 19), np.uint8))
         outlines, _ = cv2.findContours(body, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
-        cv2.drawContours(image, [max(outlines, key=cv2.contourArea)], -1, _EDGE, _LINE, cv2.LINE_AA)
+        cv2.drawContours(image, [max(outlines, key=cv2.contourArea)], -1, _FOUND, _LINE, cv2.LINE_AA)
         image[:, :_AT_THE_SIDE], image[:, -_AT_THE_SIDE:] = pixels[:, :_AT_THE_SIDE], pixels[:, -_AT_THE_SIDE:]
     else:
         bright = (smooth > 84).astype(np.uint8)

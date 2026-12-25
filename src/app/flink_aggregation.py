@@ -49,7 +49,7 @@ from src.observability.metrics import (
 )
 from src.observability.tracing import configure_tracing, shutdown_tracing
 from src.storage.config import MinioConfig, load_minio_config
-from src.storage.metric_documents import Metric, by_station, store_document
+from src.storage.metric_documents import Metric, by_folder, store_document
 from src.storage.minio_service import MinioStorageService
 from src.streaming.config import KafkaConfig, load_kafka_config
 from src.streaming.consumer import EventConsumer, MessagePosition
@@ -82,7 +82,7 @@ class MetricAggregate:
     aggregation_mask: int
     meta: dict[str, Any] | None = None
     values: list[Any] = field(default_factory=list)  # Can be float, bool, dict, etc. All numbers are finite.
-    stations: list[str | None] = field(default_factory=list)  # where each value came from, None before 0.2.0
+    folders: list[str | None] = field(default_factory=list)  # where each value came from, None before 0.2.0
     first_event_id: str | None = None
     non_finite_count: int = 0  # Measurements left out because they hold NaN, infinity or a number beyond float
     offsets: dict[Partition, list[int]] = field(default_factory=dict)  # Where all these measurements are in Kafka
@@ -249,8 +249,8 @@ class TumblingWindowAggregator:
 
                 # Store value as appropriate type
                 if is_finite(value):
-                    station = description.get("directory_key")
-                    aggregate.stations.append(None if station is None else str(station))
+                    folder = description.get("directory_key")
+                    aggregate.folders.append(None if folder is None else str(folder))
                 if not is_finite(value):
                     aggregate.non_finite_count += 1
                 elif isinstance(value, bool):
@@ -327,7 +327,7 @@ class TumblingWindowAggregator:
             "first_event_id": aggregate.first_event_id,
             "summary": summary,
             "values": aggregate.values,  # Include raw values for detailed analysis
-            "stations": by_station(aggregate.values, aggregate.stations),
+            "folders": by_folder(aggregate.values, aggregate.folders),
         }
         metric = Metric(aggregate.processor_name, aggregate.processor_version, aggregate.metric_name)
         identity = document_identity(aggregate.offsets, aggregate.first_event_id)

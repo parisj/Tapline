@@ -50,7 +50,7 @@ def list_files() -> FlaskResponse:
     """List files, the newest first.
 
     Query parameters:
-        processor, folder (the key of a station), state (waiting, running, done or failed), search (a part of the name)
+        processor, folder (the key of a folder), state (waiting, running, done or failed), search (a part of the name)
         since, until: seconds since 1970, without the start and with the end
         limit: at most this many (default 50, max 200)
     """

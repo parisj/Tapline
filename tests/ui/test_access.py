@@ -20,7 +20,6 @@ from tests.ui.test_dashboard import answer_with
 from tools.demo import PASSWORD
 
 BLOB = "#/processors?processor=blob_detection"
-OVERVIEW = re.compile(r"stations? (are running|needs? attention)$")  # its heading says what matters first
 SETTINGS = f"{BLOB}&tab=settings"
 EDIT = f"{SETTINGS}&edit=blob_detection"
 
@@ -176,7 +175,7 @@ def test_an_administrator_adds_someone_who_chooses_a_password(signed_in) -> None
     expect(page.get_by_text("typed in two different ways")).to_be_visible()
     page.get_by_label("New password again").fill("another long password")
     page.get_by_role("button", name="Save the password").click()
-    expect(page.locator("h1")).to_have_text(OVERVIEW)
+    expect(page.locator("h1")).to_have_text("Control center")
     expect(page.locator("#account")).to_have_text("eveEditor")
 
 
@@ -247,7 +246,7 @@ def test_the_sign_in_page_stands_alone_and_shows_the_password_on_request(open_pa
     page.get_by_role("button", name="Hide").click()
     expect(secret).to_have_attribute("type", "password")
     page.get_by_role("link", name="Look around without signing in").click()
-    expect(page.locator("h1")).to_have_text(OVERVIEW)
+    expect(page.locator("h1")).to_have_text("Control center")
     expect(page.locator(".side")).to_be_visible()
     expect(page.get_by_role("link", name="Log", exact=True)).to_be_hidden()  # it needs a user
 
@@ -313,16 +312,17 @@ def test_a_developer_reads_code_and_an_editor_does_not(signed_in) -> None:
     expect(page.get_by_role("link", name="Code", exact=True)).to_have_count(0)
 
 
-def test_on_a_phone_the_rest_of_the_navigation_is_behind_a_button(open_page) -> None:
-    page = open_page("#/overview", width=390)
-    system = page.locator(".pages").get_by_role("link", name="System")
-    expect(system).to_be_hidden()
+def test_a_phone_reaches_the_settings_from_the_control_center(open_page) -> None:
+    page = open_page("#/control", width=390)
+    settings = page.get_by_role("navigation", name="Settings")
+    expect(settings.get_by_role("link", name="System")).to_be_hidden()
 
-    page.get_by_role("button", name="Menu").click()
-    system.click()
+    settings.get_by_role("link", name="Settings").click()
+    expect(page.locator("h1")).to_have_text("Pipeline")
+    settings.get_by_role("link", name="System").click()
 
     expect(page.locator("h1")).to_have_text("System")
-    expect(system).to_be_hidden()
+    expect(settings.locator("[aria-current]").last).to_have_text("System")
 
 
 def test_where_there_is_room_the_newest_file_is_open(open_page) -> None:
@@ -444,7 +444,7 @@ def open_closed(open_page, monkeypatch):
     return open_
 
 
-@pytest.mark.parametrize("address", ["#/files?processor=blob_detection", "#/metrics", "#/system", SETTINGS])
+@pytest.mark.parametrize("address", ["#/files?processor=blob_detection", "#/signals", "#/system", SETTINGS])
 def test_a_stranger_is_led_to_the_sign_in_and_back_to_where_they_were(open_closed, address: str) -> None:
     page = open_closed(address)
     expect(page.locator(".entry h1")).to_have_text("Sign in")
@@ -455,15 +455,15 @@ def test_a_stranger_is_led_to_the_sign_in_and_back_to_where_they_were(open_close
 
     expect(page.locator(".entry")).to_have_count(0)
     assert page.url.split("#")[1].startswith(address[1:])
-    expect(page.locator("#health")).to_have_text("All services up")
-    expect(page.locator("#sources a")).to_have_count(5)
+    expect(page.locator("#health")).to_have_attribute("data-state", "up")
+    expect(page.locator("#tree a")).to_have_count(6)
     expect(page.get_by_text("unknown:")).to_have_count(0)
 
 
 def test_signing_out_closes_a_dashboard_that_needs_a_user(open_closed) -> None:
     page = open_closed("#/account")
     sign_in(page, "viewer")
-    expect(page.locator("h1")).to_have_text(OVERVIEW)
+    expect(page.locator("h1")).to_have_text("Control center")
     expect(page.locator("#account")).to_contain_text("viewer")
 
     go(page, "#/account")
@@ -473,7 +473,7 @@ def test_signing_out_closes_a_dashboard_that_needs_a_user(open_closed) -> None:
 
     expect(page.locator(".entry h1")).to_have_text("Sign in")
     sign_in(page, "viewer")
-    expect(page.locator("h1")).to_have_text(OVERVIEW)
+    expect(page.locator("h1")).to_have_text("Control center")
 
 
 def test_a_late_answer_from_before_the_sign_in_does_not_lead_back_to_it(open_closed) -> None:
@@ -487,21 +487,21 @@ def test_a_late_answer_from_before_the_sign_in_does_not_lead_back_to_it(open_clo
 
     holding = []
     page = open_closed(
-        "#/metrics", prepare=lambda page: (page.clock.install(), page.route("**/api/session*", hold_one))
+        "#/signals", prepare=lambda page: (page.clock.install(), page.route("**/api/session*", hold_one))
     )
     holding.append(True)
     with page.expect_request("**/api/session*"):
         page.clock.run_for(30_500)
     page.wait_for_timeout(100)
     sign_in(page, "viewer")
-    expect(page.locator("h1")).to_have_text("Metrics")
+    expect(page.locator("h1")).to_have_text("Signals")
     expect(page.locator("#account")).to_contain_text("viewer")
 
     [(route, response)] = held
     route.fulfill(response=response)
     page.wait_for_timeout(300)
 
-    expect(page.locator("h1")).to_have_text("Metrics")
+    expect(page.locator("h1")).to_have_text("Signals")
     expect(page.locator("#account")).to_contain_text("viewer")
 
 
@@ -510,16 +510,16 @@ def test_a_session_that_ended_leads_to_the_sign_in(open_closed) -> None:
     sign_in(page, "viewer")
     expect(page.locator("h1")).to_have_text("Files")
     # Everything has arrived. Otherwise what is still asked for would lead to the sign-in before the click.
-    expect(page.locator("#sources a")).to_have_count(5)
-    expect(page.locator("#health")).to_have_text("All services up")
+    expect(page.locator("#tree a")).to_have_count(6)
+    expect(page.locator("#health")).to_have_attribute("data-state", "up")
     expect(page.locator("#inspector img")).to_be_visible()
     page.context.clear_cookies()
 
-    page.locator(".pages").get_by_role("link", name="Metrics").click()
+    page.locator(".pages").get_by_role("link", name="Signals").click()
 
     expect(page.locator(".entry h1")).to_have_text("Sign in")
     sign_in(page, "viewer")
-    expect(page.locator("h1")).to_have_text("Metrics")
+    expect(page.locator("h1")).to_have_text("Signals")
 
 
 def test_a_session_that_ended_does_not_empty_a_form(open_closed) -> None:
@@ -536,12 +536,12 @@ def test_a_session_that_ended_does_not_empty_a_form(open_closed) -> None:
 
 
 def test_a_first_password_comes_before_looking(open_closed) -> None:
-    page = open_closed("#/metrics")
+    page = open_closed("#/signals")
     access = api_server.app.extensions[ACCESS_KEY]
     first = access.accounts.create("eve", Role.VIEWER, actor=COMMAND_LINE)
     sign_in(page, "eve", first)
     expect(page.locator("h1")).to_have_text("Choose a password")
-    leave_form(page, lambda: go(page, "#/overview"))
+    leave_form(page, lambda: go(page, "#/control"))
     expect(page.locator("h1")).to_have_text("Choose a password")
 
     page.get_by_label("Current password").fill(first)
@@ -549,7 +549,7 @@ def test_a_first_password_comes_before_looking(open_closed) -> None:
     page.get_by_label("New password again").fill("another long password")
     page.get_by_role("button", name="Save the password").click()
 
-    expect(page.locator("h1")).to_have_text(OVERVIEW)
+    expect(page.locator("h1")).to_have_text("Control center")
     expect(page.locator("#account")).to_have_text("eveViewer")
 
 

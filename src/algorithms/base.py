@@ -22,12 +22,14 @@ class Processor(abc.ABC):
 
     ``description`` is one sentence for the dashboard. ``settings`` declares what the settings file may contain; the
     file is checked against it before the pipeline starts. ``files`` names the endings it reads, such as ``(".csv",)``,
-    or ``("*",)`` for every file; without it the list of the pipeline holds.
+    or ``("*",)`` for every file; without it the list of the pipeline holds. ``leading`` names the
+    measurement that stands for the processor where there is room for one.
     """
 
     description: str = ""
     settings: tuple[Setting, ...] = ()
     files: tuple[str, ...] = ()
+    leading: str = ""
 
     @property
     @abc.abstractmethod

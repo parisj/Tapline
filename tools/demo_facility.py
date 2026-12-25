@@ -1,7 +1,8 @@
-"""The stations of the demo: five for a first look, or a facility with six lines where something always happens."""
+"""The folders of the demo: five for a first look, or five places with 48 folders where something always happens."""
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -9,11 +10,12 @@ if TYPE_CHECKING:
     import random
 
 PROCESSORS = ("blob_detection", "edge_detection", "image_quality", "histogram_analysis", "contour_analysis")
+DATA_PROCESSORS = ("vibration", "table_check", "log_scan", "sound_level")
 
 
 @dataclass(frozen=True)
-class Station:
-    """A watched folder and its processor."""
+class Watched:
+    """A folder of the demo and its processor."""
 
     key: str
     processor: str
@@ -26,50 +28,86 @@ class Station:
         return f"{self.group}/{self.name}" if self.group else self.key
 
 
-REMOTE_LINE = "packaging"  # its folders are on another device
-FEW = tuple(Station(name, name) for name in PROCESSORS)
+REMOTE_GROUP = "packaging"  # its folders are on another device
+FEW = tuple(Watched(name, name) for name in PROCESSORS)
 
-_LINES = {
-    "incoming_goods": [("washers", "blob", 3), ("labels", "image", 3), ("seals", "contour", 2)],
-    "press_shop": [("panel", "histogram", 4), ("edge", "edge", 4)],
-    "welding": [("seam", "edge", 6), ("nuts", "blob", 2)],
-    "paint_shop": [("film", "histogram", 6), ("gloss", "image", 2)],
-    "assembly": [("screws", "blob", 4), ("gasket", "contour", 4)],
-    "packaging": [("barcode", "image", 5), ("count", "blob", 3)],
+_PLACES = {
+    "basel": [("camera", "edge_detection", 4), ("export", "table_check", 3), ("film", "histogram_analysis", 3)],
+    "bern": [("machine", "vibration", 5), ("host", "log_scan", 2)],
+    "geneva": [("line", "sound_level", 4), ("export", "table_check", 3)],
+    "lugano": [("machine", "vibration", 5), ("line", "sound_level", 2)],
+    "packaging": [("label", "image_quality", 4)],
+    "zurich": [("camera", "edge_detection", 4), ("host", "log_scan", 6), ("tray", "blob_detection", 3)],
 }
-_FAR_OFF = {"welding_seam_5": 1.6, "packaging_barcode_3": 0.62, "paint_shop_film_2": 1.18}
-_KINDS = {name.split("_")[0]: name for name in PROCESSORS}
+
+# Counted from the start of the demo, so that whoever opens it finds the same: something fails, something does not
+# come, and a value has left its usual range.
+_START = int(time.time()) // 60
+
+
+@dataclass(frozen=True)
+class _Trouble:
+    """What goes wrong again and again, each time in the next of a few places."""
+
+    where: tuple[tuple[str, ...], ...]
+    began: int  # minutes before the demo started
+    lasts: int
+    every: int
+
+    def at(self, minute: int) -> tuple[str, ...]:
+        """Return the folders it is about in a minute."""
+        turn, phase = divmod(minute - (_START - self.began), self.every)
+        return self.where[turn % len(self.where)] if phase < self.lasts else ()
+
+    def since(self, minute: int) -> int:
+        """Return for how many minutes it has lasted."""
+        return (minute - (_START - self.began)) % self.every
+
+
+def _several(group: str, name: str, *numbers: int) -> tuple[str, ...]:
+    return tuple(f"{group}_{name}_{i}" for i in numbers)
+
+
+FAILING = _Trouble(
+    (_several("zurich", "host", 1, 2, 3, 5), _several("geneva", "export", 2), _several("basel", "camera", 3)),
+    52,
+    130,
+    170,
+)
+SILENT = _Trouble(
+    (_several("lugano", "machine", 1, 2, 4), _several("zurich", "tray", 2), _several("bern", "host", 1)), 28, 95, 150
+)
+DRIFTING = _Trouble(
+    (_several("geneva", "line", 3), _several("bern", "machine", 2), _several("packaging", "label", 3)), 84, 170, 230
+)
 
 
 @dataclass(frozen=True)
 class Facility:
-    """Six lines. In every hour one station fails files, another one is silent, and in some a whole line stops."""
+    """Folders in several places, and what happens in them."""
 
-    stations: tuple[Station, ...]
+    folders: tuple[Watched, ...]
 
-    def files(self, station: Station, minute: int, chance: random.Random) -> tuple[int, int]:
-        """Return how many files a station completed and failed in a minute."""
-        hour, of_hour = divmod(minute, 60)
-        place = self.stations.index(station)
-        lines = list(_LINES)
-        is_stopped = hour % 2 == 1 and station.group == lines[hour // 2 % len(lines)] and 2 <= of_hour < 45
-        # They last beyond the hour, so that there is something to see at any time.
-        is_silent = any(place == (of * 7 + 5) % len(self.stations) for of in self._running(minute, 8, 75))
-        if is_stopped or is_silent:
+    def files(self, folder: Watched, minute: int, chance: random.Random) -> tuple[int, int]:
+        """Return how many files a folder completed and failed in a minute."""
+        place = self.folders.index(folder)
+        if folder.key in SILENT.at(minute) or (minute + place) % (1 + place % 3) or chance.random() < 0.06:
             return 0, 0
-        busy = 0.35 + 0.3 * (place * 5 % 7) / 6
-        came = sum(chance.random() < busy / 2 for _ in range(2))
-        is_failing = any(place == (of * 11 + 14) % len(self.stations) for of in self._running(minute, 20, 70))
-        if is_failing:
-            came += 1
-        failed = sum(chance.random() < 0.4 for _ in range(came)) if is_failing else 0
-        return came - failed, failed
+        turn = minute // (1 + place % 3)
+        failed = folder.key in FAILING.at(minute) and (FAILING.since(minute) < 3 or (turn * 3 + place) % 5 < 2)
+        return int(not failed), int(failed)
 
-    def measured_at(self, station: Station, report: dict[str, Any]) -> dict[str, Any]:
-        """Shift the numbers of a station: no two cameras see the same, and a few see something else entirely."""
-        place = self.stations.index(station)
-        factor = 1 + 0.05 * ((place * 7 % 11) / 5 - 1)
-        factor *= _FAR_OFF.get(station.key, 1)
+    def shift(self, folder: Watched, minute: int) -> float:
+        """Return how far a value is from that of the others. No two folders measure exactly the same."""
+        place = self.folders.index(folder)
+        away = 0.05 * ((place * 7 % 11) / 5 - 1)
+        if folder.key in DRIFTING.at(minute):
+            away += 0.45 * min(1.0, DRIFTING.since(minute) / 15)
+        return 1 + away
+
+    def measured_at(self, folder: Watched, minute: int, report: dict[str, Any]) -> dict[str, Any]:
+        """Shift the numbers of a report by what is special about its folder."""
+        factor = self.shift(folder, minute)
         found = {
             name: round(value * factor, 3) if isinstance(value, float) else value for name, value in report.items()
         }
@@ -77,17 +115,12 @@ class Facility:
             found["in_focus"] = found["sharpness"] > 120
         return found
 
-    @staticmethod
-    def _running(minute: int, begin: int, length: int) -> list[int]:
-        """Return the hours whose incident is going on."""
-        return [hour for hour in (minute // 60 - 1, minute // 60) if 0 <= minute - hour * 60 - begin < length]
-
 
 FACILITY = Facility(
     tuple(
-        Station(f"{line}_{name}_{i}", _KINDS[kind], line, f"{name}_{i}")
-        for line, parts in _LINES.items()
-        for name, kind, count in parts
+        Watched(f"{group}_{name}_{i}", processor, group, f"{name}_{i}")
+        for group, parts in _PLACES.items()
+        for name, processor, count in parts
         for i in range(1, count + 1)
     )
 )

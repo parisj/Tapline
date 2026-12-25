@@ -2,15 +2,12 @@
 
 import { filesPerStep } from "../activity.js";
 import { failure, get } from "../api.js";
-import { said } from "../attention.js";
-import { stationTable } from "../board.js";
 import { columns } from "../charts.js";
 import { h } from "../dom.js";
 import { fileLink, nameOf, preview } from "../file.js";
 import { clock, count, duration, percent, plural, worked, words } from "../format.js";
-import { lanes } from "../lanes.js";
-import { drawings, keyOf, leading, panel, stationPanel } from "../measured.js";
-import { MISSING, block, breakable, copyable, empty, figures, heading, link, loading, notice, part, processorLink, tabs, when } from "../parts.js";
+import { drawings, keyOf, panel } from "../measured.js";
+import { MISSING, block, breakable, copyable, empty, figures, heading, link, loading, notice, part, tabs, when } from "../parts.js";
 import { MINUTES, rangeChoice } from "../range.js";
 import { address } from "../router.js";
 import { currentUser, denied, editLink, includes } from "../session.js";
@@ -20,52 +17,30 @@ import { settingsForm } from "../settingsform.js";
 const NEWEST = 12;
 const MOST_FOLDERS = 2; // by name; more are counted
 
-export const title = ({ processor, station, add }) => (station ? words(station) : processor ? words(processor) : add ? "Add a processor" : "Processors");
+export const title = ({ processor, add }) => (processor ? words(processor) : add ? "Add a processor" : "Processors");
 
-export function load({ range, processor, station, tab, edit, add }) {
+export function load({ range, processor, tab, edit, add }) {
   const user = currentUser();
   if (add) return { user };
-  if (!processor) {
-    const metrics = get("metrics", { refresh: "true", time_range: MINUTES[range] });
-    const isShown = (answer) => (metric) => leading(answer.data.metrics, metric.processor_name) === metric;
-    return {
-      processors: get("overview", { range }),
-      newest: get("files/latest"),
-      stored: get("tasks/latest"),
-      metrics,
-      details: metrics.then((answer) => drawings(answer, MINUTES[range], isShown(answer))),
-    };
-  }
+  if (!processor) return { processors: get("overview", { range }), signals: get("signals", { range }) };
   if (edit) return { setup: get("setup"), user };
   if (tab === "settings") return { setup: get("setup"), user };
   if (tab === "code") return { user, code: user.then((found) => (includes(found, "developer") ? get(`processors/${encodeURIComponent(processor)}/code`) : null)) };
   const metrics = get("metrics", { refresh: "true", time_range: MINUTES[range], algorithm: processor });
-  return { files: get("files", { processor, folder: station, limit: NEWEST }), processors: get("overview", { range }), facility: get("stations", { range }), setup: get("setup"), user, ...(station && { compared: get("comparison", { algorithm: processor, time_range: MINUTES[range] }) }), metrics, details: metrics.then((answer) => drawings(answer, MINUTES[range])) };
+  return { files: get("files", { processor, limit: NEWEST }), processors: get("overview", { range }), setup: get("setup"), user, metrics, details: metrics.then((answer) => drawings(answer, MINUTES[range])) };
 }
 
 export function render(parts, params) {
-  const { range, processor, station, tab, edit, add, file } = params;
+  const { range, processor, tab, edit, add, file } = params;
   if (add) return adding();
-  const ranges = rangeChoice(range, (value) => address("processors", { processor, station, range: value, file }));
-  if (!processor) return list(parts, ranges, params);
+  const ranges = rangeChoice(range, (value) => address("processors", { processor, range: value, file }));
+  if (!processor) return list(parts, ranges);
   if (edit) return editing(parts.setup, parts.user, processor, edit, file);
   const views = [["", "Results"], ["settings", "Settings"], ...(includes(parts.user, "developer") || tab === "code" ? [["code", "Code"]] : [])];
-  const own = parts.facility?.data?.stations.filter((one) => one.processor === processor) ?? [];
-  const here = own.find(({ key }) => key === station);
-  const name = station ? words(here?.name ?? station) : words(processor);
-  const parent = station ? h("a", { href: address("overview", { range }) }, "Overview") : link("processors", {}, "Processors");
-  const head = heading(name, !tab && ranges, parent, tabs("Parts of the processor", views, tab ?? "", (value) => address("processors", { processor, station, tab: value, file })), station ? where(here, processor) : about(parts.setup, processor));
+  const head = heading(words(processor), !tab && ranges, link("processors", {}, "Processors"), tabs("Parts of the processor", views, tab ?? "", (value) => address("processors", { processor, tab: value, file })), about(parts.setup, processor));
   if (tab === "settings") return [head, configuration(parts.setup, parts.user, processor, file)];
   if (tab === "code") return [head, source(parts.code, parts.user)];
-  return [
-    head,
-    station && parts.facility?.ok && wrong(parts.facility.data, station),
-    newest(parts.files, params),
-    station ? filesOfStation(here, parts.facility) : null,
-    station ? measuredHere(parts.compared, station, range) : measured(parts.metrics, parts.details, processor, range),
-    !station && own.length > 1 && parts.facility.data.available && block("Stations", stationTable(own, params, MINUTES[range] * 60)),
-    !station && history(parts.processors, processor),
-  ];
+  return [head, newest(parts.files, params), measured(parts.metrics, parts.details, processor, range), history(parts.processors, processor)];
 }
 
 /** Files of one processor per step. Not being listed means it had none, provided the numbers could be read at all. */
@@ -74,40 +49,35 @@ function filesOf(name, { series, streams, failures, step }) {
   return filesPerStep(streams[name] ?? none("completed"), failures[name] ?? none("failed"), step);
 }
 
-function list({ processors: result, newest: latest, stored, metrics, details }, ranges, params) {
+function list({ processors: result, signals }, ranges) {
   const head = heading("Processors", [ranges, h("a", { class: "button wide", href: address("processors", { add: "1" }) }, "Add a processor")]);
   if (!result) return [head, loading()];
   if (!result.ok) return [head, notice(failure(result, "The processors are"))];
   const { data } = result;
   if (!data.processors.length) return [head, empty("No processor is configured yet.")];
   const partly = data.available && ([data.completed, data.failed].includes(null) || data.series.some((point) => point.completed !== null && point.failed === null));
-  return [head, !data.available && notice(MISSING[data.reason]), partly && notice("Some figures could not be read from Prometheus."), lanes(data, { newest: latest, stored }, { metrics, details }, params)];
-}
-
-/** Where a station is, and what looks at its files. */
-const where = (here, processor) => [here?.group && `${words(here.group)}, `, processorLink(processor), here && [" ", h("code", null, here.path)]];
-
-/** What is wrong with this station, in the words of the overview. */
-function wrong({ attention }, station) {
-  const one = attention.find(({ stations }) => stations.includes(station));
-  if (!one) return null;
-  const [, what, more] = said(one);
-  return h("p", { class: "wrong-here" }, h("span", { class: "danger" }, what, one.since && ` since ${clock(one.since)}`), more && h("span", { class: "muted" }, more));
-}
-
-function filesOfStation(here, facility) {
-  if (!facility) return block("Files", loading());
-  if (!facility.ok || !here) return null;
-  const { times, step } = facility.data;
-  return block(
-    "Files",
-    figures([
-      ["Files", count(here.files)],
-      ["Failed", count(here.failures), here.failures > 0 && "danger"],
-      ["Success rate", percent(here.files ? 1 - here.failures / here.files : null)],
-    ]),
-    times.length > 0 && perStep(times, step, here.completed, here.failed),
-  );
+  const measures = (name) => (signals?.data?.signals ?? []).filter(({ processor }) => processor === name).map(({ metric }) => words(metric));
+  return [
+    head,
+    !data.available && notice(MISSING[data.reason]),
+    partly && notice("Some figures could not be read from Prometheus."),
+    h(
+      "section",
+      { class: "processors", "aria-label": "Processors" },
+      h("div", { class: "processor-row muted" }, ["Processor", "Measures", "Folders", "Files", "Failed"].map((name) => h("span", null, name))),
+      data.processors.map((one) =>
+        h(
+          "a",
+          { class: "processor-row", href: address("processors", { processor: one.name }) },
+          h("strong", null, words(one.name)),
+          h("span", { class: "muted" }, measures(one.name).join(", ")),
+          h("span", { class: "num muted" }, count(one.directories.length)),
+          h("span", { class: "num" }, count(worked(one))),
+          h("span", { class: `num ${one.failed > 0 ? "hot" : "muted"}` }, count(one.failed)),
+        ),
+      ),
+    ),
+  ];
 }
 
 const adding = () => [
@@ -169,7 +139,7 @@ const perStep = (times, step, completed, failed) =>
 
 /** The newest files as pictures. One that failed says so. */
 function newest(result, params) {
-  const title = ["Newest files", h("a", { class: "button", href: address("files", { processor: params.processor, station: params.station }) }, "All files")];
+  const title = ["Newest files", h("a", { class: "button", href: address("files", { processor: params.processor }) }, "All files")];
   if (!result) return block(title, loading());
   if (!result.ok) return block(title, notice(failure(result, "The files are")));
   const { files, complete } = result.data;
@@ -188,15 +158,6 @@ function newest(result, params) {
       ),
     ),
   );
-}
-
-/** What this station measured, and how far that is from the other stations with the same processor. */
-function measuredHere(result, station, range) {
-  if (!result) return block("Measurements", loading());
-  if (!result.ok) return block("Measurements", notice(failure(result, "The measurements are")));
-  const own = result.data.groups.flatMap((group) => group.stations.filter((one) => one.station === station).map((one) => ({ group, one })));
-  if (!own.length) return block("Measurements", h("p", { class: "muted" }, result.data.groups.some((group) => group.without_station) ? "These values were stored before stations were recorded." : "Nothing was measured in this period."));
-  return block("Measurements", h("div", { class: "panels" }, own.map(({ group, one }) => stationPanel(group, one, range))));
 }
 
 function measured(result, details, name, range) {

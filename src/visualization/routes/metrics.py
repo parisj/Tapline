@@ -260,8 +260,8 @@ def get_metric_data(metric_name: str) -> FlaskResponse:
 
 
 @metrics_bp.get("/comparison")
-def compare_stations() -> FlaskResponse:
-    """Return metrics by station, in one group for each processor and version that measures them.
+def compare_folders() -> FlaskResponse:
+    """Return metrics by folder, in one group for each processor and version that measures them.
 
     Query parameters:
         metric: Only this one, whichever processor measures it
@@ -280,10 +280,10 @@ def compare_stations() -> FlaskResponse:
         found = _discovery.discover_metrics_from_minio(
             processor_name=algorithm or None, metric_name=metric or None, time_range_minutes=minutes, refresh=True
         )
-        groups = compared((one, _discovery.windows_by_station(one, minutes)) for one in found)
+        groups = compared((one, _discovery.windows_by_folder(one, minutes)) for one in found)
         return jsonify({"groups": groups, "complete": _discovery.is_complete("aggregates")})
     except Exception as e:
-        return failure_response(e, "compare stations")
+        return failure_response(e, "compare folders")
 
 
 @metrics_bp.route("/buckets", methods=["GET"])

@@ -1,4 +1,4 @@
-/** Finds pages, processors, settings, metrics and files from everywhere, with the keyboard alone. */
+/** Finds pages, signals, places, processors, settings and files from everywhere, with the keyboard alone. */
 
 import { get } from "./api.js";
 import { h } from "./dom.js";
@@ -38,7 +38,7 @@ export function matching(entries, text) {
 }
 
 /** What can be known before anything is typed: [[group, entries], ...] */
-export function known(pages, { metrics = [], folders = [], processors = [] }) {
+export function known(pages, { signals = [], places = [], folders = [], processors = [] }) {
   return [
     ["Pages", pages],
     ["Processors", processors.filter(({ folders: own }) => own.length).map(({ name }) => ({ name: words(name), more: name, href: address("processors", { processor: name }) }))],
@@ -48,11 +48,8 @@ export function known(pages, { metrics = [], folders = [], processors = [] }) {
         settings.map(({ name, meaning }) => ({ name, more: `${meaning ?? ""} ${processor}`, note: words(processor), href: address("processors", { processor, tab: "settings" }) })),
       ),
     ],
-    ["Stations", folders.length > processors.filter(({ folders: own }) => own.length).length ? folders.filter(({ processor }) => processor).map(({ key, path, processor }) => ({ name: path.split("/").at(-1) ? words(path.split("/").at(-1)) : key, more: `${key} ${path} ${processor}`, note: words(path.split("/").at(-2) ?? ""), href: address("processors", { processor, station: key }) })) : []],
-    [
-      "Metrics",
-      metrics.map(({ metric_name: name, processor_name: processor, processor_version: version }) => ({ name: words(name), more: `${name} ${processor}`, note: words(processor), href: address("metrics", { metric: name, processor, version }) })),
-    ],
+    ["Signals", signals.map(({ metric, processor }) => ({ name: words(metric), more: `${metric} ${processor}`, note: words(processor), href: address("signals", { metric, processor }) }))],
+    ["Places", places.length > processors.filter(({ folders: own }) => own.length).length ? places.map((one) => ({ name: words(one.name), more: `${one.key} ${one.path} ${one.processor}`, note: words(one.group ?? one.processor), href: address("signals", { folder: one.key }) })) : []],
   ];
 }
 
@@ -82,7 +79,7 @@ export function createSearch(pagesOf) {
   function draw() {
     const text = input.value.trim();
     const isOpen = text !== "";
-    const shown = ordered([...groups.filter(([name]) => isOpen || ["Pages", "Processors"].includes(name)).map(([name, entries]) => [name, matching(entries, text).slice(0, isOpen ? MOST : entries.length)]), ["Files", isOpen ? files : []]], text);
+    const shown = ordered([...groups.filter(([name]) => isOpen || ["Pages", "Signals"].includes(name)).map(([name, entries]) => [name, matching(entries, text).slice(0, isOpen ? MOST : entries.length)]), ["Files", isOpen ? files : []]], text);
     let n = 0;
     found.replaceChildren(
       ...(shown.length
@@ -121,8 +118,8 @@ export function createSearch(pagesOf) {
     document.body.append(dialog); // Only while it is open, so that the page has no field nobody sees.
     dialog.showModal();
     draw();
-    const [setup, metrics] = await Promise.all([get("setup"), get("metrics")]);
-    groups = known(pagesOf(), { processors: setup.data?.processors, folders: setup.data?.folders, metrics: metrics.data?.metrics });
+    const [setup, measured] = await Promise.all([get("setup"), get("signals", { range: "6h" })]);
+    groups = known(pagesOf(), { processors: setup.data?.processors, folders: setup.data?.folders, signals: measured.data?.signals, places: measured.data?.folders });
     if (dialog.open) draw();
   }
 

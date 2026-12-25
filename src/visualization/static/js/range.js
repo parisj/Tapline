@@ -12,9 +12,9 @@ const KEY = "tapline.range";
 export function withRange(params, page, storage = sessionStorage) {
   const { range } = params;
   if (Object.hasOwn(MINUTES, range ?? "")) storage.setItem(KEY, range);
-  if (range === ALL && page === "metrics") return params;
-  // The overview tells what happened, and an hour is too short for that.
-  const usual = page === "overview" ? "6h" : RANGES[0][0];
+  if (range === ALL && page === "signals" && params.tab === "values") return params;
+  // An hour is too short to see that something changed.
+  const usual = ["control", "signals"].includes(page) ? "6h" : RANGES[0][0];
   return { ...params, range: Object.hasOwn(MINUTES, range ?? "") ? range : (storage.getItem(KEY) ?? usual) };
 }
 

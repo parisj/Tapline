@@ -62,7 +62,7 @@ export function settingsForm({ files, root, back, note, trial }) {
         element.querySelector("[aria-invalid]")?.focus();
       },
     },
-    note && h("p", { class: "warning" }, note),
+    note && h("p", { class: "muted" }, note),
     files.map((one) => part(one, root, rows)),
     h("div", { class: "field reason" }, h("label", { for: "reason" }, "Reason"), reason, h("p", { class: "muted aside" }, "Optional")),
   );

@@ -31,7 +31,7 @@ def test_contrast_of_black_on_white_is_21() -> None:
 
 
 @pytest.mark.parametrize("theme", [LIGHT, DARK], ids=["light", "dark"])
-@pytest.mark.parametrize("ink", ["text", "muted", "accent", "good", "warning", "danger"])
+@pytest.mark.parametrize("ink", ["text", "muted", "accent", "data", "hot"])
 @pytest.mark.parametrize("ground", ["surface", "ground", "selected"])
 def test_text_is_readable(theme: str, ink: str, ground: str) -> None:
     palette = colours(theme)

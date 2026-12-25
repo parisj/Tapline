@@ -29,6 +29,7 @@ from src.visualization.course import course
 from src.visualization.window_listing import WindowListing
 
 if TYPE_CHECKING:
+    from collections.abc import Container
     from pathlib import Path
 
     from src.config.loader import RuntimeConfig
@@ -46,7 +47,7 @@ _HOUR_SEC = 3600
 _DAY_SEC = 86_400
 _CACHED_FACTS = 100_000
 _CACHED_VALUES = 1_000_000  # single measurements in memory, up to about 100 MB
-_VALUES_KEPT = ("values", "aggregation_mask", "meta", "window_start_unix", "window_end_unix", "stations")
+_VALUES_KEPT = ("values", "aggregation_mask", "meta", "window_start_unix", "window_end_unix", "folders")
 _ARTIFACTS_SECONDS = 10.0  # The names of artifacts have no order, so finding the newest means listing all of them.
 
 
@@ -404,10 +405,10 @@ class DiscoveryService:
                 }
         return {"values": [], "aggregation_mask": 0, "meta": None}
 
-    def windows_by_station(self, metric: MetricInfo, time_range_minutes: int | None) -> list[dict[str, Any]]:
-        """Return the windows of a metric in time order: when each began and ended, and its sums for every station.
+    def windows_by_folder(self, metric: MetricInfo, time_range_minutes: int | None) -> list[dict[str, Any]]:
+        """Return the windows of a metric in time order: when each began and ended, and its sums for every folder.
 
-        A window from before stations were recorded has no ``stations``.
+        A window from before folders were recorded has no ``folders``.
         """
         bucket = self._storage.buckets["aggregates"]
         prefix = Metric(metric.processor_name, metric.processor_version, metric.metric_name).prefix
@@ -416,6 +417,22 @@ class DiscoveryService:
         )
         found = self._documents_with_values(bucket, objects)
         return [document for document in found if _is_recent(document, time_range_minutes)]
+
+    def new_windows(
+        self, metric: MetricInfo, minutes: int, known: Container[str], most: int
+    ) -> tuple[list[tuple[str, dict[str, Any]]], bool]:
+        """Read the windows of a metric that are not known yet, the newest ones first when there are more than ``most``.
+
+        Returns them with their keys, and whether that was all of them.
+        """
+        bucket = self._storage.buckets["aggregates"]
+        prefix = Metric(metric.processor_name, metric.processor_version, metric.metric_name).prefix
+        objects, is_all = self._newest_objects(bucket, prefix, minutes, MINIO_MAX_OBJECTS)
+        missing = [obj["key"] for obj in objects if obj["key"] not in known]
+        wanted = missing[-most:]
+        found = zip(wanted, self._read(bucket, wanted), strict=True)
+        # One that cannot be read is not asked for again and again.
+        return [(key, document or {}) for key, document in found], is_all and len(wanted) == len(missing)
 
     def list_recent_tasks(
         self,

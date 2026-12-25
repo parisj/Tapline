@@ -21,7 +21,7 @@ def services() -> PipelineServices:
         Folder("in1", "in/1", "blob", "1.0.0"),
         Folder("in2", "in/2", "edge", "1.0.0"),
     ]
-    return PipelineServices(stats=MagicMock(), status=MagicMock(), setup=setup, stations=MagicMock())
+    return PipelineServices(stats=MagicMock(), status=MagicMock(), setup=setup, signals=MagicMock())
 
 
 @pytest.fixture
@@ -124,3 +124,31 @@ def test_a_folder_on_another_device_is_shown_as_such(client, services: PipelineS
     [row] = client.get("/api/pipeline/processors").get_json()["processors"]
 
     assert row["directories"] == [{"key": "a", "path": "pc:/scans"}]
+
+
+def test_signals_are_asked_for_with_the_range(client, services: PipelineServices) -> None:
+    services.signals.describe.return_value = {"signals": []}
+
+    assert client.get("/api/signals?range=6h").get_json() == {"signals": []}
+    services.signals.describe.assert_called_once_with(21600)
+    assert client.get("/api/signals?range=9y").status_code == 400
+
+
+def test_the_rows_of_a_signal_are_asked_for_by_name(client, services: PipelineServices) -> None:
+    services.signals.values.return_value = {"rows": []}
+
+    client.get("/api/signals/values?metric=loudness&group=&folder=line_3")
+
+    services.signals.values.assert_called_once_with(
+        3600, processor=None, metric="loudness", group=None, folder="line_3"
+    )
+    assert client.get(f"/api/signals/values?metric={'x' * 999}").status_code == 400
+    assert client.get("/api/signals/values?range=9y").status_code == 400
+
+
+def test_a_storage_that_does_not_answer_is_no_empty_answer(client, services: PipelineServices) -> None:
+    services.signals.describe.side_effect = ConnectionError
+    services.signals.values.side_effect = ConnectionError
+
+    assert client.get("/api/signals").status_code == 503
+    assert client.get("/api/signals/values").status_code == 503

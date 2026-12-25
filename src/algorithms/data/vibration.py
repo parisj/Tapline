@@ -27,6 +27,7 @@ class VibrationProcessor(Processor):
     version = "1.0.0"
     description = "Measures how strong and how fast a sensor vibrates, from a table with one row per sample."
     files = (".csv", ".tsv")
+    leading = "vibration_level"
     settings = (
         Setting("samples_per_second", 1000.0, "How many rows are recorded in a second", low=0.001),
         Setting("column", "", "Name of the column to read; empty for the last one"),

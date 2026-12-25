@@ -345,6 +345,21 @@ class TestDiscoverMetricsFromMinio:
             {"time": 120, "avg": 0.0, "min": -1.0, "max": 1.0},
         ]
 
+    def test_only_new_windows_are_read_and_the_newest_first(self) -> None:
+        metric = Metric("p", "1", "m")
+        now = int(time.time()) // 60 * 60
+        keys = [document_key(metric, now - 60 * i, "x") for i in (4, 3, 2, 1)]
+        docs = {key: {"window_start_unix": 0, "window_end_unix": now} for key in keys}
+        storage = _make_storage(objects_by_bucket={"aggregates": [{"key": key} for key in keys]}, docs_by_key=docs)
+        service = DiscoveryService(_make_runtime_config({}), {}, storage)
+        info = MetricInfo("m", "p", "1", 1)
+
+        first, is_all = service.new_windows(info, 60, set(), most=2)
+        then, is_all_now = service.new_windows(info, 60, {key for key, _ in first}, most=2)
+
+        assert ([key for key, _ in first], is_all) == (keys[2:], False)
+        assert ([key for key, _ in then], is_all_now) == (keys[:2], True)
+
     def test_document_that_is_not_an_object_is_skipped(self) -> None:
         storage = _make_storage(objects_by_bucket={"aggregates": [{"key": "k"}]}, docs_by_key={"k": []})
 

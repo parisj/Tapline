@@ -11,6 +11,7 @@ class Processor:
     version: str
     description: str               # one sentence for the dashboard
     settings: tuple[Setting, ...]  # what its settings file may contain
+    leading: str                   # the measurement that stands for the processor; without it the first number by name
     files: tuple[str, ...]         # endings of the files it reads, such as (".csv",), or ("*",) for every file
 
     def initialize(self, settings) -> None: ...            # once per directory, before the first file
@@ -85,6 +86,8 @@ since.
 ```python
 Measurement(0.87, AggregationType.STATS | AggregationType.HISTOGRAM, meta={"unit": "mm"})
 ```
+
+The unit is shown with the value.
 
 | Flag | Value | Result |
 |---|---|---|
