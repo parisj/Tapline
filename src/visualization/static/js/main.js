@@ -191,13 +191,29 @@ function successor({ tag, id, href, look, steps }) {
   return found?.tagName === tag ? found : null;
 }
 
-/** Charts are drawn a moment after they are inserted, so the successor may take a few frames to appear. */
-function restoreFocus(trail, target, frames = 5) {
-  if (target !== visit) return;
-  const found = successor(trail);
-  if (found) found.focus({ preventScroll: true });
-  else if (frames > 0) requestAnimationFrame(() => restoreFocus(trail, target, frames - 1));
-  else main.querySelector("h1")?.focus({ preventScroll: true });
+const LATEST_MS = 2000;
+let stopWaiting = () => {};
+
+/** Charts are drawn some time after they are inserted, so the successor may appear later. The page may be drawn again before. */
+function restoreFocus(trail, target) {
+  stopWaiting();
+  const isNeeded = () => target === visit && [document.body, main, null].includes(document.activeElement);
+  const attempt = () => {
+    const found = isNeeded() ? successor(trail) : null;
+    found?.focus({ preventScroll: true });
+    if (found || !isNeeded()) stopWaiting();
+  };
+  const observer = new MutationObserver(attempt);
+  const timer = setTimeout(() => {
+    stopWaiting();
+    if (isNeeded()) main.querySelector("h1")?.focus({ preventScroll: true });
+  }, LATEST_MS);
+  stopWaiting = () => {
+    observer.disconnect();
+    clearTimeout(timer);
+  };
+  observer.observe(main, { childList: true, subtree: true });
+  attempt();
 }
 
 async function showHealth() {
