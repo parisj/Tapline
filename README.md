@@ -16,7 +16,7 @@ something is not.
 You write one Python class. Tapline brings the queue, the workers, the storage, the statistics and the dashboard.
 
 <p>
-<a href="docs/video/tapline.mp4"><img src="docs/video/tapline.webp" alt="A film of 83 seconds: a camera, a machine, a server, a line, an export and a label printer write files. Lines run from them into the logo of Tapline, the last one after a command. Then a row for each: its file, the code that runs on it, the value and its course. One course leaves its usual range, among 1,058 folders of which 27 need a look, and leads through the control center to the file. Then a walk through the platform: signals, files, processors and devices. After that an algorithm as one class, a setting that is tried before it is saved, Claude that is connected over MCP and changes a setting, the four roles, the log of changes and the check of the files by their hashes" width="100%"></a>
+<a href="docs/video/tapline.mp4"><img src="docs/video/tapline.webp" alt="A film of 86 seconds: a camera, a machine, a server, a line, an export and a label printer write files. Bundles of thin lines run from them to one place, the last one after a command, and where they meet the logo of Tapline opens. Then a row for each: its file, the code that runs on it, the value and its course. One course leaves its usual range, among 1,058 folders of which 26 need a look, and leads through the control center to the file. Then a walk through the platform: signals, files, processors and devices. After that an algorithm as one class, a setting that is tried before it is saved, Claude that is connected over MCP and changes a setting, the four roles, the log of changes and the check of the files by their hashes" width="100%"></a>
 </p>
 
 ## What you see
