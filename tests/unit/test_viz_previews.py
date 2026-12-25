@@ -55,10 +55,14 @@ def test_a_long_column_of_numbers_is_a_curve() -> None:
     assert "curve" not in marked, "the row could not be marked in it"
 
 
-def test_a_text_keeps_what_is_no_text_visible() -> None:
-    found = preview("a.log", b"\xff\xfebad\nfine\tline\n", "Line 1 is not valid UTF-8")
+def test_what_is_no_text_is_shown_by_its_bytes() -> None:
+    data = b"\x9f\xd0\xa4\xff\x8bok\nfine\tline\nmostly a readable line \xff\n"
 
-    assert found == {"kind": "text", "first": 1, "mark": 1, "lines": ["\ufffd\ufffdbad", "fine  line"]}
+    found = preview("a.log", data, "Line 1 is not valid UTF-8")
+
+    assert found is not None
+    assert found["lines"] == ["9f d0 a4 ff 8b 6f 6b", "fine  line", "mostly a readable line \\xff"]
+    assert (found["first"], found["mark"]) == (1, 1)
 
 
 def test_a_sound_is_a_curve() -> None:

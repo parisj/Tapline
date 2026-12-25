@@ -342,7 +342,7 @@ a.compared[aria-current] { background: var(--selected); }
 .drawing { display: block; width: 100%; height: 100%; }
 .drawing text { fill: var(--text); font: 400 9.5px var(--mono); white-space: pre; }
 .drawing .quiet { fill: var(--muted); }
-.drawing .wrong { fill: var(--danger); font-weight: 600; }
+.drawing .wrong { fill: var(--danger); }
 .drawing path { vector-effect: non-scaling-stroke; }
 .body-of-file { fill: var(--data); }
 .course-of-file { fill: none; stroke: var(--data); stroke-width: 1.5; }
