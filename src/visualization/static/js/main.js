@@ -28,6 +28,7 @@ import * as users from "./views/users.js";
  *   render(parts, params) -> nodes; a part that is still loading is undefined
  *   title(params)         -> text
  *   local                 -> params that only change what is shown of the answers (optional)
+ *   isOther(before, after) -> whether these params are about something else, which begins at its top (optional)
  *   first(parts)          -> the file that is open when the address names none (optional)
  */
 const VIEWS = { overview, connections, files, metrics, processors, pipeline, log, users, security, system, account };
@@ -62,8 +63,13 @@ function open() {
   inspector.show(page === "account" ? null : file);
   if (place === visit.place) {
     // Only another file or line: the page stays as it is and marks what is open.
+    const isOther = VIEWS[page].isOther?.(visit.params, params);
     Object.assign(visit, { hash: location.hash, params, hasOpenedFirst: true });
     if (visit.drawn !== null && !main.querySelector("form")) redraw(visit); // What was typed must stay.
+    if (isOther) {
+      main.querySelector("nav.scroll [aria-current]")?.scrollIntoView({ block: "nearest" });
+      scrollTo(0, 0);
+    }
     return;
   }
   visit = { hash: location.hash, page, params, place, parts: {}, drawn: null, isNewPage: visit.page !== null && visit.page !== page };

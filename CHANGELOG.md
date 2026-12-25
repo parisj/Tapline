@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The page of a metric compares all stations on one scale, and marks those that are far from the others with the same processor. Another processor that measures the same is a group of its own
 - **Events and stored windows of measurements say which folder they came from** (`directory_key`, and `stations` in the documents of `aggregates`). Nothing that is stored has to be changed. Windows from before have no stations, and the Flink job does not write them yet
-- New page *Connections*: every folder with its device, its processor and what is measured there. Choosing a device, a line, a processor or a metric shows what belongs to it
+- New page *Connections*: a list of lines, devices, processors or metrics, and beside it everything that belongs to the chosen one. Every name leads on to what it is connected to
 
 ### Folders and other devices
 

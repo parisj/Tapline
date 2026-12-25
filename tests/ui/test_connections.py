@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 pytest.importorskip("playwright")
@@ -13,48 +15,72 @@ from tools.demo_facility import FACILITY
 
 EDGES = "#/metrics?metric=edge_density&processor=edge_detection&version=1.0.0&range=1h"
 SHARPNESS = "#/metrics?metric=sharpness&processor=image_quality&version=1.0.0&range=1h"
-ADDRESSES = ["#/connections", "#/connections?line=welding", EDGES]
+ADDRESSES = ["#/connections", "#/connections?by=processor&name=edge_detection", EDGES]
 
 
-def facet(page: Page, name: str) -> Locator:
-    return page.get_by_role("group", name=name, exact=True)
+def names(page: Page) -> Locator:
+    return page.locator(".browse-list a")
 
 
 def routes(page: Page) -> Locator:
-    return page.locator(".route:not(.route-names)")
+    return page.locator(".route")
 
 
-def test_every_folder_says_where_it_is_and_where_it_goes(open_page) -> None:
+def belongs(page: Page, kind: str) -> Locator:
+    return page.locator(".belongs > div").filter(has=page.locator("dt", has_text=re.compile(f"^{kind}s?$")))
+
+
+def test_a_line_says_which_devices_processors_and_metrics_belong_to_it(open_page) -> None:
     page = open_page("#/connections", stations=FACILITY.stations)
-    expect(routes(page)).to_have_count(48)
+    expect(names(page)).to_have_count(6)
 
+    names(page).filter(has_text="Packaging").click()
+
+    expect(page.locator(".browse-detail h2")).to_have_text("Packaging")
+    expect(belongs(page, "Device")).to_contain_text("192.0.2.20")
+    expect(belongs(page, "Processor").get_by_role("link")).to_have_text(["Image quality 5", "Blob detection 3"])
+    expect(belongs(page, "Metric")).to_contain_text("Sharpness")
+    expect(routes(page)).to_have_count(8)
     count = routes(page).filter(has_text="Count 1")
-    for text in ("Packaging", "192.0.2.20", "/data/count_1", "Blob detection", "Centroid"):
+    for text in ("/data/count_1", "Blob detection"):
         expect(count).to_contain_text(text)
 
 
-def test_a_choice_narrows_everything_that_is_connected_and_nothing_is_loaded_again(open_page) -> None:
-    page = open_page("#/connections", stations=FACILITY.stations)
+def test_every_name_leads_on_and_back_again_without_loading(open_page) -> None:
+    page = open_page("#/connections?by=line&name=welding", stations=FACILITY.stations)
     page.wait_for_load_state("networkidle")
     asked: list[str] = []
     page.on("request", lambda request: asked.append(request.url))
+    title, tab = page.locator(".browse-detail h2"), page.locator(".tabs [aria-current]")
 
-    facet(page, "Metric").get_by_role("link", name="Sharpness").click()
+    belongs(page, "Processor").get_by_role("link", name="Edge detection").click()
+    expect(title).to_have_text("Edge detection")
+    expect(tab).to_have_text("Processors")
+    expect(page.locator(".browse-list [aria-current]")).to_contain_text("Edge detection")
 
-    expect(facet(page, "Processor").get_by_role("link")).to_have_text(["Image quality10", "Edge detection10"])
-    expect(page.locator(".routes-about")).to_contain_text("20 of 48 folders")
-    facet(page, "Line").get_by_role("link", name="Welding").click()
-    expect(routes(page)).to_have_count(6)
-    expect(facet(page, "Line").get_by_role("link")).to_have_count(5)  # the others can still be chosen
+    belongs(page, "Metric").get_by_role("link", name="Sharpness").click()
+    expect(title).to_have_text("Sharpness")
+    expect(belongs(page, "Processor").get_by_role("link")).to_have_count(2)
+    expect(routes(page)).to_have_count(20)
+
+    page.go_back()
+    expect(title).to_have_text("Edge detection")
+    page.go_back()
+    expect(title).to_have_text("Welding")
     assert not [url for url in asked if "/api/setup" in url or "/api/stations" in url]
 
-    facet(page, "Line").get_by_role("link", name="Welding").click()
-    expect(routes(page)).to_have_count(20)
-    page.get_by_role("link", name="Show all").click()
-    expect(routes(page)).to_have_count(48)
+
+def test_the_list_stays_the_same_whatever_is_chosen(open_page) -> None:
+    page = open_page("#/connections?by=processor", stations=FACILITY.stations)
+    before = names(page).all_inner_texts()
+
+    names(page).last.click()
+
+    expect(names(page).last).to_have_attribute("aria-current", "true")
+    assert names(page).all_inner_texts() == before
 
 
-def test_typing_narrows_the_folders_and_the_field_keeps_the_focus(open_page) -> None:
+def test_typing_narrows_the_names_and_the_field_keeps_the_focus(open_page) -> None:
     page = open_page("#/connections", stations=FACILITY.stations)
     field = page.get_by_role("searchbox", name="Filter")
     field.focus()
@@ -63,20 +89,22 @@ def test_typing_narrows_the_folders_and_the_field_keeps_the_focus(open_page) -> 
 
     expect(field).to_have_value("seam_5 weld")
     expect(field).to_be_focused()
+    expect(names(page)).to_have_count(1)
     expect(routes(page)).to_have_count(1)
     expect(routes(page)).to_contain_text("Seam 5")
 
 
-def test_a_row_leads_to_its_station_and_its_processor_to_the_page_of_that(open_page) -> None:
-    page = open_page("#/connections?line=welding", stations=FACILITY.stations)
+def test_a_row_leads_to_its_station_and_a_metric_to_its_comparison(open_page) -> None:
+    page = open_page("#/connections?by=metric&name=edge_density", stations=FACILITY.stations)
     box = routes(page).filter(has_text="Seam 5").bounding_box()
     page.mouse.click(box["x"] + box["width"] - 4, box["y"] + 6)
     expect(page.locator("h1")).to_have_text("Seam 5")
     page.go_back()
 
-    routes(page).first.get_by_role("link", name="Edge detection").click()
+    page.get_by_role("link", name="Compare stations").click()
 
-    expect(page.locator("h1")).to_have_text("Edge detection")
+    expect(page.locator("h1")).to_have_text("Edge density")
+    expect(page.locator("a.compared")).to_have_count(10)
 
 
 def test_hundreds_of_folders_and_dozens_of_processors_stay_usable(open_page) -> None:
@@ -95,25 +123,29 @@ def test_hundreds_of_folders_and_dozens_of_processors_stay_usable(open_page) -> 
     page = open_page("#/overview")
     answer_with(page, "**/api/stations?*", grow)
     answer_with(page, "**/api/setup", grow)
-    page.evaluate("location.hash = '#/connections'")
+    page.evaluate("location.hash = '#/connections?by=processor&name=check_29'")
 
-    expect(facet(page, "Processor").get_by_role("link")).to_have_count(processors)
+    expect(names(page)).to_have_count(processors)
+    expect(names(page).first).to_contain_text("Check 0")
+    expect(names(page).nth(9)).to_contain_text("Check 9")  # and not check 17
+    assert page.locator(".browse-list").bounding_box()["height"] < 800, "the list scrolls on its own"
+    page.get_by_role("link", name="Devices", exact=True).click()
     expect(routes(page)).to_have_count(100)
-    lists = page.locator(".facets").bounding_box()
-    assert lists["height"] < 450, "the lists scroll and do not push the folders away"
-    assert page.evaluate("document.documentElement.scrollWidth") <= 1280
     page.get_by_role("link", name="Show all 400").click()
     expect(routes(page)).to_have_count(folders)
+    assert page.evaluate("document.documentElement.scrollWidth") <= 1280
 
 
-def test_a_phone_chooses_from_menus(open_page) -> None:
+def test_a_phone_shows_first_the_list_and_then_the_chosen_name(open_page) -> None:
     page = open_page("#/connections", width=390, stations=FACILITY.stations)
-    expect(page.locator(".facets")).to_be_hidden()
+    expect(page.locator(".browse-detail")).to_be_hidden()
 
-    page.locator("#facet-processor").select_option("contour_analysis")
+    names(page).filter(has_text="Welding").click()
 
-    expect(routes(page)).to_have_count(6)
-    assert "processor=contour_analysis" in page.url
+    expect(page.locator(".browse-detail h2")).to_be_visible()
+    expect(page.locator(".browse-list")).to_be_hidden()
+    page.locator(".browse-back a").click()
+    expect(page.locator(".browse-list")).to_be_visible()
 
 
 def test_stations_stand_on_one_scale_and_the_odd_one_is_marked(open_page) -> None:

@@ -33,15 +33,12 @@ test("a route says where a folder is, and a line stays together", () => {
   assert.equal(found[1].device, "This machine");
 });
 
-test("everything that is chosen has to fit", () => {
-  assert.deepEqual(keys(fitting(routes(), { metric: "sharpness" })), ["a", "c", "b"]);
-  assert.deepEqual(keys(fitting(routes(), { metric: "sharpness", line: "weld" })), ["a", "c"]);
-  assert.deepEqual(keys(fitting(routes(), { processor: "quality", line: "weld" })), ["c"]);
-  assert.deepEqual(keys(fitting(routes(), { text: "SEAM quality" })), ["c"]);
-  assert.deepEqual(keys(fitting(routes(), { text: "in_focus pack" })), ["b"]);
+test("a text has to be found in the names of a route, word by word", () => {
+  assert.deepEqual(keys(fitting(routes(), "SEAM quality")), ["c"]);
+  assert.deepEqual(keys(fitting(routes(), "in_focus pack")), ["b"]);
+  assert.deepEqual(keys(fitting(routes(), " ")), ["a", "c", "b"]);
 });
 
-test("a list keeps its other entries when one of them is chosen", () => {
-  const others = fitting(routes(), { processor: "edges" }, "processor");
-  assert.deepEqual(entriesOf(others, ({ processor }) => [processor]), [{ name: "quality", folders: 2 }, { name: "edges", folders: 1 }]);
+test("a metric counts the folders of every processor that measures it", () => {
+  assert.deepEqual(entriesOf(routes(), ({ metrics }) => metrics), [{ name: "sharpness", folders: 3 }, { name: "in_focus", folders: 2 }]);
 });
