@@ -46,7 +46,7 @@ _HOUR_SEC = 3600
 _DAY_SEC = 86_400
 _CACHED_FACTS = 100_000
 _CACHED_VALUES = 1_000_000  # single measurements in memory, up to about 100 MB
-_VALUES_KEPT = ("values", "aggregation_mask", "meta", "window_end_unix")
+_VALUES_KEPT = ("values", "aggregation_mask", "meta", "window_start_unix", "window_end_unix", "stations")
 _ARTIFACTS_SECONDS = 10.0  # The names of artifacts have no order, so finding the newest means listing all of them.
 
 
@@ -403,6 +403,19 @@ class DiscoveryService:
                     "meta": next((meta for document in documents if (meta := document.get("meta"))), None),
                 }
         return {"values": [], "aggregation_mask": 0, "meta": None}
+
+    def windows_by_station(self, metric: MetricInfo, time_range_minutes: int | None) -> list[dict[str, Any]]:
+        """Return the windows of a metric in time order: when each began and ended, and its sums for every station.
+
+        A window from before stations were recorded has no ``stations``.
+        """
+        bucket = self._storage.buckets["aggregates"]
+        prefix = Metric(metric.processor_name, metric.processor_version, metric.metric_name).prefix
+        objects, self._complete["aggregates"] = self._newest_objects(
+            bucket, prefix, time_range_minutes, MINIO_MAX_OBJECTS
+        )
+        found = self._documents_with_values(bucket, objects)
+        return [document for document in found if _is_recent(document, time_range_minutes)]
 
     def list_recent_tasks(
         self,

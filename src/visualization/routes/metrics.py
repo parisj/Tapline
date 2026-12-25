@@ -22,6 +22,7 @@ from src.visualization.constants import (
     validate_version,
 )
 from src.visualization.routes.errors import failure_response
+from src.visualization.services.comparison import compared
 
 if TYPE_CHECKING:
     from src.storage.minio_service import MinioStorageService
@@ -256,6 +257,33 @@ def get_metric_data(metric_name: str) -> FlaskResponse:
         return _build_metric_data_response(metric, time_range_minutes)
     except Exception as e:
         return failure_response(e, "get metric data")
+
+
+@metrics_bp.get("/comparison")
+def compare_stations() -> FlaskResponse:
+    """Return metrics by station, in one group for each processor and version that measures them.
+
+    Query parameters:
+        metric: Only this one, whichever processor measures it
+        algorithm: Only what this processor measures
+        time_range: Only the last N minutes
+    """
+    if _discovery is None:
+        return jsonify({"error": "Services not initialized"}), 503
+    metric, algorithm = request.args.get("metric"), request.args.get("algorithm")
+    if not (metric or algorithm):
+        return jsonify({"error": "Name a metric or an algorithm"}), 400
+    if (metric and not validate_metric_name(metric)) or (algorithm and not validate_algorithm_name(algorithm)):
+        return jsonify({"error": "Invalid name"}), 400
+    try:
+        minutes = _parse_time_range(request.args.get("time_range"))
+        found = _discovery.discover_metrics_from_minio(
+            processor_name=algorithm or None, metric_name=metric or None, time_range_minutes=minutes, refresh=True
+        )
+        groups = compared((one, _discovery.windows_by_station(one, minutes)) for one in found)
+        return jsonify({"groups": groups, "complete": _discovery.is_complete("aggregates")})
+    except Exception as e:
+        return failure_response(e, "compare stations")
 
 
 @metrics_bp.route("/buckets", methods=["GET"])

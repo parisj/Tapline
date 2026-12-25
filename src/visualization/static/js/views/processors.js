@@ -9,7 +9,7 @@ import { h } from "../dom.js";
 import { fileLink, nameOf, preview } from "../file.js";
 import { clock, count, duration, percent, plural, worked, words } from "../format.js";
 import { lanes } from "../lanes.js";
-import { drawings, keyOf, leading, panel } from "../measured.js";
+import { drawings, keyOf, leading, panel, stationPanel } from "../measured.js";
 import { MISSING, block, breakable, copyable, empty, figures, heading, link, loading, notice, part, processorLink, tabs, when } from "../parts.js";
 import { MINUTES, rangeChoice } from "../range.js";
 import { address } from "../router.js";
@@ -40,7 +40,7 @@ export function load({ range, processor, station, tab, edit, add }) {
   if (tab === "settings") return { setup: get("setup"), user };
   if (tab === "code") return { user, code: user.then((found) => (includes(found, "developer") ? get(`processors/${encodeURIComponent(processor)}/code`) : null)) };
   const metrics = get("metrics", { refresh: "true", time_range: MINUTES[range], algorithm: processor });
-  return { files: get("files", { processor, folder: station, limit: NEWEST }), processors: get("overview", { range }), facility: get("stations", { range }), setup: get("setup"), user, metrics, details: metrics.then((answer) => drawings(answer, MINUTES[range])) };
+  return { files: get("files", { processor, folder: station, limit: NEWEST }), processors: get("overview", { range }), facility: get("stations", { range }), setup: get("setup"), user, ...(station && { compared: get("comparison", { algorithm: processor, time_range: MINUTES[range] }) }), metrics, details: metrics.then((answer) => drawings(answer, MINUTES[range])) };
 }
 
 export function render(parts, params) {
@@ -62,7 +62,7 @@ export function render(parts, params) {
     station && parts.facility?.ok && wrong(parts.facility.data, station),
     newest(parts.files, params),
     station ? filesOfStation(here, parts.facility) : null,
-    measured(parts.metrics, parts.details, processor, range, station && own.length > 1 ? own.length : 0),
+    station ? measuredHere(parts.compared, station, range) : measured(parts.metrics, parts.details, processor, range),
     !station && own.length > 1 && parts.facility.data.available && block("Stations", stationTable(own, params, MINUTES[range] * 60)),
     !station && history(parts.processors, processor),
   ];
@@ -190,13 +190,21 @@ function newest(result, params) {
   );
 }
 
-/** shared: how many stations the values are of, when they cannot be told apart */
-function measured(result, details, name, range, shared) {
+/** What this station measured, and how far that is from the other stations with the same processor. */
+function measuredHere(result, station, range) {
+  if (!result) return block("Measurements", loading());
+  if (!result.ok) return block("Measurements", notice(failure(result, "The measurements are")));
+  const own = result.data.groups.flatMap((group) => group.stations.filter((one) => one.station === station).map((one) => ({ group, one })));
+  if (!own.length) return block("Measurements", h("p", { class: "muted" }, result.data.groups.some((group) => group.without_station) ? "These values were stored before stations were recorded." : "Nothing was measured in this period."));
+  return block("Measurements", h("div", { class: "panels" }, own.map(({ group, one }) => stationPanel(group, one, range))));
+}
+
+function measured(result, details, name, range) {
   if (!result) return block("Measurements", loading());
   if (!result.ok) return block("Measurements", notice(failure(result, "The measurements are")));
   const rows = result.data.metrics.filter((metric) => metric.processor_name === name);
   if (!rows.length) return block("Measurements", h("p", { class: "muted" }, "Nothing was measured in this period."));
-  return block(shared ? `Measurements of all ${shared} stations with ${words(name)}` : "Measurements", h("div", { class: "panels" }, rows.map((metric) => panel(metric, range, details?.[keyOf(metric)], false))));
+  return block("Measurements", h("div", { class: "panels" }, rows.map((metric) => panel(metric, range, details?.[keyOf(metric)], false))));
 }
 
 function configuration(setup, user, name, file) {

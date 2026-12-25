@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from urllib.parse import unquote_to_bytes
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
     from src.storage.minio_service import MinioStorageService
 
@@ -136,6 +136,30 @@ def store_document(
     data = json.dumps(document, allow_nan=False).encode()
     storage.store_with_key(data=data, bucket=name, key=key, mime=MIME, metadata=metadata_of(document))
     return f"{name}/{key}"
+
+
+def by_station(values: Sequence[Any], stations: Sequence[str | None]) -> dict[str, dict[str, Any]]:
+    """Sum up the values of a window for each station they came from. Values whose station is unknown are left out.
+
+    Numbers have ``sum``, ``min`` and ``max``, names a ``tally``. Places are only counted.
+    """
+    found: dict[str, dict[str, Any]] = {}
+    for value, station in zip(values, stations, strict=True):
+        if station is None:
+            continue
+        own = found.setdefault(station, {"count": 0, "numeric_count": 0, "sum": 0.0, "min": None, "max": None})
+        own["count"] += 1
+        if isinstance(value, str):
+            tally = own.setdefault("tally", {})
+            tally[value] = tally.get(value, 0) + 1
+        number = _number(value)
+        if number is None:
+            continue
+        own["numeric_count"] += 1
+        own["sum"] += number
+        own["min"] = number if own["min"] is None else min(own["min"], number)
+        own["max"] = number if own["max"] is None else max(own["max"], number)
+    return found
 
 
 def facts_of(document: Mapping[str, Any]) -> dict[str, Any]:

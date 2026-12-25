@@ -446,6 +446,7 @@ class KafkaWorkerPool:
                             value=metric_value.value,
                             aggregation_mask=int(metric_value.aggregation.value),
                             meta=dict(metric_value.meta) if metric_value.meta else None,
+                            directory_key=job.directory_key,
                         )
 
             # Emit job_duration as a metric for dashboard display
@@ -458,6 +459,7 @@ class KafkaWorkerPool:
                 value=exec_result.duration_ms,
                 aggregation_mask=int(AggregationType.STATS | AggregationType.HISTOGRAM),
                 meta={"unit": "milliseconds", "description": "Total task processing time"},
+                directory_key=job.directory_key,
             )
 
             # Publish JOB_COMPLETED

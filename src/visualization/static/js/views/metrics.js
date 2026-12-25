@@ -2,6 +2,7 @@
 
 import { failure, get } from "../api.js";
 import { bars, heatmap, line, scatter } from "../charts.js";
+import { comparison } from "../compare.js";
 import { h } from "../dom.js";
 import { UNKNOWN, axis, count, number, percent, words } from "../format.js";
 import { drawings, ellipseOutline, keyOf, panel } from "../measured.js";
@@ -19,13 +20,13 @@ export function load({ metric, processor, version, range }) {
   const minutes = MINUTES[range]; // none for all
   if (metric) {
     const query = { algorithm: processor, version, time_range: minutes };
-    return { metric: get(`metrics/${encodeURIComponent(metric)}/data`, query) };
+    return { metric: get(`metrics/${encodeURIComponent(metric)}/data`, query), stations: get("comparison", { metric, time_range: minutes }), facility: get("stations", { range: range === ALL ? "24h" : range }) };
   }
   const metrics = get("metrics", { refresh: "true", time_range: minutes });
   return { metrics, details: metrics.then((answer) => drawings(answer, minutes, (metric) => !processor || metric.processor_name === processor)) };
 }
 
-export const render = ({ metric, metrics, details }, params) => (params.metric ? detail(metric, params) : list(metrics, details, params));
+export const render = ({ metric, metrics, details, stations, facility }, params) => (params.metric ? detail(metric, stations, facility, params) : list(metrics, details, params));
 
 const ranges = (params) => rangeChoice(params.range, (range) => address("metrics", { ...params, range }), EVERY);
 
@@ -51,7 +52,7 @@ function list(result, details, params) {
   ];
 }
 
-function detail(result, params) {
+function detail(result, stations, facility, params) {
   const parent = h("a", { href: address("metrics", { range: params.range, file: params.file }) }, "Metrics");
   const source = params.processor && [processorLink(params.processor), " ", params.version];
   const head = heading(words(params.metric), ranges(params), parent, null, source);
@@ -70,8 +71,21 @@ function detail(result, params) {
         ...spread(data).filter(([, value]) => value !== UNKNOWN),
       ],
     ),
+    byStation(stations, facility, params),
     h("div", { class: "views" }, charts(data.artifacts).map(([name, chart]) => block(name, chart))),
   ];
+}
+
+/** The stations next to each other, also those of other processors that measure the same. */
+function byStation(result, facility, params) {
+  if (!result) return block("Stations", loading());
+  if (!result.ok) return block("Stations", notice(failure(result, "The values of the stations are")));
+  const { groups } = result.data;
+  const own = (group) => group.processor_name === params.processor && group.processor_version === params.version;
+  const sorted = [...groups].sort((a, b) => own(b) - own(a));
+  const found = comparison(sorted, new Map((facility?.data?.stations ?? []).map((station) => [station.key, station])), params);
+  if (found) return block("Stations", found);
+  return groups.length > 0 && block("Stations", h("p", { class: "muted" }, "These values were stored before stations were recorded."));
 }
 
 const spread = (data) => [
