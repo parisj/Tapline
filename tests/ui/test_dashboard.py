@@ -218,7 +218,10 @@ def test_a_page_can_be_scrolled_with_the_keyboard_right_away(open_page, key: str
 
     page.keyboard.press(key)
 
-    page.wait_for_timeout(300)  # keys scroll smoothly
+    for _ in range(50):  # keys scroll smoothly, and the page allows no polling script
+        if page.evaluate("scrollY") > 20:
+            break
+        page.wait_for_timeout(100)
     assert page.evaluate("scrollY") > 20
 
 

@@ -105,16 +105,22 @@ def test_the_whole_row_opens_its_line_and_nothing_is_loaded_again(facility) -> N
 
 def test_rows_have_one_height_and_their_figures_stand_below_each_other(facility) -> None:
     page = facility(STOPPED, FAILING)
-    rows = page.locator(".line-row").all()
 
-    assert len(rows) == 6
-    assert len({one.bounding_box()["height"] for one in rows}) == 1
-    for place in range(3):
-        edges = {
-            round(cell["x"] + cell["width"]) for one in rows if (cell := one.locator(".num").nth(place).bounding_box())
-        }
-        assert len(edges) == 1
-    assert len({band.bounding_box()["height"] for band in page.locator(".band-of-time").all()}) == 1
+    # Measured in one step: the page may be drawn again between two questions.
+    heights, bands, edges = page.evaluate(
+        """() => {
+          const box = (one) => one.getBoundingClientRect();
+          const rows = [...document.querySelectorAll(".line-row")];
+          return [
+            rows.map((row) => box(row).height),
+            rows.map((row) => box(row.querySelector(".band-of-time")).height),
+            rows.map((row) => [...row.querySelectorAll(".num")].map((cell) => Math.round(box(cell).right)).join()),
+          ];
+        }"""
+    )
+
+    assert len(heights) == 6
+    assert [len(set(found)) for found in (heights, bands, edges)] == [1, 1, 1]
 
 
 def test_the_band_shows_when_something_was_wrong(facility) -> None:
