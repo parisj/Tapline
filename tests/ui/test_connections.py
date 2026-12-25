@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 pytest.importorskip("playwright")
 
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Locator, Page, expect
 
 from tests.ui.test_dashboard import CONTRAST
 from tools.demo_facility import FACILITY
@@ -16,43 +18,39 @@ SHARPNESS = "#/metrics?metric=sharpness&processor=image_quality&version=1.0.0&ra
 ADDRESSES = ["#/connections", "#/connections?open=welding", EDGES]
 
 
-def place(page: Page, name: str):
-    return page.locator(f'[data-place="{name}"]')
+def row(page: Page, name: str) -> Locator:
+    return page.locator(".matrix tbody tr").filter(has=page.get_by_role("link", name=name, exact=True))
 
 
-def test_every_line_leads_to_its_processors_and_these_to_their_measurements(open_page) -> None:
+def test_a_line_shows_how_many_folders_go_to_which_processor(open_page) -> None:
     page = open_page("#/connections", stations=FACILITY.stations)
-    page.locator(".wires path").first.wait_for(state="attached")
 
-    expect(page.locator("section[aria-label=Folders] li")).to_have_count(6)
-    expect(place(page, "line packaging")).to_contain_text("8 folders on 192.0.2.20")
-    expect(place(page, "line welding")).to_contain_text("8 folders on this machine")
-    expect(page.locator('.wires [data-from="line welding"]')).to_have_count(2)
-    expect(page.locator('.wires [data-from="processor image_quality"]')).to_have_count(2)
+    expect(page.locator(".matrix tbody tr")).to_have_count(6)
+    expect(row(page, "Packaging")).to_contain_text("192.0.2.20")
+    welding = row(page, "Welding")
+    expect(welding).to_contain_text("This machine")
+    expect(welding.locator(".meets")).to_have_text(["2", "6"])
+    expect(welding.get_by_role("img", name=re.compile("^6 folders to Edge detection"))).to_be_visible()
 
 
-def test_what_belongs_to_a_processor_stands_out(open_page) -> None:
+def test_a_number_stands_below_its_processor_and_what_that_measures(open_page) -> None:
     page = open_page("#/connections", stations=FACILITY.stations)
-    page.locator(".wires path").first.wait_for(state="attached")
+    head = page.locator(".matrix thead th").filter(has_text="Contour analysis")
+    expect(head.get_by_role("link", name="Shape")).to_be_visible()
 
-    place(page, "processor contour_analysis").locator(".node").hover()
+    number = row(page, "Assembly").get_by_role("img", name=re.compile("Contour analysis")).bounding_box()
+    above = head.bounding_box()
 
-    lit = {one.get_attribute("data-place") for one in page.locator("[data-place].is-on").all()}
-    assert lit == {
-        "processor contour_analysis",
-        "line incoming_goods",
-        "line assembly",
-        "metric contour_analysis 1.0.0 shape",
-    }
+    assert above["x"] < number["x"] < above["x"] + above["width"]
 
 
 def test_a_line_opens_to_its_folders_and_a_folder_leads_to_its_station(open_page) -> None:
     page = open_page("#/connections", stations=FACILITY.stations)
-    page.get_by_role("link", name="Welding").click()
-    folder = place(page, "folder welding_seam_5")
+    page.get_by_role("link", name="Welding", exact=True).click()
+    folder = row(page, "Seam 5")
 
     expect(folder).to_contain_text("input/welding/seam_5")
-    expect(page.locator('.wires [data-from="folder welding_seam_5"]')).to_have_count(1)
+    expect(folder.get_by_role("img", name="Edge detection")).to_be_visible()
     folder.get_by_role("link").click()
 
     expect(page.locator("h1")).to_have_text("Seam 5")
@@ -61,7 +59,16 @@ def test_a_line_opens_to_its_folders_and_a_folder_leads_to_its_station(open_page
 def test_few_folders_are_shown_one_by_one(open_page) -> None:
     page = open_page("#/connections")
 
-    expect(page.locator('[data-place^="folder"]')).to_have_count(5)
+    expect(page.locator(".matrix tbody tr")).to_have_count(5)
+    expect(page.locator(".meets.is-one")).to_have_count(5)
+
+
+def test_a_phone_names_the_processors_below_each_line(open_page) -> None:
+    page = open_page("#/connections", width=390, stations=FACILITY.stations)
+    meets = row(page, "Press shop").locator(".meets").first
+
+    expect(page.locator(".matrix thead")).to_be_hidden()
+    assert "Histogram analysis" in meets.evaluate("(one) => getComputedStyle(one, '::after').content")
 
 
 def test_stations_stand_on_one_scale_and_the_odd_one_is_marked(open_page) -> None:
