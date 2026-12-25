@@ -267,7 +267,7 @@ def metric_emitted_payload(
     meta: dict[str, Any] | None = None,
     directory_key: str | None = None,
 ) -> dict[str, Any]:
-    """Create payload for METRIC_EMITTED event. The directory is the station the file came from."""
+    """Create payload for METRIC_EMITTED event. The directory is the folder the file came from."""
     return {
         "task_id": task_id,
         "processor_name": processor_name,

@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { distance, scaleOf } from "../../src/visualization/static/js/compare.js";
 
-const group = (types, ...stations) => ({ aggregation_types: types, stations: stations.map(([min, mean, max]) => ({ min, mean, max })) });
+const group = (types, ...folders) => ({ aggregation_types: types, folders: folders.map(([min, mean, max]) => ({ min, mean, max })) });
 
 test("all groups share one scale", () => {
   const scale = scaleOf([group(["STATS"], [10, 20, 30]), group(["STATS"], [100, 150, 200])]);

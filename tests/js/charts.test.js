@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { paths } from "../../src/visualization/static/js/trend.js";
+import { paths } from "../../src/visualization/static/js/charts.js";
 
 const same = (value) => value;
 const step = (time, avg, min = avg, max = avg) => ({ time, avg, min, max });

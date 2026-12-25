@@ -33,6 +33,7 @@ class BlobDetectionProcessor(Processor):
     """
 
     description = "Counts blobs in an image and measures their size and position."
+    leading = "blob_count"
     settings = (
         Setting(
             "detector.min_threshold",

@@ -7,20 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Overview
+### Control center and signals
 
-- The overview is made for many stations. It says first what needs somebody: where, what, since when and why. Stations that have the same problem at the same time are one entry
-- One row per line with its files, the share that failed, the share of the time it ran, and a band that shows when something was wrong, for 1, 6 or 24 hours
-- The overview fits on one screen: rows share the height there is, and what matters least gives way first. With many lines the table scrolls, not the page
-- The chosen line stands beside the table: its stations, why files failed and the newest pictures. Below the table is what happened, in words
-- Every watched folder is a station with its own page. Folders below the same one are a line
+- The dashboard opens with the *Control center*. What is wrong is shown by its evidence: the file that failed with the place marked, or the course of the value from the moment it changed. What has one cause is one card
+- **A value that leaves its usual range is a problem, like a file that fails or does not come.** What is usual is learned from the last 24 hours, for every number in every folder
+- New area *Signals*: from a metric over the places where it is measured to a single one, with its value, its usual range, its course, its newest files and where it comes from. The values of all folders stand on one scale, and those far from the others are marked
+- The navigation has four areas and the settings. On a phone they are at the bottom, every level leads back to the one above, and the settings are behind a button on the control center
+- New colours: neutral black or paper, blue for what is measured, and full light only for what needs somebody
+- The control center fits on one screen, with 5 folders or 2,000
+- A processor names the measurement that stands for it (`leading`), and the unit of a measurement is shown
 - **`tapline_tasks_completed_total` and `tapline_tasks_failed_total` have the new label `directory_key`.** Sum over it where a query names labels
-
-### Stations next to each other
-
-- The page of a metric compares all stations on one scale, and marks those that are far from the others with the same processor. Another processor that measures the same is a group of its own
-- **Events and stored windows of measurements say which folder they came from** (`directory_key`, and `stations` in the documents of `aggregates`). Nothing that is stored has to be changed. Windows from before have no stations, and the Flink job does not write them yet
-- New page *Connections*: a list of lines, devices, processors or metrics, and beside it everything that belongs to the chosen one. Every name leads on to what it is connected to
+- **Events and stored windows of measurements say which folder they came from** (`directory_key`, and `folders` in the documents of `aggregates`). Nothing that is stored has to be changed. Windows from before have no folders, and the Flink job does not write them yet
 
 ### Any kind of file
 
@@ -43,10 +40,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Layout
 
-- The sign-in is a page of its own. The navigation has three groups, with the processors below their page, and is behind a button on a phone
+- The sign-in is a page of its own
 - All pages with settings have the same structure: what it is on the left, the content on the right
 - A processor has the tabs *Results*, *Settings* and *Code*. *Try it* compares other settings on the newest files before they are saved
-- Metrics stand below their processor, the log is grouped by day and shows changed lines of code, and *Tasks* opens the newest result right away
+- The log is grouped by day and shows changed lines of code
 
 ### Services
 
@@ -126,7 +123,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Dashboard
 
-- New design and logo, with a light and a dark theme that follow the system. The overview has one row per processor: when files came, how many, what failed, how long each took and the latest result. Metrics are drawn side by side: numbers with their range over time, positions as a map, categories with their shares. A task shows everything it produced at once. Data has one colour, and failures are red. Pages for results, configuration and administration. Addresses of 0.1.0 still work
+- New design and logo, with a light and a dark theme that follow the system. Numbers are drawn with their range over time, positions as a map, categories with their shares. A file shows everything it produced at once. Addresses of 0.1.0 still work
 - Values that cannot be read are shown as unknown. Before, they were shown as 0, and every processor that had run showed 100 % success
 - The state of Kafka, MinIO, Prometheus and the pipeline comes from asking each of them
 - Task counts use counters the pipeline updates, include the first failure of a processor, and leave out history Prometheus did not see. The bars add up to the figures. The chart breaks where nothing was recorded

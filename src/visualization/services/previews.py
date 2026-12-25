@@ -23,6 +23,7 @@ _LONGEST_CELL = 40
 _LONGEST_LINE = 160
 _POINTS = 240
 _FEWEST_POINTS = 48  # with fewer rows the table itself says more than a curve
+_SIGNAL_COLUMNS = 2
 _READ = 4 * 1024**2
 _BEFORE = 2
 _TABLES = (".csv", ".tsv")
@@ -76,7 +77,8 @@ def _table(lines: list[str], mark: int | None) -> dict[str, Any] | None:
         return None
     names, *cells = rows
     first = _first(mark, len(cells))
-    curve = None if mark else _curve([row[-1] for row in cells])
+    # Values over time are a curve. Whatever has more columns is read as a table.
+    curve = _curve([row[-1] for row in cells]) if mark is None and len(names) <= _SIGNAL_COLUMNS else None
     return {
         "kind": "table",
         "columns": [_shown(name, _LONGEST_CELL) for name in names[:_COLUMNS]],

@@ -48,14 +48,14 @@ from src.visualization.routes.audit import init_blueprint as init_audit_bp
 from src.visualization.routes.files import FILES_KEY, ORIGINALS_KEY
 from src.visualization.routes.integrity import INTEGRITY_KEY, IntegrityServices
 from src.visualization.routes.metrics import init_blueprint as init_metrics_bp
-from src.visualization.routes.pipeline import EXTENSION_KEY, PipelineServices
+from src.visualization.routes.pipeline import DISCOVERY_KEY, EXTENSION_KEY, RANGES, PipelineServices
 from src.visualization.server import serve
 from src.visualization.services import ArtifactComputer, PrometheusService
 from src.visualization.services.file_history import FileHistory
 from src.visualization.services.originals import Originals
 from src.visualization.services.pipeline_stats import PipelineStats
 from src.visualization.services.setup_service import SetupService
-from src.visualization.services.stations import StationService
+from src.visualization.services.signals import SignalService
 from src.visualization.services.status_service import (
     ServiceCheck,
     StatusService,
@@ -166,6 +166,7 @@ def connect_storage(
     history = FileHistory(storage, {key: route.algorithm for key, route in routes.items()})
     app.extensions[ORIGINALS_KEY] = Originals(history, runtime.directories)
     app.extensions[FILES_KEY] = history
+    app.extensions[DISCOVERY_KEY] = discovery
     logger.info("Dashboard connected to the storage at %s", minio.endpoint)
 
 
@@ -213,14 +214,26 @@ def configure() -> None:
         stats=stats,
         status=StatusService(build_checks(prometheus, probe, kafka, links)),
         setup=setup,
-        stations=StationService(stats, setup.folders, setup.clients_up, lambda: app.extensions.get(FILES_KEY)),
+        signals=SignalService(
+            stats,
+            setup.folders,
+            setup.clients_up,
+            discovery=lambda: app.extensions.get(DISCOVERY_KEY),
+            history=lambda: app.extensions.get(FILES_KEY),
+        ),
     )
     access = open_access(default_path(), CONFIG_ROOT, allow_code=_is_on("DASHBOARD_ALLOW_CODE"))
     app.extensions[ACCESS_KEY] = access
     threading.Thread(target=watch_files, args=(access.editor,), name="watch-settings", daemon=True).start()
+
+    def connect() -> None:
+        connect_storage(minio, runtime, routes, prometheus)
+        # The measurements of the past day are read once. Here nobody has to wait for them.
+        app.extensions[EXTENSION_KEY].signals.describe(RANGES["6h"])
+
     threading.Thread(
         target=keep_trying,
-        args=(lambda: connect_storage(minio, runtime, routes, prometheus),),
+        args=(connect,),
         name="connect-storage",
         daemon=True,
     ).start()

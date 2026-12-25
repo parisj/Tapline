@@ -11,14 +11,14 @@ import { address, parse } from "./router.js";
 import { createSearch } from "./search.js";
 import { CHANGED, ROLES, includes, session } from "./session.js";
 import * as account from "./views/account.js";
-import * as connections from "./views/connections.js";
+import * as control from "./views/control.js";
+import { hrefOf } from "./views/control.js";
 import * as files from "./views/files.js";
 import * as log from "./views/log.js";
-import * as metrics from "./views/metrics.js";
-import * as overview from "./views/overview.js";
 import * as pipeline from "./views/pipeline.js";
 import * as processors from "./views/processors.js";
 import * as security from "./views/security.js";
+import * as signals from "./views/signals.js";
 import * as system from "./views/system.js";
 import * as users from "./views/users.js";
 
@@ -31,7 +31,7 @@ import * as users from "./views/users.js";
  *   isOther(before, after) -> whether these params are about something else, which begins at its top (optional)
  *   first(parts)          -> the file that is open when the address names none (optional)
  */
-const VIEWS = { overview, connections, files, metrics, processors, pipeline, log, users, security, system, account };
+const VIEWS = { control, signals, files, processors, pipeline, log, users, security, system, account };
 const REFRESH_MS = 30_000;
 const PATIENCE_MS = 200;
 const CHOOSING_MS = 60_000;
@@ -39,14 +39,13 @@ const SCROLLED = ".scroll, pre";
 
 const main = document.getElementById("main");
 const health = document.getElementById("health");
-const sources = document.getElementById("sources");
+const tree = document.getElementById("tree");
 const accountLink = document.getElementById("account");
-const menu = document.getElementById("menu");
 const inspector = createInspector(document.getElementById("inspector"), { close: () => openFile(null), step });
-const search = createSearch(() => [...document.querySelectorAll(".pages a:not([hidden])")].filter((link) => !sources.contains(link) && link.textContent.trim()).map((link) => ({ name: link.textContent.trim(), href: link.getAttribute("href") })));
+const search = createSearch(() => [...document.querySelectorAll(".pages a:not([hidden])")].filter((link) => !tree.contains(link)).map((link) => ({ name: link.dataset.name ?? link.textContent.trim(), href: link.getAttribute("href") })));
 let visit = { page: null, params: {}, place: null };
 let choosingSince = null;
-let names = [];
+let measured = null;
 /** The server shows nothing before the reader has signed in, or has chosen a password of their own. */
 let mustSignIn = false;
 
@@ -67,7 +66,6 @@ function open() {
     Object.assign(visit, { hash: location.hash, params, hasOpenedFirst: true });
     if (visit.drawn !== null && !main.querySelector("form")) redraw(visit); // What was typed must stay.
     if (isOther) {
-      main.querySelector("nav.scroll [aria-current]")?.scrollIntoView({ block: "nearest" });
       scrollTo(0, 0);
     }
     return;
@@ -99,13 +97,27 @@ function step(by) {
   if (!document.getElementById("inspector").contains(document.activeElement)) link?.focus({ preventScroll: true });
 }
 
-/** Marks the page in the navigation, and the processor when the page is about one. */
+/** The pages below "Settings". They stand in the navigation while one of them is open. */
+const SETTINGS = ["pipeline", "log", "users", "security", "system", "account"];
+
+/** Marks the page in the navigation, and the signal when the page is about one. */
 function markPlace() {
+  const { page, params } = visit;
+  document.body.dataset.area = SETTINGS.includes(page) ? "settings" : page;
   const mark = (item, isHere) => (isHere ? item.setAttribute("aria-current", "page") : item.removeAttribute("aria-current"));
-  const source = visit.page === "processors" ? visit.params.processor : null;
-  const pages = [...document.querySelectorAll(".pages a, .dock a")].filter((item) => !sources.contains(item) && !item.classList.contains("add"));
-  for (const item of pages) mark(item, parse(item.hash).page === visit.page && !source);
-  for (const item of sources.querySelectorAll("a")) mark(item, parse(item.hash).params.processor === source);
+  for (const item of document.querySelectorAll(".pages a, .dock a")) {
+    if (tree.contains(item)) continue;
+    const named = parse(item.hash).page;
+    mark(item, item.classList.contains("area") ? SETTINGS.includes(page) : named === page && !(page === "signals" && currentOf(params)));
+  }
+  drawTree();
+}
+
+/** The signal a page is about: { metric, processor }, also when only the folder is named. */
+function currentOf({ metric, processor, folder, group }) {
+  if (!measured || group && !metric) return null;
+  const owner = processor ?? measured.folders.find(({ key }) => key === folder)?.processor;
+  return measured.signals.find((one) => (metric ? one.metric === metric && (!owner || one.processor === owner) : one.processor === owner && one.is_leading)) ?? null;
 }
 
 function load(target) {
@@ -260,7 +272,7 @@ async function askWho(turn) {
 function showSurroundings() {
   if (mustSignIn) return;
   showHealth();
-  loadProcessors();
+  loadTree();
 }
 
 function summarize(services) {
@@ -282,23 +294,32 @@ function refresh() {
   inspector.refresh();
 }
 
-/** The processors in the navigation, in the configured order, with how many of their stations need somebody now. */
-async function loadProcessors() {
-  const { ok, data } = await get("pipeline/names");
+const MOST_IN_TREE = 8; // more are only shown while something is wrong with them
+
+/** The signals in the navigation, with the number of folders in which something is wrong. */
+async function loadTree() {
+  const { ok, data } = await get("signals", { range: "6h" });
   if (!ok) return;
-  if (data.names.join() !== names.join()) {
-    names = data.names;
-    sources.replaceChildren(
-      ...names.map((name) => h("a", { href: address("processors", { processor: name }), title: name }, h("span", null, words(name)), h("span", { class: "failures" }))),
-    );
-    markPlace();
-  }
-  const { stations = [] } = (await get("stations", { range: "1h" })).data ?? {};
-  for (const item of sources.children) {
-    const wrong = stations.filter(({ processor, state }) => processor === item.title && ["failing", "silent", "unreachable"].includes(state)).length;
-    item.lastChild.textContent = wrong ? count(wrong) : "";
-    item.lastChild.title = wrong ? `${plural(wrong, "station")} with a problem` : "";
-  }
+  measured = data;
+  const wrong = new Set(data.attention.flatMap(({ folders }) => folders)).size;
+  const total = document.getElementById("wrong");
+  total.textContent = wrong ? count(wrong) : "";
+  total.title = wrong ? `${plural(wrong, "folder")} with a problem` : "";
+  if (visit.page) markPlace();
+}
+
+function drawTree() {
+  if (!measured) return;
+  const { signals: all } = measured;
+  const here = visit.page === "signals" ? currentOf(visit.params) : null;
+  const folders = new Map(measured.folders.map((folder) => [folder.key, folder]));
+  const shown = all.length <= MOST_IN_TREE ? all : all.filter((one) => one.wrong || one === here);
+  const text = JSON.stringify(shown.map((one) => [one.metric, one.processor, one.wrong, one === here]));
+  if (tree.dataset.shown === text) return;
+  tree.dataset.shown = text;
+  tree.replaceChildren(
+    ...shown.map((one) => h("a", { href: hrefOf(one, folders), title: words(one.processor), "aria-current": one === here && "page" }, h("span", null, words(one.metric)), h("span", { class: "wrong", title: one.wrong ? `${plural(one.wrong, "folder")} with a problem` : null }, one.wrong ? count(one.wrong) : ""))),
+  );
 }
 
 const startChoosing = ({ target }) => target.matches("select") && (choosingSince = Date.now());
@@ -313,22 +334,13 @@ document.getElementById("skip").addEventListener("click", (event) => {
   main.focus();
 });
 
-/** On a phone the navigation is behind a button. */
-const showMenu = (isOpen) => menu.setAttribute("aria-expanded", String(isOpen));
-menu.addEventListener("click", () => showMenu(menu.getAttribute("aria-expanded") !== "true"));
-for (const id of ["search", "find"]) {
-  document.getElementById(id).addEventListener("click", () => {
-    showMenu(false);
-    search();
-  });
-}
+for (const id of ["search", "find"]) document.getElementById(id).addEventListener("click", search);
 
 listenToKeys({
   search,
   step: (by) => (visit.params.file || visit.page === "files") && (step(by), true),
   leave: () => {
-    if (menu.getAttribute("aria-expanded") === "true") showMenu(false);
-    else if (visit.params.file) openFile(null);
+    if (visit.params.file) openFile(null);
   },
 });
 
@@ -342,7 +354,6 @@ main.addEventListener("click", (event) => {
 });
 
 addEventListener("hashchange", async () => {
-  showMenu(false);
   if (mustSignIn) await showUser(); // They may have done it just now.
   open();
 });

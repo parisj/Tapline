@@ -11,27 +11,10 @@ pytest.importorskip("playwright")
 from playwright.sync_api import Page, expect
 
 FAILED = "#/files?state=failed"
-OVERVIEW = re.compile(r"stations? (are running|needs? attention)$")  # its heading says what matters first
 
 
 def opened(page: Page) -> str:
     return page.locator("#inspector h2").inner_text()
-
-
-def test_a_file_opens_beside_the_page_it_was_found_on(open_page) -> None:
-    page = open_page("#/processors?range=6h")
-    page.wait_for_load_state("networkidle")
-    asked: list[str] = []
-    page.on("request", lambda request: asked.append(request.url))
-
-    page.locator(".latest a").nth(1).click()
-
-    expect(page.locator("#inspector h2")).to_have_text(re.compile("seam_"))
-    expect(page.locator("h1")).to_have_text("Processors")
-
-    page.go_back()
-    expect(page.locator("#inspector")).to_be_hidden()
-    assert not [url for url in asked if "/api/overview" in url], "the page itself is not loaded again"
 
 
 def test_the_arrow_keys_go_from_file_to_file(open_page) -> None:
@@ -49,7 +32,7 @@ def test_the_arrow_keys_go_from_file_to_file(open_page) -> None:
 
 
 def test_going_back_leaves_the_files_and_not_only_the_last_one(open_page) -> None:
-    page = open_page("#/overview")
+    page = open_page("#/control")
     page.locator(".pages").get_by_role("link", name="Files").click()
     page.locator("#inspector img").wait_for()
     for _ in range(3):
@@ -58,7 +41,7 @@ def test_going_back_leaves_the_files_and_not_only_the_last_one(open_page) -> Non
 
     page.go_back()
 
-    expect(page.locator("h1")).to_have_text(OVERVIEW)
+    expect(page.locator("h1")).to_have_text("Control center")
 
 
 def test_a_file_that_was_closed_stays_closed(open_page) -> None:
@@ -92,47 +75,17 @@ def test_the_settings_open_beside_the_picture(open_page) -> None:
     expect(page.locator("#inspector h2")).to_have_text(name)
 
 
-def test_figures_and_bars_lead_to_the_files_they_count(open_page) -> None:
-    page = open_page("#/processors")
-    lane = page.locator(".lane").filter(has_text="Edge detection")
-    failed = int(lane.get_by_role("link", name=re.compile(r"^\d+ failed")).inner_text().split()[0])
-    lane.get_by_role("link", name=re.compile(r"^\d+ failed")).click()
-    expect(page.locator(".files li")).to_have_count(failed)
-
-    page.go_back()
-    bar = page.locator(".lane").filter(has_text="Image quality").locator(".can").first
-    files = int(re.search(r": (\d+) file", bar.locator("title").text_content())[1])
-    bar.click()
-    expect(page.locator(".files li")).to_have_count(files)
-
-    page.locator(".chip").click()
-    expect(page.locator(".chip")).to_have_count(0)
-    expect(page.locator("#processor")).to_have_value("image_quality")
-
-
-def test_the_time_range_holds_on_every_page(open_page) -> None:
-    page = open_page("#/processors")
-    page.get_by_role("link", name="6 hours").click()
-
-    page.locator("#sources a").first.click()
-    expect(page.locator("h1")).to_have_text("Blob detection")
-    expect(page.locator(".head .choice [aria-current]")).to_have_text("6 hours")
-
-    page.locator(".pages").get_by_role("link", name="Metrics").click()
-    expect(page.locator(".head .choice [aria-current]")).to_have_text("6 hours")
-
-
 @pytest.mark.parametrize(
     ("typed", "group", "leads_to"),
     [
         ("secur", "Pages", "Security"),
         ("min_area", "Settings", "Blob detection"),
-        ("blob_count", "Metrics", "Blob count"),
-        ("blob count", "Metrics", "Blob count"),
+        ("blob_count", "Signals", "Blob count"),
+        ("blob count", "Signals", "Blob count"),
     ],
 )
 def test_search_leads_everywhere(open_page, typed: str, group: str, leads_to: str) -> None:
-    page = open_page("#/overview")
+    page = open_page("#/control")
     page.keyboard.press("Control+k")
     page.keyboard.type(typed)
     expect(page.get_by_role("group", name=group).get_by_role("option").first).to_be_visible()
@@ -144,7 +97,7 @@ def test_search_leads_everywhere(open_page, typed: str, group: str, leads_to: st
 
 
 def test_search_finds_a_file_by_a_part_of_its_name(open_page) -> None:
-    page = open_page("#/overview")
+    page = open_page("#/control")
     page.locator("#search").click()
     page.keyboard.type("SEAM_")
     found = page.get_by_role("group", name="Files").get_by_role("option")
@@ -202,20 +155,8 @@ def test_what_was_typed_stays_when_another_file_is_opened(open_page) -> None:
     expect(field).to_have_value("42")
 
 
-def test_a_phone_shows_every_processor_at_a_glance(open_page) -> None:
-    page = open_page("#/processors", width=390)
-    page.set_viewport_size({"width": 390, "height": 844})
-    dock = page.locator(".dock").bounding_box()
-
-    rows = page.locator(".lane")
-    expect(rows).to_have_count(5)
-    last = rows.last.bounding_box()
-
-    assert last["y"] + last["height"] <= dock["y"]
-
-
 def test_the_main_pages_are_at_the_bottom_of_a_phone(open_page) -> None:
-    page = open_page("#/overview", width=390)
+    page = open_page("#/control", width=390)
     dock = page.get_by_role("navigation", name="Main")
 
     dock.get_by_role("link", name="Files").click()
@@ -226,23 +167,9 @@ def test_the_main_pages_are_at_the_bottom_of_a_phone(open_page) -> None:
     expect(page.get_by_role("combobox", name="Search")).to_be_focused()
 
 
-def test_a_phone_shows_the_processor_that_needs_somebody_large_and_first(open_page) -> None:
-    page = open_page("#/processors", width=390)
-    urgent = page.locator(".lane.is-first")
-    expect(urgent).to_contain_text("Edge detection")  # the only one with failures
-
-    assert urgent.locator("img").bounding_box()["width"] == 390
-    image = urgent.locator("img")
-    expect(image).to_have_js_property("complete", value=True)
-    assert image.evaluate("(one) => one.currentSrc").endswith("size=medium")  # sharp, not a stamp
-    others = page.locator(".lane:not(.is-first)")
-    assert urgent.bounding_box()["y"] < min(lane.bounding_box()["y"] for lane in others.all())
-    expect(others.first.locator(".course")).to_be_hidden()
-
-
 @pytest.mark.parametrize("width", [320, 390])
 def test_every_word_at_the_bottom_of_a_phone_is_visible(open_page, width: int) -> None:
-    page = open_page("#/overview", width=width)
+    page = open_page("#/control", width=width)
 
     last = page.locator(".dock > *").last.bounding_box()
 
@@ -255,19 +182,6 @@ def test_files_are_an_album_on_a_phone(open_page) -> None:
 
     assert one["y"] == two["y"]
     assert page.locator(".files .thumb").first.bounding_box()["width"] > 160
-
-
-def test_the_bars_of_a_phone_lead_to_the_processor(open_page) -> None:
-    """They are too thin for a finger, so the whole row is one target. The picture and the failures keep their own."""
-    page = open_page("#/processors", width=390)
-    row = page.locator(".lane").nth(1)
-
-    row.get_by_role("link", name=re.compile(r"^\d+ failed")).click()
-    expect(page.locator("h1")).to_have_text("Files")
-    page.go_back()
-
-    row.locator(".activity").click(force=True)  # where a finger lands, whatever is on top there
-    expect(page.locator("h1")).to_have_text("Edge detection")
 
 
 def test_a_finger_goes_from_file_to_file(open_page) -> None:
@@ -289,9 +203,38 @@ def test_a_finger_goes_from_file_to_file(open_page) -> None:
     expect(panel.locator("h2")).to_have_text(names[0])
 
 
-def test_the_processors_are_set_in_below_their_page(open_page) -> None:
-    page = open_page("#/overview")
-    parent = page.locator(".tree > a").first.bounding_box()
+def test_a_file_opens_beside_the_page_it_was_found_on(open_page) -> None:
+    page = open_page("#/processors?processor=edge_detection")
+    page.wait_for_load_state("networkidle")
+    asked: list[str] = []
+    page.on("request", lambda request: asked.append(request.url))
 
-    for child in page.locator("#sources a span:first-child").all():
+    page.locator(".strip a").nth(1).click()
+
+    expect(page.locator("#inspector h2")).to_have_text(re.compile("seam_"))
+    expect(page.locator("h1")).to_have_text("Edge detection")
+
+    page.go_back()
+    expect(page.locator("#inspector")).to_be_hidden()
+    assert not [url for url in asked if "/api/overview" in url], "the page itself is not loaded again"
+
+
+def test_the_time_range_holds_on_every_page(open_page) -> None:
+    page = open_page("#/processors")
+    page.get_by_role("link", name="24 hours").click()
+
+    page.locator(".processor-row").filter(has_text="Blob detection").click()
+    expect(page.locator("h1")).to_have_text("Blob detection")
+    expect(page.locator(".head .choice [aria-current]")).to_have_text("24 hours")
+
+    page.locator(".pages").get_by_role("link", name="Signals").click()
+    expect(page.locator(".head .choice [aria-current]")).to_have_text("24 hours")
+
+
+def test_the_signals_are_set_in_below_their_page(open_page) -> None:
+    page = open_page("#/control")
+    parent = page.locator(".pages").get_by_role("link", name="Signals").bounding_box()
+    expect(page.locator("#tree a")).to_have_count(6)
+
+    for child in page.locator("#tree a span:first-child").all():
         assert child.bounding_box()["x"] >= parent["x"] + 20

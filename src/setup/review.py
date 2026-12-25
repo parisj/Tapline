@@ -69,6 +69,7 @@ class Folder:
     client: str | None = None  # the device it is on; then ``path`` is where the copies are
     remote_path: str | None = None
     endings: list[str] = field(default_factory=list)  # of the files that are processed
+    leading: str = ""  # the measurement that stands for the processor
 
 
 @dataclass(frozen=True)
@@ -226,6 +227,7 @@ class _Reader:
             route.settings_relpath,
             _values(declared, route.settings),
             endings=sorted(endings_of(route, processor.files if processor else (), self._usual_endings)),
+            leading=processor.leading if processor else "",
         )
 
     def _route(self, key: str, entry: object) -> LoadedRoute | None:

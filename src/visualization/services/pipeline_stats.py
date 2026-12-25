@@ -57,8 +57,8 @@ class ProcessorStats:
 
 
 @dataclass(frozen=True)
-class StationCourses:
-    """Files per step of every station that finished one. A step nobody reported on is None."""
+class FolderCourses:
+    """Files per step of every folder that finished one. A step nobody reported on is None."""
 
     times: list[float]
     completed: dict[str, list[int | None]]
@@ -145,7 +145,7 @@ class PipelineStats:
         """Return the figures per processor name, or None when they are unknown."""
         return None if self._reason_for_no_data(seconds) else self._by_processor(seconds)
 
-    def by_station(self, seconds: int, step: int, now: float | None = None) -> StationCourses | None:
+    def by_folder(self, seconds: int, step: int, now: float | None = None) -> FolderCourses | None:
         """Return how many files every watched folder finished per step, or None when that is unknown."""
         if self._reason_for_no_data(seconds):
             return None
@@ -161,7 +161,7 @@ class PipelineStats:
                 if key  # A pipeline from before the update does not say which folder it was.
             }
 
-        return StationCourses(
+        return FolderCourses(
             [float(at) for at in times], courses(_COMPLETED), courses(_FAILED), [at in up for at in times]
         )
 

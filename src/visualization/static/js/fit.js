@@ -1,83 +1,35 @@
-/** Makes the overview fit on one screen: it is looked at from afar, and nobody scrolls there. */
+/** Makes the control center fit on one screen: it is looked at from afar, and nobody scrolls there. */
 
-const WIDE = 800; // px, room for the table and the detail next to each other
-const LOWEST = 400; // px, below that the page scrolls as any other
-const ROW = { least: 46, most: 72 };
-const NAMES = 36; // the row with the names of the columns
-const HAPPENED = 130; // room that is kept for what happened: its name and two entries
+const WIDE = 800; // px, below that the page scrolls as any other
+const LOWEST = 600;
+const FEWEST = 3; // rows
 
-/** How high a row is, and how much of the height the table gets. */
-export function shareOut(room, lines, hasHappened) {
-  const free = room - (hasHappened ? HAPPENED : 0);
-  const row = Math.floor(Math.min(ROW.most, Math.max(ROW.least, (free - NAMES) / lines)));
-  return { row, table: Math.min(NAMES + lines * row, free) };
+/** How many rows there is room for, with a line below them that leads to the others when there are more. */
+export function rowsThatFit(room, all, row, more) {
+  if (all * row <= room) return all;
+  return Math.max(FEWEST, Math.min(all, Math.floor((room - more) / row)));
 }
 
-const bottomOf = (element) => element.getBoundingClientRect().bottom;
-
-/** Hides the entries at the end that would stick out. Returns how many. */
-function hideBeyond(entries, limit) {
-  for (const entry of entries) entry.hidden = false;
-  const out = [...entries].filter((entry) => bottomOf(entry) > limit + 1);
-  for (const entry of out) entry.hidden = true;
-  return out.length;
-}
-
-/** What is less important goes first: first the air between the stations, then pictures, then reasons, then stations. */
-function fitDetail(detail, limit) {
-  const parts = [...detail.children];
-  const more = detail.querySelector(".more-stations");
-  const stations = detail.querySelectorAll("a.station");
-  const sticksOut = () => parts.some((part) => !part.hidden && bottomOf(part) > limit + 1);
-  detail.classList.remove("is-dense");
-  for (const part of [...parts, ...stations]) part.hidden = false;
-  if (more) more.hidden = true;
-  if (sticksOut()) detail.classList.add("is-dense");
-  for (const name of ["pictures", "why"]) {
-    const part = detail.querySelector(`[data-part="${name}"]`);
-    if (part && sticksOut()) part.hidden = true;
-  }
-  if (more && sticksOut()) {
-    more.hidden = false;
-    hideBeyond(stations, limit - more.offsetHeight);
-  }
-}
-
-function fit(facility) {
-  const table = facility.querySelector(".lines");
-  const detail = facility.querySelector(".detail");
-  const happened = facility.querySelector(".happened");
-  const entries = happened?.querySelectorAll("li") ?? [];
-  const isWide = facility.clientWidth >= WIDE;
-  const room = innerHeight - (facility.getBoundingClientRect().top + scrollY) - parseFloat(getComputedStyle(facility).paddingBottom);
-  const isFitted = isWide && room >= LOWEST;
-  facility.classList.toggle("is-wide", isWide);
-  // With little width the detail opens below its row.
-  if (isWide && detail.parentElement !== facility) facility.append(detail);
-  else if (!isWide && detail.parentElement !== table) table.querySelector("[aria-current]").after(detail);
-  facility.style.height = isFitted ? `${room + parseFloat(getComputedStyle(facility).paddingBottom)}px` : "";
-  if (!isFitted) {
-    facility.style.removeProperty("--row");
-    facility.style.gridTemplateRows = "";
-    for (const one of [...entries, ...detail.children, ...detail.querySelectorAll("a.station")]) one.hidden = one.classList.contains("more-stations");
-    return;
-  }
-  const { row, table: height } = shareOut(room, table.querySelectorAll(".line-row").length, entries.length > 0);
-  facility.style.setProperty("--row", `${row}px`);
-  facility.style.gridTemplateRows = `${height}px minmax(0, 1fr)`;
-  const limit = facility.getBoundingClientRect().top + room;
-  hideBeyond(entries, limit);
-  fitDetail(detail, limit);
+function fit(board) {
+  const rows = [...board.querySelectorAll(".signal-row:not(.signal-names)")];
+  const more = board.querySelector(".more-signals");
+  if (!rows.length || !more) return;
+  const isFitted = board.clientWidth >= WIDE && innerHeight >= LOWEST;
+  const room = innerHeight - (rows[0].getBoundingClientRect().top + scrollY) - parseFloat(getComputedStyle(board).paddingBottom);
+  const shown = isFitted ? rowsThatFit(room, rows.length, rows[0].offsetHeight, 40) : Math.min(rows.length, Number(board.dataset.most));
+  rows.forEach((row, i) => (row.hidden = i >= shown));
+  more.hidden = shown >= rows.length;
+  more.querySelector("a").textContent = `${rows.length - shown} more`;
 }
 
 let isListening = false;
 
-/** Keeps an overview fitted for as long as it is on the page. */
-export function keepFitted(facility) {
+/** Keeps the board fitted for as long as it is on the page. */
+export function keepFitted(board) {
   if (!isListening) {
     isListening = true;
-    addEventListener("resize", () => document.querySelectorAll(".facility").forEach(fit));
+    addEventListener("resize", () => document.querySelectorAll(".board").forEach(fit));
   }
-  new ResizeObserver(() => facility.isConnected && fit(facility)).observe(facility.querySelector(".lines"));
-  return facility;
+  new ResizeObserver(() => board.isConnected && fit(board)).observe(board);
+  return board;
 }

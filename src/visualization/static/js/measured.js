@@ -1,8 +1,7 @@
-/** What processors measured, as it is shown on every page: the one that stands for a processor, and a panel for each. */
+/** What processors measured, as it is shown on every page: a panel for each metric. */
 
 import { failure, get } from "./api.js";
 import { course, scatter } from "./charts.js";
-import { distance } from "./compare.js";
 import { h } from "./dom.js";
 import { number, percent, plural, timeAxis, words } from "./format.js";
 import { loading, notice } from "./parts.js";
@@ -15,18 +14,11 @@ export const keyOf = ({ metric_name: name, processor_name: processor, processor_
 
 export const isNumeric = ({ avg }) => avg !== null && avg !== undefined;
 export const isRate = ({ aggregation_types: types }) => types.includes("RATE") && !types.includes("STATS");
-const isTally = ({ aggregation_types: types }) => types.includes("TALLY");
 
 export const show = (metric) => (isRate(metric) ? percent : number);
 
 /** A share has no range: lowest and highest would always be 0 and 1. */
 export const stepsOf = (metric) => (isRate(metric) ? metric.trend.map(({ time, avg }) => ({ time, avg, min: avg, max: avg })) : metric.trend);
-
-/** The metric that stands for a processor where there is room for one: a number, otherwise a share, otherwise categories. */
-export function leading(metrics, processor) {
-  const rank = (metric) => (isNumeric(metric) ? (isRate(metric) ? 1 : 0) : isTally(metric) ? 2 : 3);
-  return metrics.filter((metric) => metric.processor_name === processor && rank(metric) < 3).sort((a, b) => rank(a) - rank(b) || a.metric_name.localeCompare(b.metric_name))[0];
-}
 
 /** The list has all numbers. What is drawn from single values, such as positions, has to be asked for. */
 export async function drawings({ data }, minutes, isWanted = () => true) {
@@ -38,7 +30,7 @@ export async function drawings({ data }, minutes, isWanted = () => true) {
   return Object.fromEntries(await Promise.all(answers));
 }
 
-export const addressOf = (metric, range) => address("metrics", { metric: metric.metric_name, processor: metric.processor_name, version: metric.processor_version, range });
+export const addressOf = (metric, range) => address("signals", { metric: metric.metric_name, processor: metric.processor_name, tab: "values", range });
 
 export const newestOf = (steps) => steps.findLast((step) => step.avg !== null);
 
@@ -53,26 +45,13 @@ export function panel(metric, range, more, hasProcessor = true) {
   );
 }
 
-/** The same for one station, with its distance to the middle of all stations that are measured in the same way. */
-export function stationPanel(group, one, range) {
-  const metric = { ...group, count: one.count, avg: one.mean, min: one.min, max: one.max, trend: one.trend };
-  const name = words(group.metric_name);
-  const others = group.stations.length - 1;
-  return h(
-    "section",
-    { class: "panel", "aria-label": name },
-    h("header", null, h("h2", null, h("a", { href: address("metrics", { metric: group.metric_name, processor: group.processor_name, version: group.processor_version, station: one.station, range }) }, name)), h("span", { class: "muted" }, plural(one.count, "value"))),
-    isNumeric(metric) ? numeric(metric, others > 0 && distance(one.mean, group.middle), one.differs) : Object.keys(one.tally).length ? shares(one.tally) : h("p", { class: "muted" }, "Places are only drawn for all stations together."),
-  );
-}
-
-function numeric(metric, away, differs) {
+function numeric(metric) {
   const { metric_name: name, processor_name: processor, avg, min, max } = metric;
   const steps = stepsOf(metric);
   const rate = isRate(metric);
   const text = show(metric);
   return [
-    facts([["Latest", text(newestOf(steps)?.avg)], [rate ? "Yes, in total" : "Mean", text(avg)], ...(rate ? [] : [["Lowest", text(min)], ["Highest", text(max)]]), ...(away ? [["To the median of all", h("span", { class: differs && "needs" }, away)]] : [])]),
+    facts([["Latest", text(newestOf(steps)?.avg)], [rate ? "Yes, in total" : "Mean", text(avg)], ...(rate ? [] : [["Lowest", text(min)], ["Highest", text(max)]])]),
     steps.length > 1 &&
       course({
         label: `${words(name)} of ${words(processor)}`,

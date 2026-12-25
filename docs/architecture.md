@@ -155,8 +155,9 @@ the page. The page loads nothing from other servers and allows no inline script.
 | `GET /api/overview?range=1h` | Figures and time series, in total and per processor (`1h`, `6h`, `24h`) |
 | `GET /api/pipeline/processors?range=24h` | Processors with their directories and results |
 | `GET /api/setup` | Folders, processors and settings as the files have them, what is wrong with them, and whether the pipeline uses them |
-| `GET /api/stations?range=1h` | Every watched folder with its files per step, what needs somebody, and the load of the workers |
-| `GET /api/comparison?metric=&algorithm=&time_range=` | A metric at every station, in one group for each processor and version, with the stations that differ |
+| `GET /api/signals?range=6h` | Every signal, that is a metric of a processor, with its value, usual range and course; every folder; what needs somebody; the load of the workers |
+| `GET /api/signals/values?metric=&processor=&group=&folder=&range=` | The same for each folder on its own |
+| `GET /api/comparison?metric=&algorithm=&time_range=` | A metric in every folder, in one group for each processor and version, with the folders that differ |
 | `GET /api/files?processor=&folder=&state=&search=&since=&until=&limit=` | Files with their name, state, duration and reason of failure, from the newest part of the history. `complete` says whether that was all of it |
 | `GET /api/files/latest`, `GET /api/files/<id>` | The newest file of every processor, and one file |
 | `GET /api/files/<id>/preview` | The beginning of a table or a text, or the course of a sound, to be drawn |
@@ -196,6 +197,10 @@ tokens as SHA-256. The session is a cookie no script can read and other websites
 something also needs a header only the own page can set. The role is read from the database for every request. A
 settings file is written aside and put in place at once, inside the transaction that adds the entry to the log
 (`src/setup/edit.py`).
+
+The signals (`src/visualization/services/signals.py`) come from the windows the aggregation stores. Each is read once, and
+only its sums are kept in memory, for every minute of a day (`signal_store.py`). What is wrong is decided in
+`attention.py`, from the files that came and the values that left their usual range, and what has one cause is joined.
 
 The checks behind `/api/integrity` work for a few seconds per request and remember what they have seen, so a large storage
 takes several requests. Until then the answer is `checking`, never `valid`. Something that was checked is read again when

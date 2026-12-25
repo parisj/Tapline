@@ -26,7 +26,7 @@ export function load() {
 /** Only a page of the dashboard can follow, whatever the address says. */
 function goOn({ next }) {
   const { page, params } = parse(next ?? "");
-  location.hash = next ? address(page, params) : address("overview");
+  location.hash = next ? address(page, params) : address("control");
   announceChange();
 }
 
@@ -51,7 +51,7 @@ const first = (isClosed) =>
     !isClosed && lookAround(),
   );
 
-const lookAround = () => h("p", { class: "entry-more" }, h("a", { class: "link", href: address("overview") }, "Look around without signing in"));
+const lookAround = () => h("p", { class: "entry-more" }, h("a", { class: "link", href: address("control") }, "Look around without signing in"));
 
 /** A password with a button to see it, for a phone and for long ones. */
 function password(id, autocomplete) {

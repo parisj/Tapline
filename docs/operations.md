@@ -226,7 +226,7 @@ are in the directory `data`, readable by its owner only. **Back up the whole dir
 ## Older results
 
 Tapline used to store the measurements under keys that were only a hash. The dashboard does not show those results, and
-says so on the page *Metrics*. To bring them back:
+says so where the values of a signal are shown. To bring them back:
 
 1. Update and restart the pipeline, so that nothing writes the old keys any more.
 2. `pixi run migrate-storage` copies them. It says how many it copied, which it left alone and why. It may run while the
@@ -339,20 +339,30 @@ only. The pipeline submits the job `tapline-metric-aggregation` when it starts, 
 
 ## Watch it
 
-The overview of the dashboard shows what needs somebody, for any number of folders. Each folder is a station. Folders below
-the same one, such as `input/welding/seam_1` and `input/welding/seam_2`, are one line, and so are those of one device.
+The control center shows what needs somebody, for any number of folders, with its evidence: the file that failed, or the
+course of the value. Folders below the same one, such as `input/bern/machine_1` and `input/bern/machine_2`, belong
+together, and so do those of one device.
 
-| It says | When |
+| It shows | When |
 |---|---|
-| *n of m files failed* | A file failed among the last few of a station. Over once 5 steps of 2 minutes with files had no failure |
-| *No files* | Nothing came for at least 10 minutes and for more than twice the longest pause the station made repeatedly in the last 6 hours |
-| *Cannot be reached* | The last look at a device failed |
-| *Files come faster than they are finished* | More than 5 minutes of work are waiting |
+| *42 % files failed* | A file failed among the last few of a folder. Over once 5 steps of 2 minutes with files had no failure |
+| *28 min since the last file* | Nothing came for at least 10 minutes and for more than twice the longest pause the folder made repeatedly in the last 6 hours |
+| *−33.2 dB, usually −25.6 to −20.9* | The last three known steps of 10 minutes, or more, are outside of the usual range |
+| *No connection* | The last look at a device failed |
+| *12 min behind* | More than 5 minutes of work are waiting |
 
-At least three stations that begin within 10 minutes with the same problem are one entry when they are half of a line or half
-of the stations with one processor, or three quarters of all. After 6 hours without a file a station counts as not in use: it
-is dimmed on the overview and no longer a problem. **The counters name the folder since this version**, so stations have no
-figures from before the update.
+**What is usual** is said for every number in every folder, from its means over 10 minutes in the last 24 hours: their
+median, plus and minus 3.5 times the usual distance from it (the median distance, made comparable with a standard
+deviation), and at least 2 % of the median. It takes two hours of values. A new level becomes the usual one after half a
+day. Shares, such as *in focus*, have a range too, but leaving it is no problem: of a few files a share jumps by chance.
+
+What begins within 10 minutes with the same problem is one entry: two folders or more of a group with the same processor,
+half of a group or of all folders with one processor but at least three, or three quarters of all. After 6 hours without a
+file a folder counts as not in use and is no longer a problem.
+
+**The counters and the measurements name the folder since this version.** What was measured before has no course for single
+folders, and neither has what the Flink job writes. After a start the dashboard reads the measurements of the last 24 hours
+once. With 2,000 folders that takes about 10 seconds of computing, and every minute a third of a second after that.
 
 | Metric | Watch for |
 |---|---|

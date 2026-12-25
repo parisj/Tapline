@@ -1,14 +1,39 @@
-/** Draws charts as SVG, in one colour, with red for failures only. Each chart has a tooltip for pointer and keyboard, and the same data as a table. */
+/** Draws charts as SVG, in one colour, with another for failures only. Each chart has a tooltip for pointer and keyboard, and the same data as a table. */
 
 import { h, svg } from "./dom.js";
 import { axis, count, number } from "./format.js";
 import { table } from "./parts.js";
 import { density, extent, linear, ticks } from "./scale.js";
-import { paths } from "./trend.js";
 
 const HEIGHT = 200;
 const MARGIN = { top: 8, right: 16, bottom: 24, left: 36 };
 const SLOT_PER_LABEL = 72;
+
+const isKnown = (step) => step !== undefined && step.avg !== null;
+
+/** steps: [{ time, avg, min, max }]. Returns the drawing of the line, of its pauses, and of the range. */
+export function paths(steps, x, y) {
+  const at = (step) => `${x(step.time).toFixed(1)} ${y(step.avg).toFixed(1)}`;
+  const line = steps.map((step, i) => (isKnown(step) ? `${isKnown(steps[i - 1]) ? "L" : "M"}${at(step)}h0` : "")).join("");
+  const pauses = steps
+    .map((step, i) => {
+      if (!isKnown(step) || isKnown(steps[i + 1])) return "";
+      const next = steps.slice(i + 1).find(isKnown);
+      return next ? `M${at(step)}L${at(next)}` : "";
+    })
+    .join("");
+  // The range ends where nothing was recorded. A step on its own is an upright stroke.
+  const band = steps
+    .map((step, i) => {
+      if (!isKnown(step) || step.min === null) return "";
+      const [here, next] = [x(step.time).toFixed(1), steps[i + 1]];
+      if (step.min === step.max && (!isKnown(next) || next.min === next.max)) return "";
+      if (isKnown(next)) return `M${here} ${y(step.max).toFixed(1)}L${x(next.time).toFixed(1)} ${y(next.max).toFixed(1)}V${y(next.min).toFixed(1)}L${here} ${y(step.min).toFixed(1)}Z`;
+      return isKnown(steps[i - 1]) ? "" : `M${here} ${y(step.max).toFixed(1)}V${y(step.min).toFixed(1)}`;
+    })
+    .join("");
+  return { line, pauses, band };
+}
 
 /** Redraws when the width changes, so that text keeps its size. */
 function responsive(label, draw) {

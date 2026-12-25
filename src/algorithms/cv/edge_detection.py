@@ -39,6 +39,7 @@ class EdgeDetectionProcessor(Processor):
     """
 
     description = "Finds edges and measures how dense they are and where they point."
+    leading = "edge_density"
     settings = (
         Setting("detector.method", "canny", "How edges are found", choices=("canny", "sobel", "laplacian")),
         Setting(

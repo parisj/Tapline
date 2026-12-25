@@ -40,6 +40,7 @@ class ImageQualityProcessor(Processor):
     """
 
     description = "Measures sharpness, brightness, contrast, noise and saturation, and checks them against limits."
+    leading = "sharpness"
     settings = (
         Setting("thresholds.min_sharpness", 100.0, "Lowest sharpness. Good images reach 100 to 500", low=0),
         Setting(

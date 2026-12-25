@@ -7,17 +7,19 @@ from typing import TYPE_CHECKING, Any, cast
 
 from flask import Blueprint, Response, current_app, jsonify, request
 
+from src.visualization.constants import validate_algorithm_name, validate_metric_name
 from src.visualization.routes.errors import failure_response
 
 if TYPE_CHECKING:
     from src.visualization.services.pipeline_stats import PipelineStats, ProcessorStats
     from src.visualization.services.setup_service import SetupService
-    from src.visualization.services.stations import StationService
+    from src.visualization.services.signals import SignalService
     from src.visualization.services.status_service import StatusService
 
 FlaskResponse = Response | tuple[Response, int]
 
 EXTENSION_KEY = "tapline.pipeline"
+DISCOVERY_KEY = "tapline.discovery"
 RANGES = {"1h": 3600, "6h": 21600, "24h": 86400}
 
 pipeline_bp = Blueprint("pipeline", __name__, url_prefix="/api")
@@ -30,7 +32,7 @@ class PipelineServices:
     stats: PipelineStats
     status: StatusService
     setup: SetupService
-    stations: StationService
+    signals: SignalService
 
 
 def _services() -> PipelineServices:
@@ -55,16 +57,39 @@ def overview() -> FlaskResponse:
     return jsonify({**answer, "processors": _processors(answer["processors"])})
 
 
-@pipeline_bp.get("/stations")
-def stations() -> FlaskResponse:
-    """Return every station with its files per step, what needs somebody, and whether the machine keeps up."""
+@pipeline_bp.get("/signals")
+def signals() -> FlaskResponse:
+    """Return every signal with its course, every folder, what needs somebody, and whether the machine keeps up."""
     seconds = _range_seconds()
     if seconds is None:
         return _bad_range()
     try:
-        return jsonify(_services().stations.describe(seconds))
+        return jsonify(_services().signals.describe(seconds))
     except Exception as error:
-        return failure_response(error, "describe the stations")
+        return failure_response(error, "describe the signals")
+
+
+@pipeline_bp.get("/signals/values")
+def signal_values() -> FlaskResponse:
+    """Return a signal in every folder, with its value, its usual range and its course.
+
+    Query parameters:
+        processor, metric: which one; without a metric the one that stands for the processor
+        group: only the folders below this one
+        folder: only this one, with every metric that is measured there
+        range: 1h, 6h or 24h
+    """
+    seconds = _range_seconds()
+    if seconds is None:
+        return _bad_range()
+    metric, processor = request.args.get("metric"), request.args.get("processor")
+    if (metric and not validate_metric_name(metric)) or (processor and not validate_algorithm_name(processor)):
+        return jsonify({"error": "Invalid name"}), 400
+    try:
+        only = {name: request.args.get(name) or None for name in ("processor", "metric", "group", "folder")}
+        return jsonify(_services().signals.values(seconds, **only))
+    except Exception as error:
+        return failure_response(error, "read a signal")
 
 
 @pipeline_bp.get("/pipeline/names")

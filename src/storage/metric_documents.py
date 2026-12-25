@@ -138,16 +138,16 @@ def store_document(
     return f"{name}/{key}"
 
 
-def by_station(values: Sequence[Any], stations: Sequence[str | None]) -> dict[str, dict[str, Any]]:
-    """Sum up the values of a window for each station they came from. Values whose station is unknown are left out.
+def by_folder(values: Sequence[Any], folders: Sequence[str | None]) -> dict[str, dict[str, Any]]:
+    """Sum up the values of a window for each folder they came from. Values whose folder is unknown are left out.
 
     Numbers have ``sum``, ``min`` and ``max``, names a ``tally``. Places are only counted.
     """
     found: dict[str, dict[str, Any]] = {}
-    for value, station in zip(values, stations, strict=True):
-        if station is None:
+    for value, folder in zip(values, folders, strict=True):
+        if folder is None:
             continue
-        own = found.setdefault(station, {"count": 0, "numeric_count": 0, "sum": 0.0, "min": None, "max": None})
+        own = found.setdefault(folder, {"count": 0, "numeric_count": 0, "sum": 0.0, "min": None, "max": None})
         own["count"] += 1
         if isinstance(value, str):
             tally = own.setdefault("tally", {})
