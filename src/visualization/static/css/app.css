@@ -115,6 +115,7 @@ select, .button { height: 2.25rem; padding-inline: var(--s3); border: 1px solid 
 /* Messages */
 .notice { padding: var(--s3) var(--s6); color: var(--hot); }
 .empty { padding: var(--s4) var(--s6); color: var(--muted); }
+.unseen + .empty { padding-top: var(--s6); }
 .block :is(.empty, .notice) { padding-inline: 0; }
 
 /* Figures */

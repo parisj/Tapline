@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import time
+from collections.abc import Callable
 from itertools import pairwise
 
 import pytest
@@ -12,7 +13,7 @@ pytest.importorskip("playwright")
 
 from playwright.sync_api import Page, expect
 
-from tests.ui.test_dashboard import CONTRAST, answer_with
+from tests.ui.test_dashboard import CONTRAST, UNKNOWN, Clock, answer_with
 from tools.demo_facility import FACILITY
 
 SIZES = [(1280, 720), (1366, 650), (1440, 810), (1920, 929), (2560, 1300)]
@@ -77,36 +78,78 @@ MORE = [
 ]
 
 
-def with_causes(*causes: dict, **load: object):
+def concerned(one: dict, body: dict) -> list[dict]:
+    """Return the signals of a cause as the server names them: every one that is measured in its folders."""
+    owners = {folder["key"]: (folder["processor"], folder["version"]) for folder in body["folders"]}
+    own = {owners[key] for key in one["folders"] if key in owners}
+    found = [
+        {name: signal[name] for name in ("metric", "processor", "version")}
+        for signal in body["signals"]
+        if (signal["processor"], signal["version"]) in own
+        and (one["kind"] != "drifting" or signal["metric"] == one["metric"])
+    ]
+    return sorted(found, key=lambda signal: signal["metric"] != one["metric"])
+
+
+def places_of(rows: list[dict], metric: str, folders: list[str]) -> list[str]:
+    return [row["folder"] for row in rows if row["metric"] == metric and row["folder"] in folders]
+
+
+def with_causes(*causes: dict, also: Callable[[dict], None] | None = None, **load: object):
     def change(body: dict) -> None:
         since = time.time() - 1800  # from when it is asked: the tests may run for minutes
         states = {key: (one["kind"], one["metric"], since) for one in causes for key in one["folders"]}
-        owners = {folder["key"]: folder["processor"] for folder in body["folders"]}
         for folder in body["folders"]:
             folder["state"], folder["metric"], folder["since"] = states.get(folder["key"], ("well", None, None))
+        body["attention"] = [{**one, "since": since, "signals": concerned(one, body)} for one in causes]
+        places = {folder["key"]: (folder["processor"], folder["version"]) for folder in body["folders"]}
         for signal in body["signals"]:
-            own = [
+            name = {key: signal[key] for key in ("metric", "processor", "version")}
+            own = {
                 key
-                for one in causes
+                for one in body["attention"]
+                if name in one["signals"]
                 for key in one["folders"]
-                if owners[key] == signal["processor"]
-                and (one["kind"] != "drifting" or one["metric"] == signal["metric"])
-            ]
+                if places[key] == (signal["processor"], signal["version"])
+            }
             signal.update(wrong=len(own), since=since if own else None)
-            if signal["kind"] == "number" and signal["value"] is not None:  # the demo of the tests is too young to know
-                signal["usual"] = signal["usual"] or sorted([signal["value"] * 0.9, signal["value"] * 1.1])
-        body["attention"] = [{**one, "since": since} for one in causes]
+            if signal["kind"] == "number" and signal["value"] is not None:  # the demo is too young here to know
+                signal["usual"] = signal["usual"] or sorted([signal["value"] * 0.5, signal["value"] * 1.5])
+            elif signal["value"] is not None:
+                signal["usual"] = [0.0, 1.0]
         body["load"].update({"behind_minutes": None, **load})
+        if also:
+            also(body)
 
-    return lambda page: answer_with(page, "**/api/signals?*", change)
+    def of_a_signal(body: dict) -> None:
+        body["affected"] = [
+            {**one, "since": time.time() - 1800, "folders": keys, "metric": row["metric"], "version": row["version"]}
+            for one in causes
+            for row in {(row["metric"], row["version"]): row for row in body["rows"]}.values()
+            if (keys := places_of(body["rows"], row["metric"], one["folders"]))
+            and (one["kind"] != "drifting" or one["metric"] == row["metric"])
+        ]
+
+    def prepare(page: Page) -> None:
+        answer_with(page, "**/api/signals?*", change)
+        answer_with(page, "**/api/signals/values?*", of_a_signal)
+
+    return prepare
 
 
 @pytest.fixture
 def center(open_page):
     """Return open(*causes): the control center over 48 folders."""
 
-    def open_(*causes: dict, address: str = "#/control", load: dict | None = None, **options: object) -> Page:
-        page = open_page(address, prepare=with_causes(*causes, **(load or {})), watched=FACILITY.folders, **options)
+    def open_(
+        *causes: dict,
+        address: str = "#/control",
+        load: dict | None = None,
+        also: Callable[[dict], None] | None = None,
+        **options: object,
+    ) -> Page:
+        prepare = with_causes(*causes, also=also, **(load or {}))
+        page = open_page(address, prepare=prepare, watched=FACILITY.folders, **options)
         page.locator(".calm .signal").first.wait_for()
         return page
 
@@ -192,6 +235,39 @@ def test_the_large_number_reads_the_chart_where_the_pointer_is(center) -> None:
     expect(number).to_have_text("\N{MINUS SIGN}23.0dB")
 
 
+def test_what_is_read_stays_when_the_page_is_drawn_again(open_page) -> None:
+    clock = Clock()
+    turns: list[int] = []
+
+    def other(body: dict) -> None:
+        turns.append(1)
+        body["pace"]["now"] = float(len(turns))  # so that the next answer differs
+
+    def prepare(page: Page) -> None:
+        clock.install(page)
+        with_causes(STRANGE, also=other)(page)
+
+    page = open_page("#/control", prepare=prepare, watched=FACILITY.folders)
+    number, drawn = page.locator(".subject-number"), page.locator(".pace dd").nth(1)
+    page.locator(".subject h2 a").focus()
+    page.keyboard.press("Shift+ArrowLeft")
+    expect(number).to_have_text("\N{MINUS SIGN}23.0dB")
+    before = drawn.inner_text()
+
+    clock.next_refresh()
+    expect(drawn).not_to_have_text(before)
+    expect(number).to_have_text("\N{MINUS SIGN}23.0dB")
+
+    page.locator(".subject h2 a").blur()
+    expect(number).to_have_text("\N{MINUS SIGN}33.2dB")
+    box = page.locator(".is-hero .plot").bounding_box()
+    page.mouse.move(box["x"] + 40, box["y"] + box["height"] / 2)
+    before = drawn.inner_text()
+    clock.next_refresh()
+    expect(drawn).not_to_have_text(before)
+    expect(number).to_have_text("\N{MINUS SIGN}23.0dB")
+
+
 def test_a_failure_is_shown_by_the_file_with_the_line_marked(center) -> None:
     page = center()  # the demo has a failing group of its own
     failed = page.evaluate("fetch('/api/files?state=failed&processor=log_scan&limit=1').then((one) => one.json())")
@@ -221,17 +297,70 @@ def test_what_is_as_usual_stands_beside_it_with_its_usual_range(center) -> None:
     expect(rows).to_have_count(10)  # all but the one that is irregular
     expect(page.locator(".calm-head")).to_have_text("As usual 106 husuallynow")
     row = rows.filter(has_text="Vibration level")
-    expect(row.locator(".signal-value")).to_have_text(re.compile(r"^2\.\d\dmm/s$"))
-    expect(row.locator(".spark text")).to_have_text([re.compile(r"^2\.\d\d$")] * 2)
+    expect(row.locator(".signal-value")).to_have_text(re.compile(r"^2\.\d+mm/s$"))
+    expect(row.locator(".spark text")).to_have_text([re.compile(r"^3\.\d$"), re.compile(r"^1\.\d$")])
     row.click()
     expect(page.locator("h1")).to_have_text("Vibration level 10 places")
 
 
+ZURICH = cause(
+    "silent",
+    [*(f"zurich_host_{i}" for i in range(1, 7)), *(f"zurich_tray_{i}" for i in (1, 2, 3))],
+    scope="group",
+    name="zurich",
+    metric="errors_per_1000",
+)
+
+
 def test_every_signal_is_named_or_counted(center) -> None:
-    for causes in ((), (STRANGE,), (FAILING, SILENT, STRANGE)):
+    for causes in ((), (STRANGE,), (FAILING, SILENT, STRANGE), (ZURICH,), (ZURICH, STRANGE)):
         page = center(*causes)
-        named = {name for one in causes for name in ([one["metric"], "main_frequency"][: 1 + (one is SILENT)])}
-        expect(page.locator(".calm a.signal")).to_have_count(11 - len(named))
+        named = 0
+        for title in page.locator(".subject h2 a").all_inner_texts():
+            more = re.search(r"and (\d+) more$", title)
+            named += 1 + int(more[1]) if more else len(title.split(", "))
+        assert named + page.locator(".calm a.signal").count() == 11, causes
+        page.context.close()
+
+
+def test_a_cause_of_a_whole_group_says_what_and_where(center) -> None:
+    drift = {**STRANGE, "folders": [f"geneva_line_{i}" for i in (1, 2, 3, 4)], "scope": "group", "name": "geneva"}
+
+    expect(center(drift).locator("h2").first).to_have_text(re.compile("^Loudness Geneva, 4 of "))
+
+
+def test_a_value_outside_of_its_range_is_not_called_usual(center) -> None:
+    def low(body: dict) -> None:
+        one = next(signal for signal in body["signals"] if signal["metric"] == "in_focus")
+        one.update(usual=[0.55, 1.0], values=[0.9] * 59 + [0.1])  # a share is never a cause of its own
+
+    page = center(also=low)
+
+    first = page.locator(".calm a.signal").first
+    expect(first).to_contain_text("In focus")
+    expect(first.locator("em")).to_have_text("below usual")
+    expect(page.locator(".calm-head h2")).to_have_text("As usual 10")
+
+
+def test_an_old_value_says_when_it_was_measured_and_none_is_a_dash(center) -> None:
+    def pause(body: dict) -> None:
+        for signal in body["signals"]:
+            signal["values"] = [None] * 60 if signal["metric"] == "sharpness" else [1.0] * 30 + [None] * 30
+            signal["usual"] = [0.5, 1.5]
+
+    page = center(also=pause)
+
+    expect(page.locator(".calm a.signal").filter(has_text="Sharpness").locator(".signal-value")).to_have_text(UNKNOWN)
+    expect(page.locator(".calm a.signal").filter(has_text="Blob count").locator("em")).to_have_text(
+        re.compile(r"^at \d\d:\d\d$")
+    )
+
+
+def test_whoever_cannot_see_the_page_hears_what_is_wrong(open_page) -> None:
+    page = open_page("#/signals", prepare=with_causes(FAILING), watched=FACILITY.folders)
+
+    one = page.locator("a.signal").first
+    expect(one).to_have_accessible_name(re.compile("^Errors per 1000, Zurich, 4 of 6, 42 % fail, .*, usually"))
 
 
 def test_causes_without_room_stand_short_below_and_the_rest_is_counted(center) -> None:
@@ -327,7 +456,7 @@ def test_two_thousand_folders_stay_one_screen(open_page) -> None:
 
     def strange(body: dict) -> None:
         grow(body)
-        body["attention"] = [{**STRANGE, "since": time.time() - 1800, "folders": ["s1"]}]
+        body["attention"] = [{**STRANGE, "since": time.time() - 1800, "folders": ["s1"], "signals": []}]
 
     page = open_page("#/control", prepare=lambda page: answer_with(page, "**/api/signals?*", strange))
     shown = page.locator(".calm a.signal:not(.is-all)").count()

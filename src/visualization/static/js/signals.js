@@ -11,9 +11,9 @@ const isShare = ({ kind }) => kind === "share" || kind === "names";
 /** One precision for a signal, taken from the width of its usual range, so that its numbers line up. */
 export function digitsOf({ usual, ...signal }) {
   if (isShare(signal)) return 0;
-  if (!usual) return null;
-  const width = usual[1] - usual[0];
-  return width >= 25 ? 0 : width >= 1 ? 1 : width >= 0.1 ? 2 : width >= 0.01 ? 3 : Math.min(6, 1 - Math.floor(Math.log10(width || 1)));
+  const width = usual ? usual[1] - usual[0] : 0;
+  if (!width) return null; // Each number has as many as it needs.
+  return width >= 25 ? 0 : width >= 1 ? 1 : width >= 0.1 ? 2 : width >= 0.01 ? 3 : Math.min(6, 1 - Math.floor(Math.log10(width)));
 }
 
 /** A share is read in percent. */
@@ -24,6 +24,8 @@ export const unitOf = ({ unit, name, ...signal }) => (signal.kind === "names" ? 
 /** A value without its unit: "\u221224.3" */
 export function bare(value, signal, digits = digitsOf(signal)) {
   if (value === null || value === undefined) return UNKNOWN;
+  // Nearly none is not none, and nearly all is not all.
+  if (isShare(signal) && ((value > 0 && value < 0.01) || (value > 0.99 && value < 1))) return percent(value).replace(" %", "");
   return digits === null ? minus(number(value)) : fixed(scaled(value, signal), digits);
 }
 
@@ -38,6 +40,14 @@ export const beyond = (value, usual) => (!usual || value === null || value === u
 
 /** The last value of a course that is known. */
 export const latest = (values) => values.findLast((value) => value !== null) ?? null;
+
+const OLD = 3600; // seconds; what is older is not "now"
+
+/** When the last value was measured, if that is so long ago that it has to be said. times: of the values. */
+export function oldTime(values, times) {
+  const at = values.findLastIndex((value) => value !== null);
+  return at >= 0 && times.at(-1) - times[at] >= OLD ? times[at] : null;
+}
 
 export const WRONG = ["failing", "silent", "unreachable", "drifting"];
 export const isWrong = ({ state }) => WRONG.includes(state);
@@ -59,35 +69,47 @@ export function inOrder(causes) {
   return [...first, ...sorted.filter((one) => !first.includes(one))];
 }
 
-/** Where a cause is: "Geneva, Line 3", "Zurich, 4 of 6" or "12 of 40". folders: all of them, by key. */
-export function whereOf({ folders: wrong, scope, name, processor }, folders) {
-  const own = wrong.map((key) => folders.get(key)).filter(Boolean);
+const isSame = (one, other) => one.metric === other.metric && one.processor === other.processor && one.version === other.version;
+
+/** Whether a cause concerns a signal. It may concern those of other processors as well. */
+export const concerns = (cause, signal) => cause.signals.some((one) => isSame(one, signal));
+
+/** Whether a folder is one of the places where a signal is measured. */
+export const isPlaceOf = (signal, folder) => folder.processor === signal.processor && folder.version === signal.version;
+
+/** Where a cause is: "Geneva, Line 3", "Zurich, 4 of 6" or "12 of 40". folders: all of them, by key. signal: only its places. */
+export function whereOf({ folders: wrong, scope, name, processor }, folders, signal) {
+  const all = [...folders.values()].filter((one) => !signal || isPlaceOf(signal, one));
+  const own = all.filter(({ key }) => wrong.includes(key));
   if (own.length === 1) return placeOf(own[0]);
   const isWide = scope === "group" || scope === "client";
   const groups = new Set(own.map((one) => one.group));
   const group = isWide ? name : groups.size === 1 ? own[0]?.group : null;
-  const alike = [...folders.values()].filter((one) => (group ? one.group === group : true) && (isWide || scope === "all" || one.processor === processor));
+  const alike = all.filter((one) => (group ? one.group === group : true) && (signal || isWide || scope === "all" || one.processor === processor));
   const share = `${count(own.length)} of ${count(alike.length)}`;
-  return group && !isWide ? `${words(group)}, ${share}` : share;
+  return group ? `${words(group)}, ${share}` : share;
 }
 
-/** What a cause is about: every signal it concerns, the one that stands for it first. */
-export function namesOf(cause, signals, folders) {
-  if (cause.scope === "all") return "Everything";
-  if (cause.scope === "group" || cause.scope === "client") return words(cause.name);
-  const processor = folders.get(cause.folders[0])?.processor;
-  const all = cause.kind === "silent" || cause.kind === "unreachable" ? signals.filter((one) => one.processor === processor).map(({ metric }) => metric) : [];
-  const names = [...new Set([cause.metric, ...all].filter(Boolean))].map(words);
-  if (!names.length) return words(processor ?? "");
+/** What a cause is about: every signal it concerns, the one that stands for it first, the rest counted. */
+export function namesOf(cause, folders) {
+  const names = [...new Set(cause.signals.map(({ metric }) => metric))].map(words);
+  if (!names.length) return words(folders.get(cause.folders[0])?.processor ?? "");
   return names.length > 2 ? `${names[0]} and ${names.length - 1} more` : names.join(", ");
 }
 
-export function hrefOfCause({ kind, scope, name, metric, processor, folders }) {
+/** signals: all of them, to say which version is meant when there are two. */
+export function hrefOfCause({ scope, name, metric, processor, folders, signals: own }, signals = []) {
   if (scope === "all") return to({});
-  if (scope === "group" || scope === "client") return to({ group: name });
+  if ((scope === "group" || scope === "client") && new Set(own.map((one) => one.processor)).size > 1) return to({ group: name });
   if (folders.length === 1) return to({ metric, folder: folders[0] });
-  return to({ metric, processor });
+  const [first] = own;
+  return to({ metric, processor: processor ?? first?.processor, version: first && isTwice(first, signals) ? first.version : null });
 }
+
+/** Whether the same metric is also measured by another version of its processor. */
+export const isTwice = (signal, signals) => signals.some((other) => other.metric === signal.metric && other.processor === signal.processor && other.version !== signal.version);
+
+export const hrefOf = (signal, signals) => to({ metric: signal.metric, processor: signal.processor, version: isTwice(signal, signals) ? signal.version : null });
 
 /** The number that says how bad it is, with its unit, and one short statement about it. now: seconds. */
 export function said(cause, now) {
@@ -98,7 +120,20 @@ export function said(cause, now) {
   const signal = { kind: cause.kind_of_value, unit: cause.unit, usual };
   const value = latest(values) ?? cause.value;
   const out = beyond(value, usual);
-  return { number: bare(value, signal), unit: unitOf(signal), statement: out ? `${full(Math.abs(out), signal)} ${out < 0 ? "below" : "above"} usual since ${clock(begin)}` : `outside of usual since ${clock(begin)}` };
+  return { number: bare(value, signal), unit: unitOf(signal), statement: out ? `${distance(out, signal)} usual since ${clock(begin)}` : `outside of usual since ${clock(begin)}` };
+}
+
+/** "8.4 dB below", or "just below" when the numbers beside it do not show the difference. */
+function distance(out, signal) {
+  const far = bare(Math.abs(out), signal);
+  return `${/[1-9]/.test(far) ? full(Math.abs(out), signal) : "just"} ${out < 0 ? "below" : "above"}`;
+}
+
+/** How a value stands to its usual range. Without one there is nothing to say. */
+export function standing(value, signal) {
+  const out = beyond(value, signal.usual);
+  if (!signal.usual || value === null) return "";
+  return out ? `${distance(out, signal)} usual` : "as usual";
 }
 
 const bareShare = (share) => percent(share).replace(" %", "");
@@ -109,7 +144,7 @@ function lasting(begin, now) {
 }
 
 const often = (seconds) => (seconds < 90 ? `every ${Math.round(seconds)} s` : seconds < 5400 ? `every ${Number((seconds / 60).toFixed(seconds < 600 ? 1 : 0))} min` : `every ${Number((seconds / 3600).toFixed(1))} h`);
-const about = (value) => (value === null || value === undefined ? UNKNOWN : value < 20 ? `about ${value}` : `about ${count(Math.round(value / 10) * 10)}`);
+const about = (value) => (value === null || value === undefined ? UNKNOWN : value < 1 ? "none yet" : `about ${plural(value < 20 ? value : Math.round(value / 10) * 10, "file")}`);
 
 /** What the number is compared with: [[name, text], ...]. What nobody knows is a dash. */
 export function compared(cause) {
@@ -128,7 +163,7 @@ export function compared(cause) {
     const { failures, elsewhere } = cause;
     return [["Before", failures?.failed_before === null || !failures ? UNKNOWN : `${count(failures.failed_before)} failed`], elsewhere && [words(elsewhere.group), `${count(elsewhere.wrong)} of ${count(elsewhere.of)}`]].filter(Boolean);
   }
-  if (kind === "silent") return [["Usually", cause.every ? often(cause.every) : UNKNOWN], ["Missing", cause.missing ? `${about(cause.missing)} files` : UNKNOWN]];
+  if (kind === "silent") return [["Usually", cause.every ? often(cause.every) : UNKNOWN], ["Missing", about(cause.missing)]];
   return [];
 }
 

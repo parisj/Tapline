@@ -96,6 +96,7 @@ export function plot(draw, { look = "", onread } = {}) {
     host.reading = reading;
     host.cursor = svg("g", { class: "cursor-of-plot" });
     host.replaceChildren(svg("svg", { width, height, "aria-hidden": "true" }, nodes, host.cursor));
+    host.ondraw?.();
   };
   new ResizeObserver(again).observe(host);
   /** Draws something else at the same place. */
@@ -108,6 +109,10 @@ export function plot(draw, { look = "", onread } = {}) {
   return host;
 }
 
+let pointer = null; // where it is, for a page that is drawn again below it
+if (typeof addEventListener === "function") addEventListener("pointermove", ({ clientX, clientY, pointerType }) => (pointer = pointerType === "touch" ? null : { clientX, clientY }), { passive: true });
+if (typeof document === "object") document.documentElement?.addEventListener("pointerleave", () => (pointer = null));
+
 /** The pointer reads the plot it is over, wherever above the subject something else lies on it. */
 export function readWithPointer(area, plots, onreads) {
   let last = null;
@@ -115,7 +120,7 @@ export function readWithPointer(area, plots, onreads) {
     if (last !== null) readAt(plots[last], null, onreads[last]);
     last = null;
   };
-  area.addEventListener("pointermove", ({ clientX, clientY }) => {
+  const move = ({ clientX, clientY }) => {
     const over = plots.findIndex((host) => {
       const { left, right, top, bottom } = host.getBoundingClientRect();
       return clientX >= left && clientX <= right && clientY >= top && clientY <= bottom;
@@ -124,7 +129,12 @@ export function readWithPointer(area, plots, onreads) {
     if (over < 0 || !plots[over].reading) return;
     last = over;
     readAt(plots[over], plots[over].reading.nearest(clientX - plots[over].getBoundingClientRect().left), onreads[over]);
-  });
+  };
+  area.addEventListener("pointermove", move);
+  for (const host of plots) {
+    const former = host.ondraw;
+    host.ondraw = () => (former?.(), pointer && move(pointer));
+  }
   area.addEventListener("pointerleave", leave);
 }
 

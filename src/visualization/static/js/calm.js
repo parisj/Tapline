@@ -3,7 +3,7 @@
 import { spark } from "./course.js";
 import { h } from "./dom.js";
 import { UNKNOWN, clock, count, words } from "./format.js";
-import { bare, full, latest, range, to, unitOf } from "./signals.js";
+import { bare, beyond, full, latest, oldTime, range, standing, to, unitOf } from "./signals.js";
 import { figure } from "./subject.js";
 
 const TALLEST = 100; // px, a row
@@ -24,23 +24,31 @@ export function shareOut(room, all, columns = 1, { least = LEAST, most = TALLEST
 
 /** signal: as the server describes it. more: what stands beside its name. trouble: what is wrong, where the value does not say it. */
 export function signalRow(signal, times, { href, name = words(signal.metric), more, trouble, isTight }) {
-  const value = latest(signal.values) ?? signal.value;
-  const now = h("span", { class: "signal-value" }, figure(bare(value, signal), unitOf(signal)));
+  const value = latest(signal.values);
+  const measured = oldTime(signal.values, times);
+  const beside = [!signal.since && beyond(value, signal.usual) !== 0 && standing(value, signal).replace(/^.*(?=(above|below))/, ""), measured && `at ${clock(measured)}`].filter(Boolean).join(", ");
+  const now = h("span", { class: "signal-value" }, figure(bare(value, signal), value === null ? "" : unitOf(signal)), beside && h("em", null, beside));
   const usual = [...now.childNodes];
   const read = (moment) => now.replaceChildren(...(moment ? [...figure(bare(moment.value, signal), unitOf(signal)), h("em", null, clock(moment.time))].filter(Boolean) : usual));
   return h(
     "a",
-    { class: `signal ${signal.since ? "is-irregular" : ""}`, href, "data-item": true, "aria-label": `${name}, ${full(value, signal)}${signal.usual ? `, usually ${range(signal.usual, signal)}` : ""}` },
+    { class: `signal ${signal.since ? "is-irregular" : ""}`, href, "data-item": true, "aria-label": [name, more, trouble, full(value, signal), beside, signal.usual && `usually ${range(signal.usual, signal)}`].filter(Boolean).join(", ") },
     h("span", { class: "signal-name" }, h("span", null, name), more && h("i", null, more), trouble && h("b", null, trouble)),
     spark(signal, times, { hasLimits: !isTight, onread: read }),
     now,
   );
 }
 
+/** How many are as usual. While nobody knows what is usual, it only says what these are. */
+function title(signals) {
+  const well = signals.filter(({ values, usual }) => usual && latest(values) !== null && !beyond(latest(values), usual)).length;
+  return h("h2", null, well ? "As usual " : "Signals ", h("i", null, count(well || signals.length)));
+}
+
 /** The list takes the height there is. hrefOf: signal -> address. */
 export function calmList(signals, times, hrefOf, facts) {
   const rows = h("ul", { class: "signals" });
-  const list = h("section", { class: "calm", "aria-label": "As usual" }, h("div", { class: "calm-head" }, h("h2", null, "As usual ", h("i", null, count(signals.length))), h("span", null, "6 h"), h("span", null, "usually"), h("span", null, "now")), rows, facts);
+  const list = h("section", { class: "calm", "aria-label": "As usual" }, h("div", { class: "calm-head" }, title(signals), h("span", null, "6 h"), h("span", null, "usually"), h("span", null, "now")), rows, facts);
   let drawn = "";
   const fit = () => {
     if (!list.isConnected) return;

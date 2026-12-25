@@ -59,13 +59,20 @@ export function places(rows, folders, signal, { chosen, onpoint, allHref }) {
           h("span", { class: "place-value" }, said && h("em", null, said), !(state === "silent" && row.isWrong) && h("span", null, bare(row.value, signal))),
         );
       }),
-      ...(rest.length ? [h("a", { class: "place is-rest", href: allHref }, h("span", { class: "place-name" }, `${count(rest.length)} more`), track(crowd(rest, x, tall, low, high)), h("span", { class: "place-value" }, rest.every(({ value, usual }) => !beyond(value, usual)) ? "as usual" : ""))] : []),
+      ...(rest.length ? [h("a", { class: "place is-rest", href: allHref }, h("span", { class: "place-name" }, `${count(rest.length)} more`), track(crowd(rest, x, tall, low, high)), h("span", { class: "place-value" }, standingOf(rest)))] : []),
       h("div", { class: "place is-scale", "aria-hidden": "true" }, h("span"), svg("svg", { class: "track", width: "100%", height: 20 }, marks.map((mark) => svg("text", { x: x(mark / scaled(1, signal)), y: 14, "text-anchor": "middle" }, bare(mark / scaled(1, signal), signal, digits)))), h("span")),
     );
   };
   new ResizeObserver(fit).observe(list);
   return box;
 }
+
+/** What can be said of all the places that are not named. */
+const standingOf = (rows) => {
+  const wrong = rows.filter((row) => row.isWrong).length;
+  if (wrong) return h("em", null, `${count(wrong)} irregular`);
+  return rows.every(({ value, usual }) => value !== null && usual && !beyond(value, usual)) ? "as usual" : "";
+};
 
 function point({ value, usual, isWrong }, state, x, tall) {
   const middle = tall / 2;

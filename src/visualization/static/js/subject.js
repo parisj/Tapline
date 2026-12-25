@@ -10,6 +10,9 @@ import { bare, compared, hrefOfCause, namesOf, said, unitOf, whereOf } from "./s
 /** The large number. The unit beside it is smaller. */
 export const figure = (number, unit) => [number, unit && h("small", null, unit)];
 
+/** What the keyboard reads: { key, plot, step }. The page is drawn again every half minute, and must not lose it. */
+let reading = null;
+
 /**
  * title, where: what it is about. number, unit, statement: how much. facts: [[name, text], ...]. chart: { draw, look }
  * read(moment): the number at a moment in the chart: { number, unit, statement }. Nothing floats over the chart.
@@ -32,24 +35,38 @@ export function subject({ title, href, where, number, unit, statement, brief, fa
     words.replaceChildren(now.statement);
   };
   const plots = charts.map(({ draw, look: size }) => plot(draw, { look: size }));
-  readWithPointer(article, plots, charts.map(({ read }) => show(read)));
   article.append(
     h(isPage ? "h1" : "h2", isPage && { tabindex: "-1" }, href ? h("a", { href, "data-item": true }, title) : title, where && [" ", h("span", { class: "quiet" }, where)]),
     h("div", { class: "subject-read" }, value, words, facts.length > 0 && h("dl", { class: "subject-facts" }, facts.map(([name, text]) => h("div", null, h("dt", null, name), h("dd", null, text))))),
     ...[before].filter(Boolean),
     ...plots,
   );
-  // The keyboard reads the first chart, one step at a time.
+  const key = article.querySelector("h1, h2").textContent;
+  plots.forEach((host, i) => {
+    if (isPage) for (const [name, text] of [["tabindex", "0"], ["role", "group"], ["aria-label", `Chart ${i + 1} of ${title}, read it with the arrow keys`]]) host.setAttribute(name, text);
+    host.ondraw = () => reading?.key === key && reading.plot === i && readAt(host, Math.min(reading.step, host.reading?.last ?? 0), show(charts[i].read));
+  });
+  readWithPointer(article, plots, charts.map(({ read }) => show(read)));
+  // On the control center the title has the focus, and the arrows read its first chart.
   article.addEventListener("keydown", (event) => {
     const by = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
-    const [host] = plots;
-    if (!by || !host?.reading) return;
+    const i = Math.max(0, plots.indexOf(event.target));
+    const host = plots[i];
+    if (!by || event.metaKey || event.ctrlKey || event.altKey || !host?.reading) return;
     event.preventDefault();
     const step = Math.max(0, Math.min(host.reading.last, (host.step ?? host.reading.last + 1) + by * (event.shiftKey ? 10 : 1)));
-    readAt(host, step, show(charts[0].read));
+    reading = { key, plot: i, step };
+    article.querySelector(".subject-read").setAttribute("aria-live", "polite");
+    readAt(host, step, show(charts[i].read));
   });
+  const leave = () => {
+    if (!article.isConnected || !reading) return; // The page was drawn again, and the focus comes back.
+    const { plot: i } = reading;
+    reading = null;
+    if (plots[i]?.reading) readAt(plots[i], null, show(charts[i].read));
+  };
+  article.addEventListener("focusout", () => queueMicrotask(leave));
   article.plots = plots;
-  article.addEventListener("focusout", () => plots[0]?.reading && readAt(plots[0], null, show(charts[0].read)));
   return article;
 }
 
@@ -68,9 +85,9 @@ export function causeSubject(cause, { signals, folders, times }, { look, preview
   const isFailing = cause.kind === "failing" && cause.failures;
   const options = { signal, times, cause: cause.kind === "unreachable" ? "silent" : cause.kind, begin: cause.since, others: cause.others, isLarge: look.includes("hero") };
   return subject({
-    title: namesOf(cause, signals, folders),
+    title: namesOf(cause, folders),
     where: whereOf(cause, folders),
-    href: hrefOfCause(cause),
+    href: hrefOfCause(cause, signals),
     number,
     unit,
     statement,

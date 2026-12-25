@@ -7,7 +7,7 @@ import { h } from "../dom.js";
 import { clock, count, number, plural } from "../format.js";
 import { MISSING, UNREAD, empty, link, loading, notice } from "../parts.js";
 import { address } from "../router.js";
-import { hrefOfCause, inOrder, namesOf, said, to, whereOf } from "../signals.js";
+import { beyond, hrefOf, hrefOfCause, inOrder, latest, namesOf, said, to, whereOf, wrongFirst } from "../signals.js";
 import { causeSubject } from "../subject.js";
 
 const LARGE = 3; // causes that are said completely
@@ -41,6 +41,7 @@ export function render({ signals: answer, status, previews }) {
   const known = { signals, folders, times };
   const calm = signals.filter(({ wrong }) => !wrong);
   const [first, ...others] = causes.slice(0, LARGE).map((cause, i) => causeSubject(cause, known, { look: i ? "is-half" : "is-hero", preview: previews?.[cause.file?.task_id] }));
+  const isOutside = (signal) => beyond(latest(signal.values), signal.usual) !== 0;
   return [
     heading(),
     ...machine(services, busy),
@@ -50,7 +51,7 @@ export function render({ signals: answer, status, previews }) {
           "div",
           { class: `center ${causes.length ? "" : "is-still"}` },
           causes.length > 0 && h("section", { class: `irregular ${others.length ? "" : "is-alone"}`, "aria-label": "Irregular" }, first, others.length > 0 && h("div", { class: "pair" }, others), causes.length > LARGE && further(causes.slice(LARGE), known)),
-          calmList(calm, times, (signal) => hrefOf(signal, folders, isTwice(signal, signals)), figures(all, pace, busy)),
+          calmList(wrongFirst(calm, isOutside), times, (signal) => hrefOf(signal, signals), figures(all, pace, busy)),
         )
       : complete
         ? empty("Nothing was measured yet. Put a file into one of the watched folders.")
@@ -67,9 +68,9 @@ function further(causes, { signals, folders, times }) {
     { class: "further" },
     shown.map((cause) => {
       const { number: value, unit } = said(cause, times.at(-1));
-      return h("a", { href: hrefOfCause(cause), "data-item": true }, h("b", null, namesOf(cause, signals, folders)), " ", h("i", null, [value, unit].filter(Boolean).join(" ")), h("span", null, `${cause.since ? `Since ${clock(cause.since)}, ` : ""}${whereOf(cause, folders)}`));
+      return h("a", { href: hrefOfCause(cause, signals), "data-item": true }, h("b", null, namesOf(cause, folders)), " ", h("i", null, [value, unit].filter(Boolean).join(" ")), h("span", null, `${cause.since ? `Since ${clock(cause.since)}, ` : ""}${whereOf(cause, folders)}`));
     }),
-    rest.length > 0 && h("a", { href: to({}), "data-item": true }, h("b", null, `${count(rest.length)} more`), h("span", null, rest.map((cause) => namesOf(cause, signals, folders)).join(", "))),
+    rest.length > 0 && h("a", { href: to({}), "data-item": true }, h("b", null, `${count(rest.length)} more`), h("span", null, rest.map((cause) => namesOf(cause, folders)).join(", "))),
   );
 }
 
@@ -86,13 +87,6 @@ function figures(folders, pace, { is_stuck: isStuck, waiting, behind_minutes: be
     ["Places as usual", null, isKnown ? `${count(well)} of ${count(folders.length)}` : null],
     ...(isStuck || behind ? [["Waiting files", null, count(waiting)]] : []),
   ]);
-}
-
-/** Whether the same metric is also measured by another version of its processor. */
-export const isTwice = (signal, signals) => signals.some((other) => other !== signal && other.metric === signal.metric && other.processor === signal.processor);
-
-export function hrefOf({ metric, processor, version }, _folders, twice) {
-  return to({ metric, processor, version: twice ? version : null });
 }
 
 /** What is about the machine and not about a signal stands above everything. */

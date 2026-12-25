@@ -8,9 +8,8 @@ import { UNKNOWN, count, words } from "../format.js";
 import { UNREAD, empty, heading, loading, notice, tabs, when } from "../parts.js";
 import { ALL, MINUTES, RANGES, rangeChoice } from "../range.js";
 import { address } from "../router.js";
-import { compared, fits, inOrder, isWrong, latest, placeOf, said, to, whereOf, wrongFirst } from "../signals.js";
+import { concerns, fits, hrefOf, inOrder, isPlaceOf, isTwice, isWrong, latest, placeOf, said, to, whereOf, wrongFirst } from "../signals.js";
 import { signalPage } from "../signalpage.js";
-import { hrefOf, isTwice } from "./control.js";
 import { valuesOf } from "./values.js";
 
 const MOST_ROWS = 200;
@@ -24,16 +23,16 @@ export const title = ({ metric, group, folder }) => (folder ? words(folder) : me
 
 /** Which signal the address means: a folder alone stands for the metric that stands for it. */
 function meant({ data }, { metric, processor, version, folder }) {
-  const owner = processor ?? data?.folders.find(({ key }) => key === folder)?.processor;
-  const all = (data?.signals ?? []).filter((one) => (!owner || one.processor === owner) && (!version || one.version === version));
-  return all.find((one) => one.metric === metric) ?? (metric ? undefined : (all.find((one) => one.is_leading) ?? all[0]));
+  const place = data?.folders.find(({ key }) => key === folder);
+  const [owner, made] = [processor ?? place?.processor, version ?? place?.version];
+  const all = (data?.signals ?? []).filter((one) => !owner || one.processor === owner);
+  const own = all.filter((one) => one.version === made);
+  const from = own.length ? own : all;
+  return from.find((one) => one.metric === metric) ?? (metric ? undefined : (from.find((one) => one.is_leading) ?? from[0]));
 }
 
 /** What is wrong with a signal, or with one of its places. */
-function causeOf({ attention }, signal, rows, folder) {
-  const own = new Set(rows.map((row) => row.folder));
-  return inOrder(attention).find((cause) => (cause.kind !== "drifting" || cause.metric === signal.metric) && cause.folders.some((key) => (folder ? key === folder : own.has(key))));
-}
+const causeOf = ({ attention }, signal, folder) => signal && inOrder(attention).find((cause) => concerns(cause, signal) && (!folder || cause.folders.includes(folder)));
 
 export function load(params) {
   const { range, metric, processor, version, group, folder, tab, list } = params;
@@ -59,13 +58,17 @@ export function load(params) {
 async function evidenceOf(answer, params) {
   if (!answer.ok) return null;
   const signal = meant(answer, params);
-  const cause = causeOf(answer.data, signal, answer.data.folders.filter(({ processor }) => processor === signal?.processor).map(({ key }) => ({ folder: key })), params.folder);
+  const cause = causeOf(answer.data, signal, params.folder);
   const isFailing = cause?.kind === "failing";
-  const folder = params.folder ?? (cause && !isFailing ? cause.folders[0] : null);
-  const newest = await get("files", { folder, processor: folder ? null : signal?.processor, state: isFailing ? "failed" : null, limit: 20 });
-  const file = newest.data?.files.find(({ state }) => ["done", "failed"].includes(state));
-  return { file: file ?? null, preview: file ? (await previewOf(file)).data : null };
+  const own = new Set(cause && signal ? answer.data.folders.filter((one) => cause.folders.includes(one.key) && isPlaceOf(signal, one)).map(({ key }) => key) : []);
+  if (isFailing && cause.file && own.has(cause.file.folder) && (!params.folder || cause.file.folder === params.folder)) return shownOf(cause.file);
+  const folder = params.folder ?? [...own][0];
+  const found = await get("files", { folder, processor: folder ? null : signal?.processor, state: isFailing ? "failed" : null, limit: 20 });
+  if (!found.ok) return { file: null, preview: null, problem: failure(found, "The files are") };
+  return shownOf(found.data.files.find(({ state }) => ["done", "failed"].includes(state)));
 }
+
+const shownOf = async (file) => ({ file: file ?? null, preview: file ? (await previewOf(file)).data : null });
 
 export function render(parts, params) {
   const { signals: answer } = parts;
@@ -106,11 +109,11 @@ function everything({ signals, attention, times, complete }, params, folders) {
   if (!shown.length && !found.length) return [head, empty("Nothing has this name.")];
   const row = (signal) => {
     const twice = isTwice(signal, signals);
-    const causes = inOrder(attention).filter((cause) => (cause.kind !== "drifting" || cause.metric === signal.metric) && folders.get(cause.folders[0])?.processor === signal.processor);
+    const causes = inOrder(attention).filter((cause) => concerns(cause, signal));
     const drift = causes.find(({ kind }) => kind === "drifting");
     const other = !drift && signal.wrong > 0 && causes[0];
     const own = drift ? { ...signal, values: drift.values, usual: drift.usual, value: drift.value, since: drift.since } : { ...signal, since: null };
-    return h("li", null, signalRow(own, times, { href: hrefOf(signal, folders, twice), name: twice ? `${words(signal.metric)} ${signal.version}` : words(signal.metric), more: (drift ?? other) && whereOf(drift ?? other, folders), trouble: other && troubleOf(other, times.at(-1)) }));
+    return h("li", null, signalRow(own, times, { href: hrefOf(signal, signals), name: twice ? `${words(signal.metric)} ${signal.version}` : words(signal.metric), more: (drift ?? other) && whereOf(drift ?? other, folders, signal), trouble: other && troubleOf(other, times.at(-1)) }));
   };
   return [
     head,
@@ -121,6 +124,8 @@ function everything({ signals, attention, times, complete }, params, folders) {
 
 function troubleOf(cause, now) {
   const { number, unit } = said(cause, now);
+  // How many of the files fail is known for all processors together. This is only one of them.
+  if (cause.kind === "failing" && new Set(cause.signals.map(({ processor }) => processor)).size > 1) return "files fail";
   return { failing: `${number} ${unit} fail`, silent: `no file for ${number} ${unit}` }[cause.kind] ?? "no connection";
 }
 
@@ -174,11 +179,14 @@ function oneSignal(parts, params, folders) {
   if (!parts.values) return [head(ranges(params)), loading()];
   if (!parts.values.ok) return [head(ranges(params)), notice(failure(parts.values, "The values are"))];
   const { times, complete } = parts.values.data;
-  const cause = signal && causeOf(data, signal, parts.values.data.rows.filter((row) => row.version === signal.version), params.folder);
-  const rows = parts.values.data.rows.filter((row) => folders.has(row.folder) && row.version === signal?.version).map((row) => ({ ...row, value: latest(row.values) ?? row.value, isWrong: isTrouble(folders.get(row.folder), row.metric) }));
+  const cause = causeOf(data, signal, params.folder);
+  const rows = parts.values.data.rows.filter((row) => folders.has(row.folder) && row.version === signal?.version).map((row) => ({ ...row, value: latest(row.values), isWrong: isTrouble(folders.get(row.folder), row.metric) }));
+  // What the cause does to this signal in its own places, or in the one the page is about.
+  const affected = (params.folder ? parts.beside?.data?.affected : parts.values.data.affected) ?? [];
+  const own = cause && affected.find((one) => one.metric === signal.metric && one.version === signal.version && one.kind === cause.kind && one.folders.some((key) => cause.folders.includes(key)));
   if (!signal || !rows.length) return [head(ranges(params)), folder && h("p", { class: "origin muted" }, h("span", { class: "mono" }, folder.path)), unmeasured(complete)];
   if (params.list) return [head([filter(params), ranges(params)]), placeRows(rows, times, folders, params, false)];
 
   const tools = [ranges(params), h("a", { class: "quiet-link", href: address("signals", { metric: signal.metric, processor: signal.processor, version: params.version, tab: "values" }) }, "Values")];
-  return [signalPage({ signal, rows, folders, times, cause, params, back, tools, signals: data.signals, evidence: parts.evidence, beside: parts.beside?.data?.rows })];
+  return [signalPage({ signal, rows, folders, times, cause: cause && { ...cause, ...own }, params, back, tools, signals: data.signals, evidence: parts.evidence, beside: parts.beside?.data?.rows })];
 }
