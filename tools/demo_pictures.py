@@ -86,7 +86,7 @@ def _plates(rng: np.random.Generator, _: int) -> tuple[Ground, int]:
 
 
 def _label(rng: np.random.Generator, _: int) -> tuple[Ground, int]:
-    ground = _bench(rng, (52, 70, 92), 2.5)
+    ground = _bench(rng, (84, 74, 66), 2.5)
     mask = np.zeros(_SIZE, np.uint8)
     cv2.rectangle(mask, (150, 90), (570, 390), 255, -1)
     _lay(ground, mask, (186, 190, 190), 6)
