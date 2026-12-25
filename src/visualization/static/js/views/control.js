@@ -51,7 +51,7 @@ export function render({ signals: answer, status, previews }) {
           "div",
           { class: `center ${causes.length ? "" : "is-still"}` },
           causes.length > 0 && h("section", { class: `irregular ${others.length ? "" : "is-alone"}`, "aria-label": "Irregular" }, first, others.length > 0 && h("div", { class: "pair" }, others), causes.length > LARGE && further(causes.slice(LARGE), known)),
-          calmList(wrongFirst(calm, isOutside), times, (signal) => hrefOf(signal, signals), figures(all, pace, busy)),
+          calmList(wrongFirst(calm, isOutside), times, (signal) => hrefOf(signal, signals), figures(all, pace, busy), !signals.length && !complete && notice(UNREAD)),
         )
       : complete
         ? empty("Nothing was measured yet. Put a file into one of the watched folders.")

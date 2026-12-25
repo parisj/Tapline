@@ -525,3 +525,15 @@ def test_nothing_sticks_out(center, width: int) -> None:
     page = center(FAILING, SILENT, STRANGE, width=width)
 
     assert page.evaluate("document.documentElement.scrollWidth") <= width
+
+
+def test_unknown_measurements_are_said_beside_a_cause(open_page) -> None:
+    def forget(body: dict) -> None:
+        cause = {**STRANGE, "since": time.time() - 1800, "folders": [body["folders"][0]["key"]], "signals": []}
+        body.update(complete=False, signals=[], attention=[cause])
+
+    page = open_page("#/control", prepare=lambda page: answer_with(page, "**/api/signals?*", forget))
+
+    expect(page.locator(".subject")).to_have_count(1)
+    expect(page.locator(".calm").get_by_role("status")).to_have_text(re.compile("^What was measured is unknown"))
+    expect(page.get_by_role("heading", name="Signals 0")).to_have_count(0)
