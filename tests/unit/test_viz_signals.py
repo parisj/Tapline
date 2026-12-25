@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
@@ -12,7 +13,8 @@ from src.setup.review import Folder
 from src.visualization.discovery import MetricInfo
 from src.visualization.services.pipeline_stats import FolderCourses, Load, PipelineStats
 from src.visualization.services.prometheus_service import PrometheusQueryResult
-from src.visualization.services.signals import SignalService, place_of
+from src.visualization.services.signal_state import place_of
+from src.visualization.services.signals import SignalService
 from tests.unit.test_viz_pipeline_stats import UP, FakePrometheus
 
 NOW = 1_000_020.0
@@ -75,6 +77,7 @@ def service(
     files: tuple = (),
     newest: dict | None = None,
     folders: list[Folder] | None = None,
+    at: float = NOW,
 ) -> SignalService:
     stats = MagicMock()
     stats.by_folder.return_value = found
@@ -95,7 +98,7 @@ def service(
         lambda: clients or {},
         lambda: discovery,
         lambda: history,
-        clock=lambda: NOW,
+        clock=lambda: at,
     )
 
 
@@ -300,15 +303,6 @@ def test_a_silent_folder_shows_the_last_file_that_came() -> None:
     assert [folder["last"] for folder in answer["folders"]] == ["2026-01-01", None, None]
 
 
-def test_while_all_is_well_the_newest_files_are_shown_with_their_values() -> None:
-    newest = {"a": {"folder": "a", "at": "2026-01-01"}, "b": {"folder": "b", "at": "2026-01-02"}}
-
-    answer = service(WELL, metrics={"width": measured()}, newest=newest).describe(3600)
-
-    (one,) = answer["newest"]  # one for each processor
-    assert (one["folder"], one["metric"], one["value"]) == ("b", "width", pytest.approx(10))
-
-
 def test_the_folders_are_still_seen_when_the_history_is_away() -> None:
     asked = service(courses({"a": [1] * 60}, {"a": [0] * 55 + [1] * 5}))
     history = MagicMock()
@@ -389,3 +383,95 @@ def test_one_question_without_an_answer_makes_all_of_it_unknown(missing: str) ->
 
 def test_the_load_is_unknown_without_an_answer() -> None:
     assert PipelineStats(FakePrometheus(reachable=False)).load() == Load(None, None, None)
+
+
+class TestCauses:
+    """What is said about a cause is true for whoever looks, whenever they look."""
+
+    def test_it_began_at_the_same_time_for_everybody_who_looks_later(self) -> None:
+        began = END - 57
+        minutes = range(END - 600, END + 30)
+        windows = [
+            window(one, {key: 13.0 if key == "b" and one >= began else steady(one) for key in "abc"}) for one in minutes
+        ]
+        found = set()
+        for later in range(0, 30, 3):
+            at = NOW + later * 60
+            asked = service(WELL, metrics={"width": [one for one in windows if int(one[0]) < at // 60]}, at=at)
+            (cause,) = asked.describe(3600)["attention"]
+            found.add((cause["since"], cause["took"]))
+
+        assert found == {(began * 60.0, 300.0)}
+
+    def test_a_value_that_is_back_is_no_problem_any_more(self) -> None:
+        windows = measured({"b": 13.0}) + [window(END + i, {"b": 10.0}) for i in range(5)]
+
+        assert service(WELL, metrics={"width": windows}, at=NOW + 14 * 60).describe(3600)["attention"] == []
+
+    @pytest.mark.parametrize(("seconds", "is_known"), [(70, True), (4000, False)])
+    def test_silence_begins_with_the_last_file(self, seconds: int, is_known: bool) -> None:
+        silent = courses({"a": [1] * 40 + [0] * 20})
+        counted = service(silent).describe(3600)["attention"][0]["since"]
+        last = datetime.fromtimestamp(counted - seconds, UTC).isoformat()
+
+        answer = service(silent, newest={"a": {"folder": "a", "name": "1.jpg", "at": last}}).describe(3600)
+
+        (cause,) = answer["attention"]
+        assert cause["since"] == (counted - seconds if is_known else counted)  # An incomplete history knows less.
+        assert answer["folders"][0]["since"] == cause["since"]
+
+    def test_a_cause_names_every_signal_it_concerns(self) -> None:
+        silent = courses({"a": [1] * 40 + [0] * 20, "b": [1] * 60, "c": [1] * 60})
+        windows = {name: measured() for name in ("depth", "width")}
+        (cause,) = service(silent, metrics=windows).describe(3600)["attention"]
+
+        assert [one["metric"] for one in cause["signals"]] == ["depth", "width"]
+        (cause,) = service(WELL, metrics={**windows, "width": measured({"b": 13.0})}).describe(3600)["attention"]
+        assert [one["metric"] for one in cause["signals"]] == ["width"]  # A strange value is only strange itself.
+
+    def test_every_metric_has_its_own_course_where_nothing_came(self) -> None:
+        silent = courses({"a": [1] * 40 + [0] * 20, "b": [1] * 60, "c": [1] * 60})
+        width = [window(one, {"b": 90.0, **({"a": 10.0} if one < END - 40 else {})}) for one in range(END - 600, END)]
+
+        answer = service(silent, metrics={"depth": measured(), "width": width}).values(21600, metric="width")
+
+        (one,) = answer["affected"]
+        assert (one["kind"], one["folders"], one["metric"]) == ("silent", ["a"], "width")
+        assert {value for value in one["values"] if value is not None} == {10.0}
+        assert one["values"][-1] is None
+
+    def test_one_place_has_figures_of_its_own(self) -> None:
+        failing = courses(
+            {"a": [1] * 60, "b": [1] * 60, "c": [1] * 60}, {"a": [0] * 50 + [1] * 10, "b": [0] * 50 + [2] * 10}
+        )
+        asked = service(failing, metrics={"width": measured()})
+
+        (together,) = asked.values(3600, metric="width")["affected"]
+        (alone,) = asked.values(3600, folder="a")["affected"]
+
+        assert (together["folders"], together["failed"], together["files"]) == (["a", "b"], 30, 50)
+        assert (alone["folders"], alone["failed"], alone["files"]) == (["a"], 10, 20)
+        assert sum(alone["failures"]["counts"]) == 10
+        (cause,) = asked.describe(3600)["attention"]
+        assert (cause["failed"], cause["files"]) == (30, 50)  # the same, counted in another way
+
+    def test_a_cause_concerns_only_the_version_it_was_found_in(self) -> None:
+        both = [Folder("a", "input/a", "edges", "1.0.0"), Folder("b", "input/b", "edges", "2.0.0")]
+        infos = [metric("width", version=version) for version in ("1.0.0", "2.0.0")]
+        asked = service(WELL, metrics={"width": measured({"a": 13.0})}, infos=infos, folders=both)
+
+        answer = asked.describe(3600)
+
+        assert [one["version"] for one in answer["attention"][0]["signals"]] == ["1.0.0"]
+        assert [one["version"] for one in answer["folders"]] == ["1.0.0", "2.0.0"]
+        assert [one["version"] for one in asked.values(3600, metric="width")["affected"]] == ["1.0.0"]
+
+    def test_a_place_that_did_nothing_is_not_said_to_be_well(self) -> None:
+        folders = [
+            Folder(key, f"input/{group}/{key}", "edges", "1.0.0") for key, group in (("a", "x"), ("b", "y"), ("c", "y"))
+        ]
+        failing = courses({"a": [1] * 60, "b": [1] * 60, "c": [0] * 60}, {"a": [0] * 50 + [1] * 10})
+
+        (cause,) = service(failing, folders=folders).describe(3600)["attention"]
+
+        assert cause["elsewhere"] == {"group": "y", "wrong": 0, "of": 1}

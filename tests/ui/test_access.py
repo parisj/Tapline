@@ -456,7 +456,6 @@ def test_a_stranger_is_led_to_the_sign_in_and_back_to_where_they_were(open_close
     expect(page.locator(".entry")).to_have_count(0)
     assert page.url.split("#")[1].startswith(address[1:])
     expect(page.locator("#health")).to_have_attribute("data-state", "up")
-    expect(page.locator("#tree a")).to_have_count(6)
     expect(page.get_by_text("unknown:")).to_have_count(0)
 
 
@@ -510,7 +509,6 @@ def test_a_session_that_ended_leads_to_the_sign_in(open_closed) -> None:
     sign_in(page, "viewer")
     expect(page.locator("h1")).to_have_text("Files")
     # Everything has arrived. Otherwise what is still asked for would lead to the sign-in before the click.
-    expect(page.locator("#tree a")).to_have_count(6)
     expect(page.locator("#health")).to_have_attribute("data-state", "up")
     expect(page.locator("#inspector img")).to_be_visible()
     page.context.clear_cookies()

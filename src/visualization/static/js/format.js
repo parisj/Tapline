@@ -26,7 +26,7 @@ export const number = orUnknown((value) => {
   const size = Math.abs(value);
   if (size !== 0 && (size < 0.001 || size >= 1e9)) return value.toExponential(2);
   if (size >= 1000) return Math.round(value).toLocaleString("en-US");
-  return String(Number(value.toPrecision(3)));
+  return String(Number(value.toPrecision(3))).replace("-", "\u2212");
 });
 
 /** Labels for an axis: as many digits as it takes to tell the ticks apart. */
@@ -34,7 +34,7 @@ export function axis(ticks) {
   const digits = Math.min(10, Math.max(0, -Math.floor(Math.log10(Math.abs(ticks[1] - ticks[0]) || 1) + 1e-9)));
   const size = Math.max(...ticks.map(Math.abs));
   if (size >= 1e9 || digits > 6) return (value) => value.toExponential(2);
-  return (value) => value.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  return (value) => value.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits }).replace("-", "\u2212");
 }
 
 export const bytes = orUnknown((size) => {

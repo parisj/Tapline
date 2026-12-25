@@ -2,7 +2,6 @@
 
 import { failure, get, whenRefused } from "./api.js";
 import { h } from "./dom.js";
-import { count, plural, words } from "./format.js";
 import { createInspector } from "./inspector.js";
 import { listenToKeys } from "./keys.js";
 import { refreshTimes } from "./parts.js";
@@ -12,7 +11,6 @@ import { createSearch } from "./search.js";
 import { CHANGED, ROLES, includes, session } from "./session.js";
 import * as account from "./views/account.js";
 import * as control from "./views/control.js";
-import { hrefOf, isTwice } from "./views/control.js";
 import * as files from "./views/files.js";
 import * as log from "./views/log.js";
 import * as pipeline from "./views/pipeline.js";
@@ -34,18 +32,18 @@ import * as users from "./views/users.js";
 const VIEWS = { control, signals, files, processors, pipeline, log, users, security, system, account };
 const REFRESH_MS = 30_000;
 const PATIENCE_MS = 200;
+const GROWING_MS = 500; // Nothing can grow into a page that is still loading.
 const CHOOSING_MS = 60_000;
 const SCROLLED = ".scroll, pre";
 
 const main = document.getElementById("main");
 const health = document.getElementById("health");
-const tree = document.getElementById("tree");
 const accountLink = document.getElementById("account");
 const inspector = createInspector(document.getElementById("inspector"), { close: () => openFile(null), step });
-const search = createSearch(() => [...document.querySelectorAll(".pages a:not([hidden])")].filter((link) => !tree.contains(link)).map((link) => ({ name: link.dataset.name ?? link.textContent.trim(), href: link.getAttribute("href") })));
+const search = createSearch(() => [...document.querySelectorAll(".pages a:not([hidden])")].map((link) => ({ name: link.dataset.name ?? link.textContent.trim(), href: link.getAttribute("href") })));
 let visit = { page: null, params: {}, place: null };
 let choosingSince = null;
-let measured = null;
+let isGrowing = false; // What was clicked becomes the head of the page that opens.
 /** The server shows nothing before the reader has signed in, or has chosen a password of their own. */
 let mustSignIn = false;
 
@@ -70,7 +68,8 @@ function open() {
     }
     return;
   }
-  visit = { hash: location.hash, page, params, place, parts: {}, drawn: null, isNewPage: visit.page !== null && visit.page !== page };
+  visit = { hash: location.hash, page, params, place, parts: {}, drawn: null, isNewPage: visit.page !== null && visit.page !== page, isInside: visit.page !== null, grows: isGrowing };
+  isGrowing = false;
   markPlace();
   document.title = `${VIEWS[page].title(params)} · Tapline`;
   load(visit);
@@ -100,29 +99,20 @@ function step(by) {
 /** The pages below "Settings". They stand in the navigation while one of them is open. */
 const SETTINGS = ["pipeline", "log", "users", "security", "system", "account"];
 
-/** Marks the page in the navigation, and the signal when the page is about one. */
+/** Marks the page in the navigation. */
 function markPlace() {
-  const { page, params } = visit;
+  const { page } = visit;
   document.body.dataset.area = SETTINGS.includes(page) ? "settings" : page;
-  const mark = (item, isHere) => (isHere ? item.setAttribute("aria-current", "page") : item.removeAttribute("aria-current"));
   for (const item of document.querySelectorAll(".pages a, .dock a")) {
-    if (tree.contains(item)) continue;
-    const named = parse(item.hash).page;
-    mark(item, item.classList.contains("area") ? SETTINGS.includes(page) : named === page && !(page === "signals" && currentOf(params)));
+    const isHere = item.classList.contains("area") ? SETTINGS.includes(page) : parse(item.hash).page === page;
+    if (isHere) item.setAttribute("aria-current", "page");
+    else item.removeAttribute("aria-current");
   }
-  drawTree();
-}
-
-/** The signal a page is about: { metric, processor }, also when only the folder is named. */
-function currentOf({ metric, processor, version, folder, group }) {
-  if (!measured || group && !metric) return null;
-  const owner = processor ?? measured.folders.find(({ key }) => key === folder)?.processor;
-  return measured.signals.find((one) => (metric ? one.metric === metric && (!owner || one.processor === owner) && (!version || one.version === version) : one.processor === owner && one.is_leading)) ?? null;
 }
 
 function load(target) {
   const parts = Object.entries(VIEWS[target.page].load(target.params));
-  const patience = target.drawn === null && setTimeout(() => draw(target), PATIENCE_MS);
+  const patience = target.drawn === null && setTimeout(() => draw(target), target.grows ? GROWING_MS : PATIENCE_MS);
   let waiting = parts.length;
   for (const [name, promise] of parts) {
     promise.then((value) => {
@@ -150,7 +140,8 @@ function draw(target) {
     Object.assign(target, { hash: location.hash, params: { ...target.params, file: newest } });
     inspector.show(newest);
   }
-  redraw(target, isFirst);
+  if (isFirst && target.grows) document.startViewTransition(() => redraw(target, isFirst));
+  else redraw(target, isFirst);
 }
 
 function redraw(target, isFirst = false) {
@@ -272,7 +263,6 @@ async function askWho(turn) {
 function showSurroundings() {
   if (mustSignIn) return;
   showHealth();
-  loadTree();
 }
 
 function summarize(services) {
@@ -294,34 +284,6 @@ function refresh() {
   inspector.refresh();
 }
 
-const MOST_IN_TREE = 8; // more are only shown while something is wrong with them
-
-/** The signals in the navigation, with the number of folders in which something is wrong. */
-async function loadTree() {
-  const { ok, data } = await get("signals", { range: "6h" });
-  if (!ok) return;
-  measured = data;
-  const wrong = new Set(data.attention.flatMap(({ folders }) => folders)).size;
-  const total = document.getElementById("wrong");
-  total.textContent = wrong ? count(wrong) : "";
-  total.title = wrong ? `${plural(wrong, "folder")} with a problem` : "";
-  if (visit.page) markPlace();
-}
-
-function drawTree() {
-  if (!measured) return;
-  const { signals: all } = measured;
-  const here = visit.page === "signals" ? currentOf(visit.params) : null;
-  const folders = new Map(measured.folders.map((folder) => [folder.key, folder]));
-  const shown = all.length <= MOST_IN_TREE ? all : all.filter((one) => one.wrong || one === here);
-  const text = JSON.stringify(shown.map((one) => [one.metric, one.processor, one.wrong, one === here]));
-  if (tree.dataset.shown === text) return;
-  tree.dataset.shown = text;
-  tree.replaceChildren(
-    ...shown.map((one) => h("a", { href: hrefOf(one, folders, isTwice(one, all)), title: words(one.processor), "aria-current": one === here && "page" }, h("span", null, words(one.metric)), h("span", { class: "wrong", title: one.wrong ? `${plural(one.wrong, "folder")} with a problem` : null }, one.wrong ? count(one.wrong) : ""))),
-  );
-}
-
 const startChoosing = ({ target }) => target.matches("select") && (choosingSince = Date.now());
 const stopChoosing = () => (choosingSince = null);
 main.addEventListener("pointerdown", startChoosing);
@@ -338,10 +300,30 @@ for (const id of ["search", "find"]) document.getElementById(id).addEventListene
 
 listenToKeys({
   search,
-  step: (by) => (visit.params.file || visit.page === "files") && (step(by), true),
+  step: (by) => (visit.params.file || visit.page === "files" ? (step(by), true) : walk(by)),
   leave: () => {
     if (visit.params.file) openFile(null);
+    else if (main.querySelector(".parent") && visit.isInside) history.back();
+    else main.querySelector(".parent a:last-child")?.click();
   },
+});
+
+/** From entry to entry of a page. A page that scrolls keeps the keys until one of its entries has the focus. */
+function walk(by) {
+  const items = [...main.querySelectorAll("[data-item]")];
+  const at = items.indexOf(document.activeElement);
+  if (!items.length || (at === -1 && document.documentElement.scrollHeight > innerHeight)) return false;
+  items[Math.max(0, Math.min(items.length - 1, at + by))].focus();
+  return true;
+}
+
+/** A thing that is clicked grows into its page. The keyboard, and whoever wants less motion, gets there at once. */
+main.addEventListener("click", (event) => {
+  const chosen = event.target.closest?.(".subject:not(.is-page)");
+  const isPlain = event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+  if (!chosen || !event.detail || !isPlain || !document.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  chosen.classList.add("is-opening");
+  isGrowing = true;
 });
 
 /** A click from file to file replaces the address too, so that "back" leads to the page and not through all of them. */
