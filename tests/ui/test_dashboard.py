@@ -538,8 +538,8 @@ def test_filter_is_part_of_the_address(open_page) -> None:
     page.locator("#processor").select_option("edge_detection")
 
     page.wait_for_url("**/#/files?processor=edge_detection*")
-    expect(page.locator(".files li").filter(has_text="blob_detection")).to_have_count(0)
-    expect(page.locator(".files li").first).to_contain_text("edge_detection")
+    expect(page.locator(".files li").filter(has_text="washer_")).to_have_count(0)
+    expect(page.locator(".files li").first).to_contain_text("seam_")
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])

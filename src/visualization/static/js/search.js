@@ -42,8 +42,8 @@ export function known(pages, { metrics = [], folders = [], processors = [] }) {
     ["Processors", processors.filter(({ folders: own }) => own.length).map(({ name }) => ({ name, href: address("processors", { processor: name }) }))],
     [
       "Settings",
-      folders.flatMap(({ processor, path, settings }) =>
-        settings.map(({ name, meaning }) => ({ name, more: `${meaning ?? ""} ${processor}`, note: path, href: address("processors", { processor, tab: "settings" }) })),
+      folders.flatMap(({ processor, settings }) =>
+        settings.map(({ name, meaning }) => ({ name, more: `${meaning ?? ""} ${processor}`, note: processor, href: address("processors", { processor, tab: "settings" }) })),
       ),
     ],
     [

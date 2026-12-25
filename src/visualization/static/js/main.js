@@ -93,7 +93,7 @@ function step(by) {
 function markPlace() {
   const mark = (item, isHere) => (isHere ? item.setAttribute("aria-current", "page") : item.removeAttribute("aria-current"));
   const source = visit.page === "processors" ? visit.params.processor : null;
-  const pages = [...document.querySelectorAll(".pages a")].filter((item) => !sources.contains(item) && !item.classList.contains("add"));
+  const pages = [...document.querySelectorAll(".pages a, .dock a")].filter((item) => !sources.contains(item) && !item.classList.contains("add"));
   for (const item of pages) mark(item, parse(item.hash).page === visit.page && !source);
   for (const item of sources.querySelectorAll("a")) mark(item, parse(item.hash).params.processor === source);
 }
@@ -285,10 +285,12 @@ document.getElementById("skip").addEventListener("click", (event) => {
 /** On a phone the navigation is behind a button. */
 const showMenu = (isOpen) => menu.setAttribute("aria-expanded", String(isOpen));
 menu.addEventListener("click", () => showMenu(menu.getAttribute("aria-expanded") !== "true"));
-document.getElementById("search").addEventListener("click", () => {
-  showMenu(false);
-  search();
-});
+for (const id of ["search", "find"]) {
+  document.getElementById(id).addEventListener("click", () => {
+    showMenu(false);
+    search();
+  });
+}
 
 listenToKeys({
   search,

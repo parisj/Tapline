@@ -58,7 +58,7 @@ export function createInspector(panel, { close, step }) {
         h("h2", null, file ? breakable(nameOf(file)) : answer ? "File" : ""),
         tool("Previous file", "M4 10l4-4 4 4", () => step(-1)),
         tool("Next file", "M4 6l4 4 4-4", () => step(1)),
-        tool("Close", "M4 4l8 8M12 4l-8 8", close),
+        h("button", { class: "tool close", type: "button", "aria-label": "Close", title: "Close", onclick: close }, icon("M4 4l8 8M12 4l-8 8"), icon("M10 3.500L5.500 8l4.500 4.500")),
       ),
       h("div", { class: "inspector-body" }, (file ? about(file, current) : [answer ? notice(reason(answer)) : loading()]).flat(Infinity).filter(Boolean)),
     );
@@ -122,7 +122,22 @@ export function createInspector(panel, { close, step }) {
     image.src = source;
   }
 
+  followSwipes(panel, step);
   return { show, refresh };
+}
+
+const FAR = 60; // px
+
+/** A finger that moves sideways goes to the next file, as in an album. Up and down still scrolls. */
+function followSwipes(panel, step) {
+  let start = null;
+  panel.addEventListener("touchstart", ({ touches }) => (start = touches.length === 1 ? touches[0] : null), { passive: true });
+  panel.addEventListener("touchend", ({ changedTouches: [end] }) => {
+    if (!start) return;
+    const [x, y] = [end.clientX - start.clientX, end.clientY - start.clientY];
+    start = null;
+    if (Math.abs(x) > FAR && Math.abs(x) > 2 * Math.abs(y)) step(x < 0 ? 1 : -1);
+  });
 }
 
 /** What is older than the part of the history that is read may still have its results in the storage. */

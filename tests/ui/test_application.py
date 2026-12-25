@@ -94,8 +94,8 @@ def test_the_settings_open_beside_the_picture(open_page) -> None:
 def test_figures_and_bars_lead_to_the_files_they_count(open_page) -> None:
     page = open_page("#/overview")
     lane = page.locator(".lanes tbody tr").filter(has_text="edge_detection")
-    failed = int(lane.get_by_role("link", name="failed").inner_text().split()[0])
-    lane.get_by_role("link", name="failed").click()
+    failed = int(lane.get_by_role("link", name=re.compile(r"^\d+ failed")).inner_text().split()[0])
+    lane.get_by_role("link", name=re.compile(r"^\d+ failed")).click()
     expect(page.locator(".files li")).to_have_count(failed)
 
     page.go_back()
@@ -205,3 +205,68 @@ def test_what_was_typed_stays_when_another_file_is_opened(open_page) -> None:
 
     expect(page.locator("#inspector")).to_be_hidden()
     expect(field).to_have_value("42")
+
+
+def test_a_phone_shows_every_processor_at_a_glance(open_page) -> None:
+    page = open_page("#/overview", width=390)
+    page.set_viewport_size({"width": 390, "height": 844})
+    dock = page.locator(".dock").bounding_box()
+
+    rows = page.locator(".lanes tbody tr")
+    expect(rows).to_have_count(5)
+    last = rows.last.bounding_box()
+
+    assert last["y"] + last["height"] <= dock["y"]
+
+
+def test_the_main_pages_are_at_the_bottom_of_a_phone(open_page) -> None:
+    page = open_page("#/overview", width=390)
+    dock = page.get_by_role("navigation", name="Main")
+
+    dock.get_by_role("link", name="Files").click()
+    expect(page.locator("h1")).to_have_text("Files")
+    expect(dock.locator("[aria-current]")).to_have_text("Files")
+
+    dock.get_by_role("button", name="Search").click()
+    expect(page.get_by_role("combobox", name="Search")).to_be_focused()
+
+
+def test_the_bars_of_a_phone_lead_to_the_processor(open_page) -> None:
+    """They are too thin for a finger, so the whole row is one target. The picture and the failures keep their own."""
+    page = open_page("#/overview", width=390)
+    row = page.locator(".lanes tbody tr").nth(1)
+
+    row.get_by_role("link", name=re.compile(r"^\d+ failed")).click()
+    expect(page.locator("h1")).to_have_text("Files")
+    page.go_back()
+
+    box = row.locator(".activity").bounding_box()
+    page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    expect(page.locator("h1")).to_have_text("edge_detection")
+
+
+def test_a_finger_goes_from_file_to_file(open_page) -> None:
+    page = open_page("#/files", width=390)
+    names = page.locator(".files .key").all_inner_texts()
+    page.locator(".files a").first.click()
+    swipe = """(panel, [x, y]) => {
+        const touch = (at) => [new Touch({ identifier: 1, target: panel, clientX: at[0], clientY: at[1] })];
+        panel.dispatchEvent(new TouchEvent("touchstart", { touches: touch([200, 300]) }));
+        panel.dispatchEvent(new TouchEvent("touchend", { changedTouches: touch([200 + x, 300 + y]) }));
+    }"""
+    panel = page.locator("#inspector")
+
+    panel.evaluate(swipe, [-120, 10])
+    expect(panel.locator("h2")).to_have_text(names[1])
+    panel.evaluate(swipe, [-80, 200])  # that was scrolling
+    expect(panel.locator("h2")).to_have_text(names[1])
+    panel.evaluate(swipe, [120, 0])
+    expect(panel.locator("h2")).to_have_text(names[0])
+
+
+def test_the_processors_are_set_in_below_their_page(open_page) -> None:
+    page = open_page("#/overview")
+    parent = page.locator(".tree > a").first.locator("svg").bounding_box()
+
+    for child in page.locator("#sources a span:first-child").all():
+        assert child.bounding_box()["x"] >= parent["x"] + parent["width"] + 16
