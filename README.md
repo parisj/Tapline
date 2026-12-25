@@ -24,7 +24,7 @@ You write one Python class. Tapline brings the queue, the workers, the storage, 
 <p>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/control-dark.png">
-  <img src="docs/screenshots/control.png" alt="The control center: a line that got 7 dB too quiet with its course and its usual range, below it hosts whose files fail and machines that stopped sending. At the side the signals that are as usual, and how much work is done" width="100%">
+  <img src="docs/screenshots/control.png" alt="The control center: a line that got too quiet with its course and its usual range, below it hosts whose files fail and machines that stopped sending. At the side the signals that are as usual, and how much work is done" width="100%">
 </picture>
 </p>
 
