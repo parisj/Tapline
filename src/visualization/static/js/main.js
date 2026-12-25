@@ -11,6 +11,7 @@ import { address, parse } from "./router.js";
 import { createSearch } from "./search.js";
 import { CHANGED, ROLES, includes, session } from "./session.js";
 import * as account from "./views/account.js";
+import * as connections from "./views/connections.js";
 import * as files from "./views/files.js";
 import * as log from "./views/log.js";
 import * as metrics from "./views/metrics.js";
@@ -28,7 +29,7 @@ import * as users from "./views/users.js";
  *   title(params)         -> text
  *   first(parts)          -> the file that is open when the address names none (optional)
  */
-const VIEWS = { overview, files, metrics, processors, pipeline, log, users, security, system, account };
+const VIEWS = { overview, connections, files, metrics, processors, pipeline, log, users, security, system, account };
 const REFRESH_MS = 30_000;
 const PATIENCE_MS = 200;
 const CHOOSING_MS = 60_000;

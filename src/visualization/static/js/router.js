@@ -1,6 +1,6 @@
 /** Every page and its state has an address: #/files?processor=blob_detection. `file` opens a file beside any page. */
 
-export const PAGES = ["overview", "files", "metrics", "processors", "pipeline", "log", "users", "security", "system", "account"];
+export const PAGES = ["overview", "connections", "files", "metrics", "processors", "pipeline", "log", "users", "security", "system", "account"];
 
 /** Addresses of earlier versions. */
 const MOVED = new Map([

@@ -26,6 +26,7 @@ class Station:
         return f"{self.group}/{self.name}" if self.group else self.key
 
 
+REMOTE_LINE = "packaging"  # its folders are on another device
 FEW = tuple(Station(name, name) for name in PROCESSORS)
 
 _LINES = {

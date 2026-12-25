@@ -15,6 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Every watched folder is a station with its own page. Folders below the same one are a line
 - **`tapline_tasks_completed_total` and `tapline_tasks_failed_total` have the new label `directory_key`.** Sum over it where a query names labels
 
+### Stations next to each other
+
+- The page of a metric compares all stations on one scale, and marks those that are far from the others with the same processor. Another processor that measures the same is a group of its own
+- **Events and stored windows of measurements say which folder they came from** (`directory_key`, and `stations` in the documents of `aggregates`). Nothing that is stored has to be changed. Windows from before have no stations, and the Flink job does not write them yet
+- New page *Connections*: which device and folder goes to which processor, and what that measures
+
 ### Folders and other devices
 
 - Folders can be added and left on the page *Pipeline*, not only on the command line

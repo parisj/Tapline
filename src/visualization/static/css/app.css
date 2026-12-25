@@ -202,6 +202,35 @@ a.station:hover { background: var(--ground); }
   .detail { grid-column: 1; grid-row: auto; margin-inline: calc(-1 * var(--s4)); padding: var(--s2) var(--s4) var(--s5); background: var(--selected); }
 }
 
+/* What is connected to what: three columns, and a curve for every connection between them. */
+.connections { position: relative; display: grid; grid-template-columns: minmax(17rem, 24rem) minmax(15rem, 17rem) minmax(10rem, 14rem); justify-content: space-between; gap: 0 clamp(3.5rem, 8vw, 14rem); min-height: min(44rem, calc(100dvh - 8rem)); padding: var(--s3) var(--s6) var(--s6); }
+.connections > section { position: relative; display: flex; flex-direction: column; }
+.connections h2 { padding-bottom: var(--s3); color: var(--muted); font-size: var(--label); letter-spacing: 0; }
+.connections ul { display: flex; flex: 1; flex-direction: column; justify-content: space-around; gap: var(--s2); }
+.node > :first-child { white-space: nowrap; }
+.node { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s3); padding: 0.4375rem var(--s3); border-radius: 2px; background: var(--ground); }
+.node .muted { overflow: hidden; font-size: var(--label); text-overflow: ellipsis; white-space: nowrap; }
+.node.is-line { padding-block: 0.6875rem; font-size: 1.0625rem; }
+.node:is(a):hover, .node a:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.2em; }
+.connections [data-place^="folder"] { margin-left: var(--s4); }
+.goes-to, .goes-from { display: none; }
+.wires { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.wires path { fill: none; stroke: var(--data-soft); }
+.wires .is-wrong { stroke: var(--failed); }
+.is-marked .node { opacity: 0.4; }
+.is-marked .is-on > .node { background: var(--selected); opacity: 1; }
+.is-marked .wires path { opacity: 0.25; }
+.is-marked .wires .is-on { opacity: 1; stroke: var(--data); }
+.is-marked .wires .is-on.is-wrong { stroke: var(--failed); }
+
+/* No room for curves: every folder says in words where it goes. */
+@container page (max-width: 57rem) {
+  .connections { grid-template-columns: minmax(0, 1fr); gap: var(--s5); min-height: 0; }
+  .connections .wires { display: none; }
+  .goes-to { display: block; padding: 0.25rem var(--s3) var(--s2); font-size: var(--label); }
+  .goes-from { display: inline; }
+}
+
 /* One metric at every station, on one scale: the range of its values as a pale line, the mean as a mark on it. */
 .comparison { display: grid; gap: var(--s6); }
 .comparison h3 { margin: 0 0 var(--s2); font-size: var(--title); font-weight: 400; }
@@ -598,7 +627,7 @@ details .scroll { max-height: 18rem; margin-top: var(--s2); }
   body:has(#menu[aria-expanded="true"]) .side { position: fixed; inset: 0 0 calc(3.5rem + env(safe-area-inset-bottom)); z-index: 3; display: flex; height: auto; border: 0; }
   .brand { flex: none; height: 4rem; padding-inline: var(--s4); }
   .navigation { padding-inline: var(--s4); }
-  .find, .pages[aria-label="Results"] { display: none; }
+  .find, .pages[aria-label="Results"] a:not([href="#/connections"]) { display: none; }
   .pages.tree { margin-top: 0; }
   .pages a, .tree .add, .account, .health { min-height: 2.75rem; }
   .pages a { font-size: 1.125rem; }
@@ -629,6 +658,7 @@ details .scroll { max-height: 18rem; margin-top: var(--s2); }
   .block, .empty, .notice, .more, .figures, .panels { padding-inline: var(--s4); }
   .figures:has(+ .facility) { grid-template-columns: 1fr 1fr; padding: 0 var(--s4) var(--s4); }
   .machine { margin-inline: var(--s4); }
+  .connections { padding: var(--s2) var(--s4) var(--s5); }
   .compared { grid-template: "name mean" auto "values away" auto / minmax(0, 1fr) 4.5rem; gap: 0 var(--s4); padding-block: var(--s2); }
   .compared > :nth-child(2) { grid-area: values; }
   .compared > :nth-child(4) { grid-area: away; font-size: var(--label); }
@@ -690,5 +720,5 @@ details .scroll { max-height: 18rem; margin-top: var(--s2); }
 
 /* On a wide screen forms and lists of facts keep a width at which a line can be followed. */
 @media (min-width: 90rem) {
-  main:not(:has(.panels, .files, .lanes, .facility)) :is(.head-row, .notice, .block), .part { max-width: 84rem; }
+  main:not(:has(.panels, .files, .lanes, .facility, .connections)) :is(.head-row, .notice, .block), .part { max-width: 84rem; }
 }

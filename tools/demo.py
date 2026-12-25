@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import atexit
+import base64
 import hashlib
 import json
 import math
@@ -63,7 +64,7 @@ from src.visualization.services.setup_service import SetupService
 from src.visualization.services.stations import StationService
 from src.visualization.services.status_service import ServiceCheck, ServiceState, StatusService
 from src.visualization.viewers import get_default_viewer_registry
-from tools.demo_facility import FACILITY, FEW, PROCESSORS, Station
+from tools.demo_facility import FACILITY, FEW, PROCESSORS, REMOTE_LINE, Station
 from tools.demo_pictures import VARIANTS, marked, picture
 
 if TYPE_CHECKING:
@@ -229,7 +230,9 @@ class DemoPrometheus:
         if promql.startswith("sum(tapline_tasks_created_total)"):
             return self._answer([{"metric": {}, "value": [0, str(now // 10 % 4)]}])
         if promql == "tapline_client_up":
-            return self._answer([])
+            return self._answer(
+                [{"metric": {"client": REMOTE_LINE}, "value": [0, "1"]}] if self._stations != FEW else []
+            )
         window = int(promql.rsplit("[", 1)[1].split("s]")[0])
         rows = self._grouped(promql)
         return self._answer(
@@ -527,6 +530,18 @@ def _write_routes(config: Path, stations: tuple[Station, ...]) -> None:
             f'[route.{station.key}]\nalgorithm = "{station.processor}"\nversion = "{versions[station.processor][0]}"\n'
             f'settings = "{versions[station.processor][1]}"\n'
             for station in stations
+        )
+    )
+    remote = [station for station in stations if station.group == REMOTE_LINE]
+    key = b"".join(len(part).to_bytes(4, "big") + part for part in (b"ssh-ed25519", bytes(32)))  # of no real device
+    clients = (
+        f'[client.{REMOTE_LINE}]\naddress = "192.0.2.20"\nuser = "camera"\n'
+        f'host_key = "ssh-ed25519 {base64.b64encode(key).decode()}"\n'
+    )
+    (config / "clients.toml").write_text(
+        clients
+        + "".join(
+            f'\n[folder.{station.key}]\nclient = "{REMOTE_LINE}"\npath = "/data/{station.name}"\n' for station in remote
         )
     )
 
