@@ -176,12 +176,16 @@ function replaceInPlace(nodes, isOtherAddress) {
 function trailTo(element) {
   const steps = [];
   for (let node = element; node !== main; node = node.parentElement) steps.unshift([...node.parentElement.children].indexOf(node));
-  return { tag: element.tagName, id: element.id, href: element.getAttribute("href"), steps };
+  return { tag: element.tagName, id: element.id, href: element.getAttribute("href"), look: element.className, steps };
 }
 
-function successor({ tag, id, href, steps }) {
+function successor({ tag, id, href, look, steps }) {
   if (id) return document.getElementById(id);
-  if (href) return [...main.querySelectorAll("a")].find((link) => link.getAttribute("href") === href);
+  if (href) {
+    // Two links can lead to the same address, such as a chosen line and the chosen time range.
+    const same = [...main.querySelectorAll("a")].filter((link) => link.getAttribute("href") === href);
+    return same.find((link) => link.className === look) ?? same[0];
+  }
   const found = steps.reduce((node, step) => node?.children[step], main);
   return found?.tagName === tag ? found : null;
 }

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import time
+from itertools import pairwise
 
 import pytest
 
@@ -165,6 +166,19 @@ def test_the_machine_that_falls_behind_stands_above_the_lines(facility) -> None:
 
     expect(page.locator(".machine")).to_contain_text("Files come faster than they are finished")
     expect(page.locator(".machine")).to_contain_text("420 are waiting, 12 min of work")
+
+
+@pytest.mark.parametrize("width", [390, 800, 1100, 1280, 1440, 1920])
+def test_the_times_of_the_axis_never_cover_each_other(facility, width: int) -> None:
+    page = facility(STOPPED, width=width)
+
+    for hours in ("1 hour", "6 hours", "24 hours"):
+        page.get_by_role("link", name=hours, exact=True).click()
+        page.locator(".line-row").first.wait_for()
+        boxes = [name.bounding_box() for name in page.locator(".axis-of-time > span:visible").all()]
+        ends = sorted((box["x"], box["x"] + box["width"]) for box in boxes if box)
+        assert all(end + 4 <= begin for (_, end), (begin, _) in pairwise(ends)), hours
+        assert page.locator(".band-of-time").first.bounding_box()["width"] >= 96
 
 
 def test_all_lines_fit_on_one_screen(facility) -> None:

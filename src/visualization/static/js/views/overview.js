@@ -37,7 +37,7 @@ export function render({ facility, status }, params) {
 /** Says first what matters. That everything runs is only said when everything is known. */
 export function headline({ available, stations }, wrong) {
   const affected = new Set(wrong.flatMap((one) => one.stations)).size;
-  if (affected) return h("span", { class: "danger" }, `${count(affected)} of ${plural(stations.length, "station")} ${affected === 1 ? "needs" : "need"} attention`);
+  if (affected) return h("span", null, h("span", { class: "danger" }, count(affected)), ` of ${plural(stations.length, "station")} ${affected === 1 ? "needs" : "need"} attention`);
   if (wrong.length) return h("span", { class: "danger" }, plural(wrong.length, "problem"));
   if (!available || !stations.length || stations.some(({ files }) => files === null)) return "Overview";
   return stations.length === 1 ? "The station is running" : `All ${count(stations.length)} stations are running`;

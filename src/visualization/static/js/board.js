@@ -69,13 +69,16 @@ export function clockTicks(from, to, most) {
   return Array.from({ length: Math.floor((to - first) / step) + 1 }, (_, i) => first + i * step);
 }
 
-/** Cuts a period where the number of stations with a problem changes: [{ from, to, stations }], without calm parts. */
+/** Cuts a period where the number of stations with a problem changes: [{ from, to, stations, lasts }], without calm parts. */
 export function troubled(episodes, from, to) {
-  const own = episodes.map(({ station, since: begin, until }) => ({ station, begin: Math.max(from, begin), end: Math.min(to, until ?? to) })).filter(({ begin, end }) => end > begin);
+  const own = episodes.map(({ station, since: begin, until }) => ({ station, begin: Math.max(from, begin), end: Math.min(to, until ?? to), lasts: until === null })).filter(({ begin, end }) => end > begin);
   const cuts = [...new Set(own.flatMap(({ begin, end }) => [begin, end]))].sort((a, b) => a - b);
   return cuts
     .slice(1)
-    .map((end, i) => ({ from: cuts[i], to: end, stations: new Set(own.filter((one) => one.begin < end && one.end > cuts[i]).map(({ station }) => station)).size }))
+    .map((end, i) => {
+      const some = own.filter((one) => one.begin < end && one.end > cuts[i]);
+      return { from: cuts[i], to: end, stations: new Set(some.map(({ station }) => station)).size, lasts: some.some(({ lasts }) => lasts) };
+    })
     .filter(({ stations }) => stations > 0);
 }
 
@@ -160,7 +163,7 @@ function history({ stations, episodes, times, step }, lines, params) {
             { href: station ? stationAddress(station, { range: params.range }) : lineAddress(one.line, params) },
             h("span", { class: "muted" }, lasts ? `since ${clock(one.since)}` : `${clock(one.since)} to ${clock(one.until)}`),
             h("span", null, who),
-            h("span", { class: lasts ? "danger" : "muted" }, what),
+            h("span", { class: lasts ? "needs" : "muted" }, what),
             h("span", { class: "muted" }, since(one.since, one.until ?? undefined)),
           ),
         );
@@ -190,15 +193,14 @@ function lineRow({ key, name, stations }, episodes, [from, to], isChosen, params
   const own = figuresOf(stations, seconds);
   const band = h("span", { class: "band-of-time", "aria-hidden": "true" });
   for (const part of troubled(episodes, from, to)) {
-    const mark = h("i", { title: `${clock(part.from)} to ${clock(part.to)}: ${count(part.stations)} of ${count(stations.length)} with a problem` });
+    const mark = h("i", { class: part.lasts && "lasts", title: `${clock(part.from)} to ${clock(part.to)}: ${count(part.stations)} of ${count(stations.length)} with a problem` });
     Object.assign(mark.style, { left: `${place(part.from, from, to)}%`, width: `${place(part.to, from, to) - place(part.from, from, to)}%` });
-    mark.style.setProperty("--part", `${58 + 42 * (part.stations / stations.length)}%`);
     band.append(mark);
   }
   return h(
     "a",
     { class: "lines-row line-row", href: lineAddress(key, params), "aria-current": isChosen && "true", "aria-label": `${words(name)}: ${condition(stations)}` },
-    h("span", { class: "line-name" }, h("strong", null, words(name)), h("span", { class: stations.some(isTrouble) ? "danger" : "muted" }, condition(stations))),
+    h("span", { class: "line-name" }, h("strong", null, words(name)), h("span", { class: stations.some(isTrouble) ? "needs" : "muted" }, condition(stations))),
     band,
     h("span", { class: "num" }, count(own.files)),
     h("span", { class: "num" }, percent(own.failed)),
@@ -232,7 +234,7 @@ function sentence(one, size) {
   const who = one.stations.length === 1 ? (size === 1 ? null : words(one.name ?? "")) : `${count(one.stations.length)} stations`;
   const what = one.kind === "failing" ? `${count(one.failed)} of ${count(one.files)} files failed` : SAID[one.kind].toLowerCase();
   const text = [who, what].filter(Boolean).join(": ");
-  return [h("span", { class: "danger" }, text[0].toUpperCase() + text.slice(1)), one.since && h("span", { class: "muted" }, `for ${since(one.since)}`)];
+  return [h("span", { class: "needs" }, text[0].toUpperCase() + text.slice(1)), one.since && h("span", { class: "muted" }, `for ${since(one.since)}`)];
 }
 
 /** One row per station, which leads to its page. */
@@ -246,7 +248,7 @@ export function stationTable(stations, params, seconds) {
       return h(
         "a",
         { class: "station", "data-state": station.state, href: stationAddress(station, { range: params.range }), "aria-label": `${words(station.name)}: ${SAID[station.state]}` },
-        h("span", { class: isTrouble(station) ? "danger" : null }, words(station.name)),
+        h("span", { class: isTrouble(station) && "needs" }, words(station.name)),
         h("span", { class: "num" }, count(own.files)),
         h("span", { class: "num" }, percent(own.failed)),
         h("span", { class: "num" }, percent(own.running)),

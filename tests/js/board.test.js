@@ -32,12 +32,12 @@ test("figures of a line are those of all its stations, and unknown when nobody k
 
 test("a band changes where the number of stations with a problem changes", () => {
   const found = troubled([{ station: "a", since: -5, until: 30 }, { station: "b", since: 20, until: null }], 0, 100);
-  assert.deepEqual(found, [{ from: 0, to: 20, stations: 1 }, { from: 20, to: 30, stations: 2 }, { from: 30, to: 100, stations: 1 }]);
+  assert.deepEqual(found, [{ from: 0, to: 20, stations: 1, lasts: false }, { from: 20, to: 30, stations: 2, lasts: true }, { from: 30, to: 100, stations: 1, lasts: true }]);
 });
 
 test("a station with two problems at once counts once", () => {
   const found = troubled([{ station: "a", since: 0, until: 10 }, { station: "a", since: 0, until: 10 }], 0, 100);
-  assert.deepEqual(found, [{ from: 0, to: 10, stations: 1 }]);
+  assert.deepEqual(found, [{ from: 0, to: 10, stations: 1, lasts: false }]);
 });
 
 test("what began together on a line is one entry, and the newest comes first", () => {

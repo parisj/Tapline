@@ -82,4 +82,5 @@ test("how long something lasts is said in minutes and hours", () => {
   assert.equal(since(1000, 1010), "1 min");
   assert.equal(since(1000, 1000 + 52 * 60), "52 min");
   assert.equal(since(1000, 1000 + 125 * 60), "2 h 5 min");
+  assert.equal(since(1000, 1000 + 60 * 60), "1 h");
 });

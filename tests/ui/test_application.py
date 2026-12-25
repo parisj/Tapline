@@ -232,7 +232,8 @@ def test_a_phone_shows_the_processor_that_needs_somebody_large_and_first(open_pa
     expect(urgent).to_contain_text("Edge detection")  # the only one with failures
 
     assert urgent.locator("img").bounding_box()["width"] == 390
-    assert urgent.locator("img").evaluate("(image) => image.currentSrc").endswith("size=medium")  # sharp, not a stamp
+    is_sharp = "(image) => image.currentSrc.endsWith('size=medium')"  # and not a stamp
+    page.wait_for_function(is_sharp, arg=urgent.locator("img").element_handle())
     others = page.locator(".lane:not(.is-first)")
     assert urgent.bounding_box()["y"] < min(lane.bounding_box()["y"] for lane in others.all())
     expect(others.first.locator(".course")).to_be_hidden()
