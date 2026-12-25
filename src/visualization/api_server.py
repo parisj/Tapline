@@ -36,6 +36,7 @@ from src.visualization.routes import (
     access_bp,
     artifacts_bp,
     audit_bp,
+    files_bp,
     integrity_bp,
     mcp_bp,
     metrics_bp,
@@ -44,11 +45,14 @@ from src.visualization.routes import (
 from src.visualization.routes.access import ACCESS_KEY, open_access, refuse_strangers
 from src.visualization.routes.artifacts import init_blueprint as init_artifacts_bp
 from src.visualization.routes.audit import init_blueprint as init_audit_bp
+from src.visualization.routes.files import FILES_KEY, ORIGINALS_KEY
 from src.visualization.routes.integrity import INTEGRITY_KEY, IntegrityServices
 from src.visualization.routes.metrics import init_blueprint as init_metrics_bp
 from src.visualization.routes.pipeline import EXTENSION_KEY, PipelineServices
 from src.visualization.server import serve
 from src.visualization.services import ArtifactComputer, PrometheusService
+from src.visualization.services.file_history import FileHistory
+from src.visualization.services.originals import Originals
 from src.visualization.services.pipeline_stats import PipelineStats
 from src.visualization.services.setup_service import SetupService
 from src.visualization.services.status_service import (
@@ -82,7 +86,7 @@ app.json = DashboardJson(app)
 register_middleware(app)
 app.before_request(refuse_strangers)
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024  # Requests change a few settings. Nothing is uploaded.
-for blueprint in (access_bp, mcp_bp, metrics_bp, artifacts_bp, audit_bp, integrity_bp, pipeline_bp):
+for blueprint in (access_bp, mcp_bp, metrics_bp, artifacts_bp, audit_bp, files_bp, integrity_bp, pipeline_bp):
     app.register_blueprint(blueprint)
 
 
@@ -158,6 +162,9 @@ def connect_storage(
     checks = IntegrityServices(LogCheck(storage), FileCheck(storage))
     init_audit_bp(storage, prometheus, checks.events)
     app.extensions[INTEGRITY_KEY] = checks
+    history = FileHistory(storage, {key: route.algorithm for key, route in routes.items()})
+    app.extensions[ORIGINALS_KEY] = Originals(history, runtime.directories)
+    app.extensions[FILES_KEY] = history
     logger.info("Dashboard connected to the storage at %s", minio.endpoint)
 
 
