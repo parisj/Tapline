@@ -9,13 +9,15 @@ from __future__ import annotations
 import csv
 import io
 import re
-from itertools import islice
+import wave
+from bisect import bisect_left
+from itertools import islice, pairwise
 from typing import Any
 
 import numpy as np
 
-from src.algorithms.data.sound_level import read_wave
-from src.algorithms.data.text import FileError, number_in
+from src.algorithms.data.sound_level import numbers_in
+from src.algorithms.data.text import number_in, separator_of
 
 ROWS = 12
 _COLUMNS = 6
@@ -25,6 +27,7 @@ _POINTS = 240
 _FEWEST_POINTS = 48  # with fewer rows the table itself says more than a curve
 _SIGNAL_COLUMNS = 2
 _READ = 4 * 1024**2
+_AT_ONCE = 65_536  # samples
 _BEFORE = 2
 _TABLES = (".csv", ".tsv")
 _PLACE = re.compile(r"\b(row|line) (\d{1,9})\b", re.IGNORECASE)
@@ -38,9 +41,9 @@ def preview(name: str, data: bytes, error: str | None = None) -> dict[str, Any] 
         return None
     text = data[:_READ].decode("utf-8", "replace")
     lines = text.lstrip("\ufeff").splitlines()
-    mark = _place(error)
+    kind, mark = _place(error)
     if name.lower().endswith(_TABLES):
-        return _table(lines, mark)
+        return _table(lines, mark, is_line=kind == "line")
     first = _first(mark, len(lines))
     return {
         "kind": "text",
@@ -50,10 +53,10 @@ def preview(name: str, data: bytes, error: str | None = None) -> dict[str, Any] 
     }
 
 
-def _place(error: str | None) -> int | None:
-    """Return which row or line a reason names: 3 for "Row 3: ..."."""
+def _place(error: str | None) -> tuple[str, int | None]:
+    """Return which row or line a reason names: ("row", 3) for "Row 3: ..."."""
     found = _PLACE.search(error or "")
-    return int(found.group(2)) if found else None
+    return (found.group(1).lower(), int(found.group(2))) if found else ("", None)
 
 
 def _first(mark: int | None, count: int) -> int:
@@ -67,12 +70,18 @@ def _shown(text: str, longest: int) -> str:
     return "".join(sign if sign.isprintable() else "\ufffd" for sign in text.replace("\t", "  ")[:longest])
 
 
-def _table(lines: list[str], mark: int | None) -> dict[str, Any] | None:
-    separator = max(",;\t", key=lines[0].count) if lines else ","
+def _table(lines: list[str], mark: int | None, *, is_line: bool) -> dict[str, Any] | None:
+    reader = csv.reader(io.StringIO("\n".join(lines)), delimiter=separator_of(lines))
+    rows, ends = [], []  # with the line each of them ends in: a cell can hold several lines, and blank ones are no row
     try:
-        rows = [row for row in csv.reader(io.StringIO("\n".join(lines)), delimiter=separator) if row]
+        for row in reader:
+            if row:
+                rows.append(row)
+                ends.append(reader.line_num)
     except csv.Error:
         return None
+    if mark is not None and is_line:
+        mark = bisect_left(ends, mark) or None  # The names of the columns are no row.
     if len(rows) < 2:
         return None
     names, *cells = rows
@@ -101,13 +110,32 @@ def _curve(cells: list[str]) -> list[list[float]] | None:
 
 
 def _sound(data: bytes) -> dict[str, Any] | None:
+    """Read a sound piece by piece. All of it as numbers would take many times the size of the file."""
     try:
-        samples, rate = read_wave(data)
-    except FileError:
+        with wave.open(io.BytesIO(data)) as sound:
+            _, width, rate, count = sound.getparams()[:4]
+            if rate < 1 or count < 1:
+                return None
+            curve = []
+            borders = np.linspace(0, count, min(_POINTS, count) + 1).astype(int)
+            for begin, end in pairwise(borders):
+                low, high = _range_of(sound, int(end - begin), width)
+                curve.append([round(low, 6), round(high, 6)])
+    except (wave.Error, EOFError, ValueError):
         return None
-    if not len(samples):
-        return None
-    return {"kind": "sound", "seconds": round(len(samples) / rate, 3), "curve": _pieces(samples)}
+    return {"kind": "sound", "seconds": round(count / rate, 3), "curve": curve}
+
+
+def _range_of(sound: wave.Wave_read, count: int, width: int) -> tuple[float, float]:
+    low, high = 1.0, -1.0
+    while count > 0:
+        raw = sound.readframes(min(count, _AT_ONCE))
+        if not raw:
+            raise EOFError  # The file ends before it said it would.
+        samples = numbers_in(raw, width)
+        low, high = min(low, float(samples.min())), max(high, float(samples.max()))
+        count -= _AT_ONCE
+    return low, high
 
 
 def _pieces(values: np.ndarray[Any, np.dtype[np.float64]]) -> list[list[float]]:

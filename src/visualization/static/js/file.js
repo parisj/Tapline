@@ -35,11 +35,11 @@ export function preview(file, look = "thumb", room = "(max-width: 48rem) 50vw, 6
 
 /** A file that is no picture is drawn from what the server says about it. */
 function sketch(file, look) {
-  const key = [look, file.task_id, "drawing"].join();
+  const key = [look, file.task_id, file.state].join();
   if (!kept.has(key)) {
     const frame = h("span", { class: look });
     kept.set(key, frame);
-    previewOf(file.task_id).then(({ ok, status, data }) => {
+    previewOf(file).then(({ ok, status, data }) => {
       if (!ok && status !== 404) kept.delete(key);
       if (!ok) frame.classList.add("document");
       frame.append(ok ? drawing(data) : documentIcon());

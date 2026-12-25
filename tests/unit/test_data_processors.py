@@ -60,7 +60,14 @@ class TestTable:
         with pytest.raises(FileError, match="Row 1 has 3 cells, and there are 2 columns"):
             TableCheckProcessor().run(b"a,b\n1,2,3\n", {})
 
-    @pytest.mark.parametrize("data", [b"", b"  \n", b"only,names\n"])
+    def test_a_blank_first_line_does_not_hide_the_separator(self) -> None:
+        assert measured(TableCheckProcessor(), b"\na;b\n1;\n;2\n")["missing_values"] == 50
+
+    def test_a_quote_that_is_never_closed_is_no_table(self) -> None:
+        with pytest.raises(FileError, match=r"^Line \d"):
+            TableCheckProcessor().run(b'a,b\n1,2\n"x,3\n4,5\n', {"refuse_text": False})
+
+    @pytest.mark.parametrize("data", [b"", b"  \n", b"\xef\xbb\xbf", b"only,names\n"])
     def test_without_rows_there_is_nothing_to_check(self, data: bytes) -> None:
         with pytest.raises(FileError):
             TableCheckProcessor().run(data, {})
@@ -81,6 +88,11 @@ class TestLog:
     def test_only_whole_words_count(self) -> None:
         assert measured(LogScanProcessor(), b"NOERROR\nERRORS\n")["errors_per_1000"] == 0
 
+    def test_words_may_have_signs_at_their_ends(self) -> None:
+        log = b"[E] disk\nERROR: net\nfine\nfine\n"
+
+        assert measured(LogScanProcessor(), log, {"words": ["[E]", "ERROR:"]})["errors_per_1000"] == 500
+
     def test_a_line_that_is_no_text_is_named(self) -> None:
         with pytest.raises(FileError, match="Line 2 is not valid UTF-8"):
             LogScanProcessor().run(b"fine\n\xff\xfe\n", {})
@@ -98,7 +110,10 @@ class TestVibration:
         assert found["main_frequency"] == pytest.approx(50, abs=0.5)
 
     def test_what_stands_still_has_no_frequency(self) -> None:
-        assert "main_frequency" not in measured(VibrationProcessor(), b"v\n" + b"1\n" * 20)
+        for value in (b"1\n", b"0.1\n"):  # The mean of 0.1 is not exactly 0.1.
+            found = measured(VibrationProcessor(), b"v\n" + value * 1000)
+            assert "main_frequency" not in found
+            assert found["vibration_level"] == 0
 
     def test_a_column_can_be_chosen(self) -> None:
         rows = "\n".join(f"{i % 2},9" for i in range(20))
@@ -146,5 +161,9 @@ class TestSound:
             SoundLevelProcessor().run(sound(np.zeros(100))[:-180], {})
         with pytest.raises(FileError, match="no WAV file"):
             SoundLevelProcessor().run(b"RIFFxxxxWAVE", {})
+        no_rate = bytearray(sound(np.zeros(100)))
+        no_rate[24:28] = bytes(4)
+        with pytest.raises(FileError, match="how fast"):
+            SoundLevelProcessor().run(bytes(no_rate), {})
         with pytest.raises(FileError, match="is empty"):
             SoundLevelProcessor().run(sound(np.zeros(0)), {})

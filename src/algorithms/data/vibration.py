@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 _FEWEST = 16
+_ROUNDING = 1e-9  # of the largest value: less is what computing leaves behind, and no movement
 
 
 class VibrationProcessor(Processor):
@@ -45,8 +46,11 @@ class VibrationProcessor(Processor):
         if len(signal) < _FEWEST:
             msg = f"{len(signal)} samples are too few. At least {_FEWEST} are needed"
             raise FileError(msg)
+        largest = float(np.abs(signal).max())
         signal = signal - signal.mean()
         level = float(np.sqrt(np.mean(signal**2)))
+        if level <= _ROUNDING * largest:
+            level = 0.0
         strength = np.abs(np.fft.rfft(signal * np.hanning(len(signal))))
         frequency = float(np.fft.rfftfreq(len(signal), 1 / options["samples_per_second"])[int(strength.argmax())])
         report = {"samples": len(signal), "level": round(level, 6), "peak": round(float(np.abs(signal).max()), 6)}

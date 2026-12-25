@@ -36,7 +36,7 @@ class LogScanProcessor(Processor):
         """Measure one log."""
         options = self.values(settings)
         lines = [line for line in decode_lines(data) if line.strip()]
-        wanted = re.compile(rf"\b(?:{'|'.join(map(re.escape, options['words']))})\b")
+        wanted = re.compile(rf"(?<!\w)(?:{'|'.join(map(re.escape, options['words']))})(?!\w)")
         found = [line for line in lines if options["words"] and wanted.search(line)]
         share = 1000 * len(found) / len(lines)
         # Times and numbers differ from line to line. Without them the same error is the same text.

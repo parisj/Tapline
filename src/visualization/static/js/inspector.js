@@ -127,7 +127,7 @@ export function createInspector(panel, { close, step }) {
   /** What is no picture is drawn from what the server says about it. */
   async function sketch(file, target) {
     target.original = WAITING;
-    const { ok, data } = await previewOf(file.task_id);
+    const { ok, data } = await previewOf(file);
     target.original = ok ? drawing(data, true) : null;
     if (target === current) draw();
   }

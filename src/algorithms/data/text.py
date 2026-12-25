@@ -19,15 +19,22 @@ def decode_lines(data: bytes) -> list[str]:
         FileError: When the file is empty or a line is no text
 
     """
-    if not data.strip():
-        msg = "The file is empty"
-        raise FileError(msg)
     try:
-        return data.decode("utf-8-sig").splitlines()
+        lines = data.decode("utf-8-sig").splitlines()
     except UnicodeDecodeError as error:
         line = data[: error.start].count(b"\n") + 1
         msg = f"Line {line} is not valid UTF-8"
         raise FileError(msg) from error
+    if not any(line.strip() for line in lines):
+        msg = "The file is empty"
+        raise FileError(msg)
+    return lines
+
+
+def separator_of(lines: list[str]) -> str:
+    """Return the sign that separates the cells, judged by the first line that is not blank."""
+    first = next((line for line in lines if line.strip()), "")
+    return max(",;\t", key=first.count)
 
 
 def decode_table(data: bytes) -> tuple[list[str], list[list[str]]]:
@@ -37,9 +44,15 @@ def decode_table(data: bytes) -> tuple[list[str], list[list[str]]]:
         FileError: When there is no table in the file, or a row has more cells than there are columns
 
     """
-    text = "\n".join(decode_lines(data))
-    separator = max(",;\t", key=text.partition("\n")[0].count)
-    names, *rows = [[cell.strip() for cell in row] for row in csv.reader(io.StringIO(text), delimiter=separator) if row]
+    lines = decode_lines(data)
+    reader = csv.reader(io.StringIO("\n".join(lines)), delimiter=separator_of(lines), strict=True)
+    try:
+        names, *rows = [
+            [cell.strip() for cell in row] for row in reader if any(cell.strip() for cell in row) or row[1:]
+        ]
+    except csv.Error as error:
+        msg = f"Line {reader.line_num}: {error}"
+        raise FileError(msg) from error
     if not rows:
         msg = "The table has no rows"
         raise FileError(msg)

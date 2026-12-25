@@ -61,11 +61,15 @@ export function drawing(found, isLarge = false) {
 const MOST_KEPT = 400;
 const answers = new Map();
 
-/** Asks once for each file: { ok, status, data }. A failure is not remembered, it may only have been the connection. */
-export async function previewOf(id) {
+/**
+ * Asks once for each file: { ok, status, data }. A failure is not remembered, it may only have been the connection.
+ * A file that fails later gets a mark, so the state is part of the question.
+ */
+export async function previewOf({ task_id: id, state }) {
+  const key = `${id} ${state}`;
   if (answers.size >= MOST_KEPT) answers.clear();
-  if (!answers.has(id)) answers.set(id, get(`files/${encodeURIComponent(id)}/preview`));
-  const answer = await answers.get(id);
-  if (!answer.ok && answer.status !== 404) answers.delete(id);
+  if (!answers.has(key)) answers.set(key, get(`files/${encodeURIComponent(id)}/preview`, { state }));
+  const answer = await answers.get(key);
+  if (!answer.ok && answer.status !== 404) answers.delete(key);
   return answer;
 }
