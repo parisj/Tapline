@@ -157,9 +157,9 @@ class ContourAnalysisProcessor(Processor):
         cy = moments["m01"] / moments["m00"]
         return float(cx), float(cy)
 
-    def run(self, image_bytes: bytes, settings: Mapping[str, Any]) -> ProcessorResult:  # noqa: ARG002
+    def run(self, data: bytes, settings: Mapping[str, Any]) -> ProcessorResult:  # noqa: ARG002
         """Detect and analyze contours."""
-        img = decode_image(image_bytes)
+        img = decode_image(data)
 
         # Convert to grayscale
         gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)

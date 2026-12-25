@@ -1,0 +1,7 @@
+# Settings of table_check 1.0.0
+
+# Share of missing values in percent below which a table is complete
+complete_below = 5.0
+
+# A text in a column of numbers fails the file
+refuse_text = true

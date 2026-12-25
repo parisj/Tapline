@@ -2,6 +2,7 @@
 
 import { artifactPath } from "./api.js";
 import { h } from "./dom.js";
+import { drawing, isPicture, previewOf } from "./drawing.js";
 import { documentIcon } from "./parts.js";
 
 export const STATES = { done: "Done", failed: "Failed", running: "Running", waiting: "Waiting" };
@@ -24,11 +25,27 @@ const kept = new Map();
  */
 export function preview(file, look = "thumb", room = "(max-width: 48rem) 50vw, 6rem") {
   const drawn = file.artifacts.find(isImage);
+  if (!drawn && !isPicture(file.name)) return sketch(file, look);
   const address = drawn ? `/api/thumbnail/${artifactPath(drawn)}` : `/api/files/${file.task_id}/picture`;
   const key = [look, file.task_id, address, room].join();
   if (kept.size >= MOST_KEPT) kept.clear();
   if (!kept.has(key)) kept.set(key, load(address, room, key));
   return h("span", { class: look }, kept.get(key));
+}
+
+/** A file that is no picture is drawn from what the server says about it. */
+function sketch(file, look) {
+  const key = [look, file.task_id, "drawing"].join();
+  if (!kept.has(key)) {
+    const frame = h("span", { class: look });
+    kept.set(key, frame);
+    previewOf(file.task_id).then(({ ok, status, data }) => {
+      if (!ok && status !== 404) kept.delete(key);
+      if (!ok) frame.classList.add("document");
+      frame.append(ok ? drawing(data) : documentIcon());
+    });
+  }
+  return kept.get(key);
 }
 
 function load(address, room, key) {

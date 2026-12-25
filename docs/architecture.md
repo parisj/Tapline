@@ -159,6 +159,7 @@ the page. The page loads nothing from other servers and allows no inline script.
 | `GET /api/comparison?metric=&algorithm=&time_range=` | A metric at every station, in one group for each processor and version, with the stations that differ |
 | `GET /api/files?processor=&folder=&state=&search=&since=&until=&limit=` | Files with their name, state, duration and reason of failure, from the newest part of the history. `complete` says whether that was all of it |
 | `GET /api/files/latest`, `GET /api/files/<id>` | The newest file of every processor, and one file |
+| `GET /api/files/<id>/preview` | The beginning of a table or a text, or the course of a sound, to be drawn |
 | `GET /api/files/<id>/picture?size=small` | The file itself as a WebP, while it is still in its folder with the same content |
 | `GET /api/tasks?processor=&limit=` | Recent tasks that stored a file |
 | `GET /api/tasks/latest` | The most recent task of every processor |

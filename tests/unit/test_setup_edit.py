@@ -120,8 +120,8 @@ def test_a_value_the_file_leaves_out_can_be_set(editor: SettingsEditor, root: Pa
         ("../../secret.toml", "x", 1, "cannot be changed here"),
         ("kafka.toml", "broker.bootstrap_servers", "evil:9092", "cannot be changed here"),
         ("minio.toml", "connection.secret_key", "x", "cannot be changed here"),
-        ("pipeline.toml", "ingest.allowed_image_exts", ["png"], "start with a dot"),
-        ("pipeline.toml", "ingest.allowed_image_exts", [], "at least one"),
+        ("pipeline.toml", "ingest.endings", ["png"], "start with a dot"),
+        ("pipeline.toml", "ingest.endings", [], "at least one"),
         ("pipeline.toml", "workers.max_workers", "many", "whole number or auto"),
         ("pipeline.toml", "workers.max_workers", 0, "at least 1"),
     ],
@@ -149,7 +149,7 @@ def test_general_settings_can_be_changed(editor: SettingsEditor, root: Path) -> 
             Change("pipeline.toml", "workers.max_workers", "auto", 3),
             Change(
                 "pipeline.toml",
-                "ingest.allowed_image_exts",
+                "ingest.endings",
                 [".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff"],
                 [".png"],
             ),
@@ -158,8 +158,20 @@ def test_general_settings_can_be_changed(editor: SettingsEditor, root: Path) -> 
     )
 
     general = {value.name: value.value for value in review(root).general}
-    assert (general["workers.max_workers"], general["ingest.allowed_image_exts"]) == (3, [".png"])
+    assert (general["workers.max_workers"], general["ingest.endings"]) == (3, [".png"])
     assert review(root).problems == []
+
+
+def test_a_file_with_the_former_name_of_a_setting_can_be_changed_too(editor: SettingsEditor, root: Path) -> None:
+    file = root / "pipeline.toml"
+    file.write_text(file.read_text().replace("\nendings = [", "\nallowed_image_exts = ["))
+    known = {value.name: value.value for value in review(root).general}
+    name = "ingest.allowed_image_exts"
+
+    editor.apply([Change("pipeline.toml", name, known[name], [".csv"])], EVE)
+
+    assert {value.name: value.value for value in review(root).general}[name] == [".csv"]
+    assert 'allowed_image_exts = [".csv"]' in file.read_text().replace("\n  ", "").replace("\n]", "]")
 
 
 def test_one_wrong_value_keeps_the_others_from_being_written(editor: SettingsEditor, root: Path) -> None:

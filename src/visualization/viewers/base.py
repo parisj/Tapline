@@ -16,8 +16,8 @@ class ViewerResult:
 
     Attributes:
         viewer_type: Identifier for the type of viewer that produced this result
-        render_type: How to render in frontend ('image', 'json', 'error')
-        data: The rendered data (base64 image or JSON)
+        render_type: How to render in frontend ('image', 'json', 'preview', 'error')
+        data: The rendered data (base64 image, JSON, or what the browser draws)
         metadata: Additional metadata about the artifact
         error: Error message if rendering failed
 

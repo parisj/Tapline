@@ -3,6 +3,7 @@
 # [route.<folder>]        the name of the folder in pipeline.toml, under [directories]
 # algorithm, version      a processor from src/algorithms/registry.py
 # settings                its settings file, relative to src/config
+# files                   endings to process, such as [".csv"], when they differ from those of the processor
 #
 # Two folders can use the same processor with different settings files.
 # "pixi run check-setup" says whether everything fits together.

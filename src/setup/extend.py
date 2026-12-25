@@ -51,10 +51,10 @@ class {class_name}(Processor):
     description = "Measures the size of a file."
     settings = (Setting("large_above_kb", 500.0, "Files above this size count as large", low=0),)
 
-    def run(self, image_bytes: bytes, settings: Mapping[str, Any]) -> ProcessorResult:
+    def run(self, data: bytes, settings: Mapping[str, Any]) -> ProcessorResult:
         """Get the bytes of one file, return measurements and files."""
         limit = self.values(settings)["large_above_kb"]
-        size_kb = len(image_bytes) / 1024
+        size_kb = len(data) / 1024
         return ProcessorResult(
             metrics={{
                 "size_kb": Measurement(size_kb, AggregationType.STATS | AggregationType.HISTOGRAM),

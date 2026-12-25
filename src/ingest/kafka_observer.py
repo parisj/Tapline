@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 from confluent_kafka import KafkaException
 
+from src.dispatch.endings import takes
 from src.ingest.memory import FileState, KnownFile
 from src.observability.metrics import TASKS_CREATED
 from src.streaming.producer import DeliveryError
@@ -20,7 +21,7 @@ from src.utils.hashing import compute_fingerprint
 from src.utils.logging import get_logger
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping
+    from collections.abc import Collection, Iterator, Mapping
 
     from src.ingest.memory import IngestMemory
     from src.streaming.producer import DeliveryBatch, EventProducer
@@ -80,7 +81,7 @@ class KafkaDirectoryObserver:
         directories: Mapping[str, Path],
         producer: EventProducer,
         memory: IngestMemory,
-        allowed_exts: set[str],
+        endings: Mapping[str, Collection[str]],
         poll_interval_sec: float,
         stable_window_sec: float,
     ) -> None:
@@ -88,7 +89,7 @@ class KafkaDirectoryObserver:
         self._producer = producer
         self._memory = memory
         self._poll_interval_sec = poll_interval_sec
-        self._allowed_exts = allowed_exts
+        self._endings = endings
         self._stable_window_sec = stable_window_sec
         self._stop = threading.Event()
         self._give_up_at: float | None = None
@@ -103,6 +104,11 @@ class KafkaDirectoryObserver:
         # Statistics
         self._jobs_published = 0
         self._files_skipped = 0
+
+    @property
+    def endings(self) -> Mapping[str, Collection[str]]:
+        """Which files are looked for, by folder."""
+        return self._endings
 
     def start(self) -> None:
         """Start observer in background thread."""
@@ -225,8 +231,8 @@ class KafkaDirectoryObserver:
         self._finish(directory_key, list(new.values()), copies)
 
     def _look_at(self, directory_key: str, entry: os.DirEntry[str], last: _Sight | None) -> _Sight | None:
-        """Compare a file with the look before. Returns None for what is no file of an allowed type."""
-        if os.path.splitext(entry.name)[1].lower() not in self._allowed_exts:  # noqa: PTH122  a Path for each is slow
+        """Compare a file with the look before. Returns None for what is no file that is wanted here."""
+        if not takes(entry.name, self._endings.get(directory_key, ())):
             return None
         try:
             state = _state_of(entry)

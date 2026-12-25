@@ -132,9 +132,9 @@ class ImageQualityProcessor(Processor):
         hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
         return float(cv2.mean(hsv)[1] / 255.0)
 
-    def run(self, image_bytes: bytes, settings: Mapping[str, Any]) -> ProcessorResult:  # noqa: ARG002
+    def run(self, data: bytes, settings: Mapping[str, Any]) -> ProcessorResult:  # noqa: ARG002
         """Compute image quality metrics."""
-        img = decode_image(image_bytes)
+        img = decode_image(data)
 
         # Convert to grayscale for most metrics
         gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)

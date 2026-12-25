@@ -49,14 +49,16 @@ class General:
     meaning: str
     variable: str | None = None
     rule: Setting | None = None
+    former: str | None = None  # what it was called before; a file may still use that
 
     def read(self, document: Mapping[str, Any], environment: Mapping[str, str]) -> GeneralValue:
         """Take the value from the environment, the file or the default, in this order."""
         override = environment.get(self.variable) if self.variable else None
-        value = override or document.get(self.name, self.default)
+        name = self.former if self.former and self.former in document and self.name not in document else self.name
+        value = override or document.get(name, self.default)
         if is_secret(self.name, value):
             value = HIDDEN
-        return GeneralValue(self.file, self.name, self.meaning, value, self.variable, bool(override), self.rule)
+        return GeneralValue(self.file, name, self.meaning, value, self.variable, bool(override), self.rule)
 
 
 # With a rule a setting can be changed in the dashboard. Connections have none: whoever changes them decides where
@@ -64,10 +66,11 @@ class General:
 GENERAL = (
     General(
         "pipeline.toml",
-        "ingest.allowed_image_exts",
+        "ingest.endings",
         None,
-        "Endings of the files that are processed",
-        rule=Endings("ingest.allowed_image_exts", (".jpg", ".png"), ""),
+        "Endings of the files that are processed, unless a processor names its own",
+        rule=Endings("ingest.endings", (".jpg", ".png"), ""),
+        former="ingest.allowed_image_exts",
     ),
     General(
         "pipeline.toml",

@@ -31,8 +31,8 @@ class ModelInferenceProcessor(Processor):
     def initialize(self, settings: Mapping[str, Any]) -> None:
         self._model_path = self.values(settings)["model_path"]
 
-    def run(self, image_bytes: bytes, settings: Mapping[str, Any]) -> ProcessorResult:  # noqa: ARG002
-        score = (hashlib.sha1(image_bytes[:64], usedforsecurity=False).digest()[0] / 255.0) if image_bytes else 0.0  # nosec B324
+    def run(self, data: bytes, settings: Mapping[str, Any]) -> ProcessorResult:  # noqa: ARG002
+        score = (hashlib.sha1(data[:64], usedforsecurity=False).digest()[0] / 255.0) if data else 0.0  # nosec B324
         return ProcessorResult(
             metrics={
                 "score": Measurement(

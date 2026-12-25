@@ -36,9 +36,9 @@ class AnalysisProbeProcessor(Processor):
     def version(self) -> str:
         return "1.0.0"
 
-    def run(self, image_bytes: bytes, settings: Mapping[str, Any]) -> ProcessorResult:
+    def run(self, data: bytes, settings: Mapping[str, Any]) -> ProcessorResult:
         options = self.values(settings)
-        n_bytes = len(image_bytes)
+        n_bytes = len(data)
 
         # --- 1D numeric metric (summary + histogram + outliers)
         score = (n_bytes % 1000) / 1000.0

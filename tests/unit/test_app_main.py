@@ -40,7 +40,7 @@ def _make_runtime_config(**overrides: object) -> MagicMock:
     cfg = MagicMock()
     cfg.directories = {"inbox": Path("/tmp/inbox")}
     cfg.ingest_poll_interval_sec = 0.1
-    cfg.allowed_image_exts = [".png", ".jpg"]
+    cfg.endings = [".png", ".jpg"]
     cfg.readiness_stable_window_sec = 1.0
     cfg.workers_max = 3
     cfg.commit_batch_size = 10
@@ -156,7 +156,7 @@ class TestBuildApp:
         cfg = _make_runtime_config(
             directories={"x": Path("/dir-x")},
             ingest_poll_interval_sec=2.5,
-            allowed_image_exts=[".png"],
+            endings=[".png"],
             readiness_stable_window_sec=7.0,
         )
 
@@ -167,8 +167,10 @@ class TestBuildApp:
             patch.object(main_mod, "apply_retention"),
             patch.object(main_mod, "EventProducer") as mock_producer_cls,
             patch.object(main_mod, "build_default_registry"),
-            patch.object(main_mod, "load_routes_toml"),
-            patch.object(main_mod, "build_dispatch_plans"),
+            patch.object(main_mod, "load_routes_toml", return_value={"x": MagicMock(files=())}),
+            patch.object(
+                main_mod, "build_dispatch_plans", return_value={"x": MagicMock(processor=MagicMock(files=()))}
+            ),
             patch.object(main_mod, "Dispatcher"),
             patch.object(main_mod, "IngestMemory") as mock_memory_cls,
             patch.object(main_mod, "KafkaDirectoryObserver") as mock_observer_cls,
@@ -181,7 +183,7 @@ class TestBuildApp:
             producer=mock_producer_cls.return_value,
             memory=mock_memory_cls.return_value,
             poll_interval_sec=2.5,
-            allowed_exts={".png"},
+            endings={"x": {".png"}},
             stable_window_sec=7.0,
         )
 

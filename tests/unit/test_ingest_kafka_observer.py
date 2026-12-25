@@ -44,7 +44,7 @@ def _make_observer(
         directories=directories,
         producer=producer,
         memory=IngestMemory(_memory_path(next(iter(directories.values())))),
-        allowed_exts=allowed_exts or {".png", ".jpg"},
+        endings=dict.fromkeys(directories, allowed_exts or {".png", ".jpg"}),
         poll_interval_sec=0.01,
         stable_window_sec=stable_window_sec,
     )

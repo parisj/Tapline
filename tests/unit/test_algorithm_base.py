@@ -26,11 +26,11 @@ class _MinimalProcessor(Processor):
     def version(self) -> str:
         return "0.0.1"
 
-    def run(self, image_bytes: bytes, settings: Mapping[str, Any]) -> ProcessorResult:
+    def run(self, data: bytes, settings: Mapping[str, Any]) -> ProcessorResult:
         return ProcessorResult(
             metrics={
                 "size": Measurement(
-                    value=len(image_bytes),
+                    value=len(data),
                     aggregation=AggregationType.STATS,
                     meta=dict(settings),
                 ),
@@ -51,7 +51,7 @@ class TestProcessorAbstractContract:
             def version(self) -> str:
                 return "1"
 
-            def run(self, image_bytes: bytes, settings: Mapping[str, Any]) -> ProcessorResult:
+            def run(self, data: bytes, settings: Mapping[str, Any]) -> ProcessorResult:
                 return ProcessorResult()
 
         with pytest.raises(TypeError):
@@ -63,7 +63,7 @@ class TestProcessorAbstractContract:
             def name(self) -> str:
                 return "n"
 
-            def run(self, image_bytes: bytes, settings: Mapping[str, Any]) -> ProcessorResult:
+            def run(self, data: bytes, settings: Mapping[str, Any]) -> ProcessorResult:
                 return ProcessorResult()
 
         with pytest.raises(TypeError):
@@ -123,7 +123,7 @@ class TestBackwardsCompatibilityAlias:
             def version(self) -> str:
                 return "1"
 
-            def run(self, image_bytes: bytes, settings: Mapping[str, Any]) -> ProcessorResult:
+            def run(self, data: bytes, settings: Mapping[str, Any]) -> ProcessorResult:
                 return ProcessorResult()
 
         instance = ViaAlias()

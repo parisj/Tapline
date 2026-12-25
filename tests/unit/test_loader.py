@@ -47,7 +47,7 @@ def test_load_runtime_config_success_minimal_valid(tmp_path: Path) -> None:
 
     assert isinstance(cfg, RuntimeConfig)
     assert cfg.ingest_poll_interval_sec == pytest.approx(0.25)
-    assert cfg.allowed_image_exts == [".png", ".jpg"]  # stripped + empty removed
+    assert cfg.endings == [".png", ".jpg"]  # stripped + empty removed
     assert cfg.readiness_stable_window_sec == pytest.approx(2.0)
 
     # directories: only non-empty strings, converted to Path (note: value isn't stripped in code)
@@ -259,3 +259,26 @@ def test_settings_of_an_earlier_version_are_ignored(tmp_path: Path) -> None:
     )
 
     assert load_runtime_config(path).workers_max == 2
+
+
+def test_the_endings_have_a_neutral_name_and_the_former_one_still_works(tmp_path: Path) -> None:
+    text = """
+        [ingest]
+        poll_interval_sec = 1
+        {} = [".csv"]
+
+        [readiness]
+        stable_window_sec = 1
+
+        [workers]
+
+        [directories]
+        inbox = "/tmp/inbox"
+        """
+
+    found = [
+        load_runtime_config(_write_toml(tmp_path, text.format(name))).endings
+        for name in ("endings", "allowed_image_exts")
+    ]
+
+    assert found == [[".csv"], [".csv"]]

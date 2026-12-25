@@ -1,6 +1,6 @@
 # Processors
 
-A processor is a Python class that gets the bytes of one file and returns measurements and files. The
+A processor is a Python class that gets the bytes of one file, of any kind, and returns measurements and files. The
 [README](../README.md#write-a-processor) shows a complete one.
 
 ## The contract
@@ -11,15 +11,19 @@ class Processor:
     version: str
     description: str               # one sentence for the dashboard
     settings: tuple[Setting, ...]  # what its settings file may contain
+    files: tuple[str, ...]         # endings of the files it reads, such as (".csv",), or ("*",) for every file
 
     def initialize(self, settings) -> None: ...            # once per directory, before the first file
-    def run(self, image_bytes, settings) -> ProcessorResult: ...
+    def run(self, data, settings) -> ProcessorResult: ...
 ```
 
 - `initialize` loads models and prepares what every file needs.
 - `run` computes. It does not write files, open connections or start threads. Several workers may call it at the same
   time on the same instance, so it must not change the instance.
-- An exception fails the task and is shown with its type. Raise one when the input cannot be used.
+- `files` can be left out. Then the processor gets the files with the endings in `pipeline.toml`. A folder can name
+  others with `files = [".csv"]` in `routes.toml`.
+- An exception fails the task and is shown with its type. Raise one when the input cannot be used. When its text names a
+  place, as in `Row 3: "n/a" is not a number` or `Line 12 is not valid UTF-8`, the dashboard marks that row or line.
   `decode_image` from `src/algorithms/image.py` does so for a file that is no image.
 - `self.values(settings)` gives every declared setting by its name, with the default for those the file leaves out.
 - Name and version identify results. Raise the version when the results change.
@@ -101,7 +105,7 @@ when nothing was found. A 0 would be counted as a measured 0.
 Artifact("overlay.png", "image/png", png_bytes)
 ```
 
-The dashboard shows images and JSON and offers everything else as a download. If a file cannot be stored, the task
+The dashboard shows images, JSON, tables (`text/csv`), texts and WAV sound, and offers everything else as a download. If a file cannot be stored, the task
 fails.
 
 ## Included
@@ -113,9 +117,13 @@ fails.
 | `contour_analysis` | Number, area and shape of light or dark objects |
 | `histogram_analysis` | Brightness distribution: peaks, spread, range, balance of the colours |
 | `image_quality` | Sharpness, brightness, contrast, noise, saturation |
+| `table_check` | Missing values, rows, and whether columns of numbers hold numbers, in CSV files |
+| `log_scan` | Errors per 1,000 lines of a log, and the most frequent ones |
+| `vibration` | Level and main frequency of a sensor, from a CSV file with one row per sample |
+| `sound_level` | Loudness, silence and length of WAV files |
 | `analysis_probe` | Test values from the size of a file, one for every kind of measurement |
 | `model_yolo_segmentation` | Objects, with YOLO; needs the pixi environment `ml` |
 | `model_inference` | A placeholder for a model of your own. Its score means nothing |
 
-A file that is no image fails the task. What an image does not have, such as the position of a blob when there is none,
+A file that cannot be read fails the task, with the reason. What an image does not have, such as the position of a blob when there is none,
 is left out.

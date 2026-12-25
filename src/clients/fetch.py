@@ -12,11 +12,12 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
 from src.clients.ssh import ConnectionFailedError, NotReadableError, Sftp
+from src.dispatch.endings import UNFINISHED, takes
 from src.observability.metrics import CLIENT_FILES, CLIENT_UP
 from src.utils.logging import get_logger
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Collection, Iterator, Mapping
 
     from src.clients.config import Client, Clients, RemoteFolder
     from src.clients.ssh import Entry
@@ -30,7 +31,6 @@ _DEEPEST = 8
 _KEEP_FREE = 1024**3
 _SAVE_SECONDS = 5.0
 _FORGET_SECONDS = 30 * 86400
-_PART = ".tapline-part"
 State = tuple[int, int]  # size and time of the last change
 
 
@@ -45,7 +45,7 @@ class ClientFetcher:
         self,
         clients: Clients,
         targets: dict[str, Path],
-        endings: set[str],
+        endings: Mapping[str, Collection[str]],
         data: Path,
         connect: Callable[[Client, Path], Sftp] = Sftp,
     ) -> None:
@@ -55,7 +55,7 @@ class ClientFetcher:
         self._targets = [targets[key] for key in clients.folders]
         for client in clients.clients.values():
             folders = [
-                FolderCopy(folder, targets[folder.key], endings, data / "clients" / f"{folder.key}.json")
+                FolderCopy(folder, targets[folder.key], endings[folder.key], data / "clients" / f"{folder.key}.json")
                 for folder in clients.folders.values()
                 if folder.client == client.name
             ]
@@ -117,7 +117,7 @@ class FolderCopy:
     What was copied is remembered in a file, so that a copy can be moved away without coming back.
     """
 
-    def __init__(self, remote: RemoteFolder, target: Path, endings: set[str], memory: Path) -> None:
+    def __init__(self, remote: RemoteFolder, target: Path, endings: Collection[str], memory: Path) -> None:
         self._remote = remote
         self._target = target
         self._endings = endings
@@ -199,7 +199,7 @@ class FolderCopy:
                 path = folder / entry.name
                 if entry.is_folder and len(path.parts) < _DEEPEST:
                     waiting.append(path)
-                elif entry.is_file and path.suffix.lower() in self._endings:
+                elif entry.is_file and takes(entry.name, self._endings):
                     yield str(path), entry
 
     def _copy(self, sftp: Sftp, path: str, state: State) -> bool:
@@ -209,7 +209,7 @@ class FolderCopy:
         if shutil.disk_usage(target.parent).free < size + _KEEP_FREE:
             msg = f"There is no room for {path} ({size / 1024**2:,.0f} MB)"
             raise NoRoomError(msg)
-        part = target.with_name(target.name + _PART)  # The pipeline does not look at files with this ending.
+        part = target.with_name(target.name + UNFINISHED)  # The pipeline does not look at files with this ending.
         try:
             written = 0
             with part.open("wb") as file:

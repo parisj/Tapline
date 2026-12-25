@@ -22,6 +22,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Events and stored windows of measurements say which folder they came from** (`directory_key`, and `stations` in the documents of `aggregates`). Nothing that is stored has to be changed. Windows from before have no stations, and the Flink job does not write them yet
 - New page *Connections*: a list of lines, devices, processors or metrics, and beside it everything that belongs to the chosen one. Every name leads on to what it is connected to
 
+### Any kind of file
+
+- A processor says which files it reads: `files = (".csv",)`, or `("*",)` for every file. A folder can name others in `routes.toml`
+- Tables, texts and sound have a preview, wherever a file is listed and where it is open. A failure that names a row or a line marks it
+- Four new processors: `table_check`, `log_scan`, `vibration` and `sound_level`
+- **`ingest.allowed_image_exts` is now `ingest.endings`.** The former name still works. The first parameter of `run` is `data`; processors that call it `image_bytes` keep working
+
 ### Folders and other devices
 
 - Folders can be added and left on the page *Pipeline*, not only on the command line

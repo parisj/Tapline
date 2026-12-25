@@ -166,11 +166,11 @@ class BlobDetectionProcessor(Processor):
         # Apply Gaussian blur for noise reduction (matching GPU path)
         return cv2.GaussianBlur(gray, (5, 5), 0)
 
-    def run(self, image_bytes: bytes, settings: Mapping[str, Any]) -> ProcessorResult:
+    def run(self, data: bytes, settings: Mapping[str, Any]) -> ProcessorResult:
         """Detect blobs in the image and return metrics."""
         min_blob_count = self.values(settings)["algorithm.min_blob_count"]
 
-        img = decode_image(image_bytes)
+        img = decode_image(data)
 
         # Preprocess image (GPU or CPU path)
         assert self._gpu_context is not None

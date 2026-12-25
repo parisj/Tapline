@@ -1,4 +1,4 @@
-"""Prepare stored files for the page: images and JSON. Other types can only be downloaded."""
+"""Prepare stored files for the page: images, JSON, tables, texts and sound. Other types can only be downloaded."""
 
 from src.visualization.viewers.base import Viewer, ViewerResult
 from src.visualization.viewers.registry import (

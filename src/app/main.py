@@ -22,6 +22,7 @@ from src.clients.config import load_clients
 from src.clients.fetch import ClientFetcher
 from src.config.loader import RuntimeConfig, load_runtime_config
 from src.dispatch.dispatcher import Dispatcher
+from src.dispatch.endings import endings_by_folder
 from src.dispatch.routes import RoutesConfigError, build_dispatch_plans, load_routes_toml
 from src.ingest.kafka_observer import KafkaDirectoryObserver
 from src.ingest.memory import FILE as MEMORY_FILE
@@ -85,7 +86,7 @@ def build_app(
         producer=producer,
         memory=IngestMemory(data_directory() / MEMORY_FILE),
         poll_interval_sec=cfg.ingest_poll_interval_sec,
-        allowed_exts=set(cfg.allowed_image_exts),
+        endings=endings_by_folder(loaded_routes, plans, cfg.endings),
         stable_window_sec=cfg.readiness_stable_window_sec,
     )
 
@@ -146,7 +147,7 @@ def run(cfg: RuntimeConfig, obs_config: ObservabilityConfig) -> None:
     fetcher = ClientFetcher(
         load_clients(Path("src/config/clients.toml")),
         cfg.directories,
-        set(cfg.allowed_image_exts),
+        observer.endings,
         data_directory(),
     )
 

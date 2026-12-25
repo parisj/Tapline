@@ -56,7 +56,7 @@ class ThresholdProcessor(Processor):
     def initialize(self, settings: Mapping[str, Any]) -> None:
         self._threshold = settings["threshold"]
 
-    def run(self, image_bytes: bytes, settings: Mapping[str, Any]) -> ProcessorResult:
+    def run(self, data: bytes, settings: Mapping[str, Any]) -> ProcessorResult:
         self.runs += 1
         self.running.set()
         assert self.may_finish.wait(10)
@@ -545,10 +545,10 @@ class TestLongTasks:
         self, make_pool: Callable[..., KafkaWorkerPool], image: str
     ) -> None:
         class OnlyTheSecondIsLong(ThresholdProcessor):
-            def run(self, image_bytes: bytes, settings: Mapping[str, Any]) -> ProcessorResult:
+            def run(self, data: bytes, settings: Mapping[str, Any]) -> ProcessorResult:
                 if self.runs == 1:
                     self.may_finish.clear()
-                return super().run(image_bytes, settings)
+                return super().run(data, settings)
 
         processor = OnlyTheSecondIsLong()
         consumer = FakeConsumerClient([_message(image), _message(image, 1)])
@@ -614,9 +614,9 @@ class TestLongTasks:
         seen = []
 
         class Asks(ThresholdProcessor):
-            def run(self, image_bytes: bytes, settings: Mapping[str, Any]) -> ProcessorResult:
+            def run(self, data: bytes, settings: Mapping[str, Any]) -> ProcessorResult:
                 seen.append(get_correlation_id())
-                return super().run(image_bytes, settings)
+                return super().run(data, settings)
 
         message = _message(image)
         message.headers = lambda: [("x-correlation-id", b"from-the-message")]  # type: ignore[method-assign]

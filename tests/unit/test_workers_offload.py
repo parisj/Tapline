@@ -50,13 +50,13 @@ class TestExecutionContext:
             job=task,
             algo=algo,
             settings={"k": "v"},
-            image_bytes=b"abc",
+            data=b"abc",
         )
 
         assert ctx.job is task
         assert ctx.algo is algo
         assert ctx.settings == {"k": "v"}
-        assert ctx.image_bytes == b"abc"
+        assert ctx.data == b"abc"
 
 
 class TestExecutionResult:
@@ -104,25 +104,25 @@ class TestLocalWorkerStrategy:
             job=_make_task(),
             algo=_make_algo(),
             settings={},
-            image_bytes=b"",
+            data=b"",
         )
 
         assert strat.can_handle(ctx) is True
 
-    def test_execute_invokes_algo_run_with_image_bytes_and_settings(self) -> None:
+    def test_a_processor_gets_bytes_and_settings_by_place_so_that_it_may_name_them(self) -> None:
         proc_result = ProcessorResult()
         algo = _make_algo(run_result=proc_result)
         ctx = ExecutionContext(
             job=_make_task(),
             algo=algo,
             settings={"a": 1},
-            image_bytes=b"image_data",
+            data=b"image_data",
         )
 
         strat = LocalWorkerStrategy()
         strat.execute(ctx)
 
-        algo.run.assert_called_once_with(image_bytes=b"image_data", settings={"a": 1})
+        algo.run.assert_called_once_with(b"image_data", {"a": 1})
 
     def test_execute_success_returns_filled_result(self) -> None:
         proc_result = ProcessorResult()
@@ -131,7 +131,7 @@ class TestLocalWorkerStrategy:
             job=_make_task(task_id="t-1"),
             algo=algo,
             settings={},
-            image_bytes=b"",
+            data=b"",
         )
 
         result = LocalWorkerStrategy().execute(ctx)
@@ -150,7 +150,7 @@ class TestLocalWorkerStrategy:
             job=_make_task(task_id="t-2"),
             algo=algo,
             settings={},
-            image_bytes=b"",
+            data=b"",
         )
 
         result = LocalWorkerStrategy().execute(ctx)
@@ -172,7 +172,7 @@ class TestLocalWorkerStrategy:
             job=_make_task(task_id="task-x"),
             algo=algo,
             settings={},
-            image_bytes=b"",
+            data=b"",
         )
 
         result = LocalWorkerStrategy().execute(ctx)
@@ -185,7 +185,7 @@ class TestLocalWorkerStrategy:
     def test_execute_duration_is_positive_for_slow_run(self) -> None:
         import time
 
-        def slow_run(image_bytes: bytes, settings: dict) -> ProcessorResult:
+        def slow_run(data: bytes, settings: dict) -> ProcessorResult:
             time.sleep(0.01)
             return ProcessorResult()
 
@@ -195,7 +195,7 @@ class TestLocalWorkerStrategy:
             job=_make_task(),
             algo=algo,
             settings={},
-            image_bytes=b"",
+            data=b"",
         )
 
         result = LocalWorkerStrategy().execute(ctx)
@@ -211,7 +211,7 @@ class TestLocalWorkerStrategy:
             job=_make_task(),
             algo=algo,
             settings={},
-            image_bytes=b"",
+            data=b"",
         )
 
         # Should not raise
@@ -220,7 +220,7 @@ class TestLocalWorkerStrategy:
 
     @pytest.mark.parametrize("raised", [AssertionError(), MemoryError(), SystemExit(1), asyncio.CancelledError()])
     def test_execute_fails_on_an_exception_without_a_message(self, raised: BaseException) -> None:
-        ctx = ExecutionContext(job=_make_task(), algo=_make_algo(run_side_effect=raised), settings={}, image_bytes=b"")
+        ctx = ExecutionContext(job=_make_task(), algo=_make_algo(run_side_effect=raised), settings={}, data=b"")
 
         result = LocalWorkerStrategy().execute(ctx)
 
@@ -228,7 +228,7 @@ class TestLocalWorkerStrategy:
         assert result.success is False
 
     def test_execute_fails_when_the_processor_returns_nothing(self) -> None:
-        ctx = ExecutionContext(job=_make_task(), algo=_make_algo(run_result=None), settings={}, image_bytes=b"")
+        ctx = ExecutionContext(job=_make_task(), algo=_make_algo(run_result=None), settings={}, data=b"")
 
         result = LocalWorkerStrategy().execute(ctx)
 
@@ -242,7 +242,7 @@ class TestLocalWorkerStrategy:
             job=_make_task(),
             algo=algo,
             settings={},
-            image_bytes=b"",
+            data=b"",
         )
 
         with pytest.raises(KeyboardInterrupt):

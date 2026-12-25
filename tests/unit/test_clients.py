@@ -176,7 +176,7 @@ class TestCopying:
         monkeypatch.setattr("src.clients.fetch._LONGEST_WAIT", 0.2)
         clients = Clients({"line_pc": pc.client}, {"scans": RemoteFolder("scans", "line_pc", str(pc.files))})
         data = pc.identity.parents[1]
-        fetcher = ClientFetcher(clients, {"scans": tmp_path / "scans"}, {".png"}, data)
+        fetcher = ClientFetcher(clients, {"scans": tmp_path / "scans"}, {"scans": {".png"}}, data)
         put(pc.files / "a.png", b"x")
         fetcher.start()
         try:
@@ -204,7 +204,7 @@ def test_an_answer_nobody_expected_ends_neither_the_others_nor_the_pipeline(
     monkeypatch.setattr("src.clients.fetch.LOOK_SECONDS", 0.01)
     clients = Clients({"a": Client("a", "10.0.0.1", "x", KEY)}, {"scans": RemoteFolder("scans", "a", "/x")})
     connect = MagicMock(side_effect=KeyError(999))
-    fetcher = ClientFetcher(clients, {"scans": tmp_path}, set(), tmp_path, connect=connect)
+    fetcher = ClientFetcher(clients, {"scans": tmp_path}, {"scans": set()}, tmp_path, connect=connect)
     fetcher.start()
     for _ in range(100):
         if connect.call_count > 2:

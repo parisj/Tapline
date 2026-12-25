@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -31,6 +32,7 @@ class LoadedRoute:
     version: str
     settings_relpath: str
     settings: Mapping[str, Any]
+    files: tuple[str, ...] = ()  # endings of the files that are processed, when they differ from the processor's
 
 
 def load_routes_toml(
@@ -69,6 +71,7 @@ def load_route(directory_key: str, entry: object, root: Path) -> LoadedRoute:
         version=version,
         settings_relpath=settings_rel,
         settings=_read_toml(settings_path, f"settings for {directory_key}"),
+        files=_endings(entry, where),
     )
 
 
@@ -83,6 +86,18 @@ def build_dispatch_plans(
         processor = registry.create(lr.algorithm, lr.version)  # validates existence
         plans[key] = DispatchPlan(processor=processor, settings=lr.settings)
     return plans
+
+
+def _endings(entry: Mapping[str, Any], where: str) -> tuple[str, ...]:
+    """Read the endings of a route. Left out, those of its processor hold."""
+    if "files" not in entry:
+        return ()
+    value = entry["files"]
+    is_list = isinstance(value, list) and value and all(isinstance(item, str) for item in value)
+    if not is_list or not all(item == "*" or re.fullmatch(r"\.[A-Za-z0-9]{1,10}", item) for item in value):
+        msg = f'{where}: \'files\' must be a list of endings such as [".csv"], or ["*"] for every file.'
+        raise RoutesConfigError(msg)
+    return tuple(item.lower() for item in value)
 
 
 def _read_toml(path: Path, what: str) -> dict[str, Any]:

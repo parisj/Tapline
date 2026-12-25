@@ -29,7 +29,7 @@ class RuntimeConfig:
     """Runtime configuration for the Tapline pipeline."""
 
     ingest_poll_interval_sec: float
-    allowed_image_exts: list[str]
+    endings: list[str]  # of the files that are processed, unless a folder or its processor names others
     readiness_stable_window_sec: float
     workers_max: int
     directories: dict[str, Path]
@@ -49,7 +49,8 @@ def load_runtime_config(path: Path) -> RuntimeConfig:
 
     # ingest
     poll_interval = _require_float(ingest, "poll_interval_sec")
-    exts = _require_str_list(ingest, "allowed_image_exts")
+    # Named after images before 0.2.0
+    exts = _require_str_list(ingest, "endings" if "endings" in ingest else "allowed_image_exts")
 
     # readiness
     stable = _require_float(readiness, "stable_window_sec")
@@ -67,7 +68,7 @@ def load_runtime_config(path: Path) -> RuntimeConfig:
 
     return RuntimeConfig(
         ingest_poll_interval_sec=poll_interval,
-        allowed_image_exts=exts,
+        endings=exts,
         readiness_stable_window_sec=stable,
         workers_max=workers_max,
         directories=dirs,

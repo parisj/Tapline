@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from pathlib import Path
 from statistics import fmean, stdev
 from typing import Any, BinaryIO, cast
@@ -23,6 +23,7 @@ from typing import Any, BinaryIO, cast
 from src.algorithms import registry
 from src.algorithms.settings import Setting, find_contradictions, find_problems, is_secret
 from src.config.loader import load_runtime_config
+from src.dispatch.endings import takes
 from src.dispatch.routes import load_routes_toml
 from src.setup.extend import CONFIG, Module, RefusedError
 from src.setup.review import review
@@ -71,7 +72,7 @@ class Trials:
                 msg = f"The value of {setting[:80]} must be a number, a text, true, false or a list of texts"
                 raise RefusedError(msg)
         key, path, settings, version = self._folder(name, folder)
-        files = self._newest(path, min(max(count, 1), MAX_FILES))
+        files = self._newest(path, min(max(count, 1), MAX_FILES), self._endings(key))
         asked = {"files": [str(file) for file in files], "images": min(max(images, 0), MAX_IMAGES)}
         changed = _with(settings, changes or {})
         now = {**asked, "location": registry.PROCESSORS[name, version], "settings": settings}
@@ -105,8 +106,11 @@ class Trials:
             raise RefusedError(msg)
         return key, self._project / directories[key], dict(routes[key].settings), routes[key].version
 
-    def _newest(self, folder: Path, count: int) -> list[Path]:
-        endings = set(load_runtime_config(self._project / CONFIG / "pipeline.toml").allowed_image_exts)
+    def _endings(self, key: str) -> list[str]:
+        """Return the endings of the files the pipeline would take from a folder."""
+        return next(folder.endings for folder in review(self._project / CONFIG).folders if folder.key == key)
+
+    def _newest(self, folder: Path, count: int, endings: Collection[str]) -> list[Path]:
         root = folder.resolve()
         if not root.is_dir():
             msg = f"The folder {folder.name} does not exist on the machine of the dashboard"
@@ -114,7 +118,7 @@ class Trials:
         files = []
         for path in root.rglob("*"):
             with contextlib.suppress(OSError):  # moved away while it is looked at
-                if path.suffix.lower() in endings and path.is_file() and path.resolve().is_relative_to(root):
+                if takes(path.name, endings) and path.is_file() and path.resolve().is_relative_to(root):
                     files.append((path.stat().st_mtime, path))
         if not files:
             msg = f"There are no files in the folder {folder.name} to try it with"
