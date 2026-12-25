@@ -161,6 +161,9 @@ def test_the_machine_that_falls_behind_stands_above_everything(center) -> None:
 
     expect(page.locator(".machine")).to_have_text("12 min behindAll files420 files waiting")
 
+    page = center(FAILING, load={"waiting": 5000, "is_stuck": True})
+    expect(page.locator(".machine")).to_have_text("Nothing finishedAll files5,000 files waiting for 10 min")
+
 
 @pytest.mark.parametrize("size", SIZES)
 def test_it_fits_on_one_screen_and_nothing_is_cut_off(center, size: tuple[int, int]) -> None:

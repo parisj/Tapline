@@ -9,6 +9,7 @@ import threading
 import time
 from collections import Counter
 from dataclasses import asdict, dataclass
+from functools import cached_property
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 
@@ -47,9 +48,10 @@ _MOST_FAILED = 200
 _MOST_READ = 20_000  # documents for one answer; the rest follows with the next ones
 _FEWEST_READ = 100  # of one metric
 _BEHIND_MINUTES = 5
+_CURRENT_STEPS = _NOW_SECONDS // 60 // STEP  # after that a folder counts as not in use
 _NEWEST = 3
 
-Key = tuple[str, str]  # processor and metric
+Key = tuple[str, str, str]  # processor, its version and metric
 
 
 @dataclass(frozen=True)
@@ -82,7 +84,7 @@ class _Signal:
 
     @property
     def key(self) -> Key:
-        return self.metric.processor_name, self.metric.metric_name
+        return self.metric.processor_name, self.metric.processor_version, self.metric.metric_name
 
     def figures(self, folders: Sequence[str]) -> dict[str, Any]:
         """Return the value now and the usual range, for one folder or for several together."""
@@ -113,16 +115,30 @@ class _Now:
     recent: FolderCourses | None
     troubles: list[Trouble]
 
-    def leading(self, processor: str | None) -> _Signal | None:
-        """Return the metric that stands for a processor: the one it names, otherwise a number, a share or names."""
-        own = [signal for signal in self.signals.values() if signal.metric.processor_name == processor]
-        named = next((folder.leading for folder in self.folders if folder.processor == processor), "")
+    @cached_property
+    def _leading(self) -> dict[str, _Signal]:
+        """The metric that stands for each folder: the one its processor names, otherwise a number, a share or names."""
+        named = {folder.key: folder.leading for folder in self.folders}
+        found: dict[str, _Signal] = {}
 
-        def rank(signal: _Signal) -> tuple[bool, int, str]:
+        def rank(signal: _Signal, folder: str) -> tuple[bool, int, str]:
             name = signal.metric.metric_name
-            return name != named, ("number", "share", "names").index(signal.kind), name
+            return name != named[folder], ("number", "share", "names").index(signal.kind), name
 
-        return min(own, key=rank, default=None)
+        for signal in self.signals.values():
+            for folder in signal.folders:
+                if folder not in found or rank(signal, folder) < rank(found[folder], folder):
+                    found[folder] = signal
+        return found
+
+    def leading(self, folder: str) -> _Signal | None:
+        """Return the metric that stands for a folder."""
+        return self._leading.get(folder)
+
+    def of(self, folder: str, metric: str) -> _Signal | None:
+        """Return a metric of a folder."""
+        own = (one for one in self.signals.values() if one.metric.metric_name == metric and folder in one.folders)
+        return next(own, None)
 
 
 class SignalService:
@@ -173,32 +189,31 @@ class SignalService:
             now = self._current()
             period = _Period.of(now.at, seconds)
             since = {(key, one.metric): one.since for one in now.troubles for key in one.folders}
+            groups = {folder.key: place_of(folder).group for folder in now.folders}
             rows = []
             for signal in now.signals.values():
                 if metric and signal.metric.metric_name != metric:
                     continue
                 if processor and signal.metric.processor_name != processor:
                     continue
-                is_leading = now.leading(signal.metric.processor_name) is signal
-                if not (metric or folder or is_leading):
-                    continue
                 own = [
-                    one.key
-                    for one in now.folders
-                    if one.processor == signal.metric.processor_name
-                    and group in {None, place_of(one).group}
-                    and folder in {None, one.key}
+                    key
+                    for key in signal.folders
+                    if group in {None, groups[key]}
+                    and folder in {None, key}
+                    and (metric or folder or now.leading(key) is signal)
                 ]
                 curves = period.curves(signal.course, own)
                 rows += [
                     {
                         "folder": key,
                         "processor": signal.metric.processor_name,
+                        "version": signal.metric.processor_version,
                         "metric": signal.metric.metric_name,
                         "kind": signal.kind,
                         "unit": signal.course.unit,
                         "name": signal.course.leading,
-                        "is_leading": is_leading,
+                        "is_leading": now.leading(key) is signal,
                         **signal.figures([key]),
                         "since": since.get((key, None)) or since.get((key, signal.metric.metric_name)),
                         "values": _plain(curve),
@@ -227,19 +242,19 @@ class SignalService:
             return {}, False
         try:
             found = discovery.discover_metrics_from_minio(refresh=True, time_range_minutes=MINUTES)
-            used = {folder.processor for folder in folders}
-            newest = _newest_versions([metric for metric in found if metric.processor_name in used and _kind(metric)])
-            most = max(_FEWEST_READ, _MOST_READ // max(1, len(newest)))
+            versions = _versions_in_use(folders, found)
+            shown = [metric for metric in found if _name_of(metric) in versions.values() and _kind(metric)]
+            most = max(_FEWEST_READ, _MOST_READ // max(1, len(shown)))
             is_complete = True
             signals = {}
-            for metric in newest:
+            for metric in sorted(shown, key=lambda one: (one.metric_name, _name_of(one))):
                 name = (metric.processor_name, metric.processor_version, metric.metric_name)
                 course = self._courses.setdefault(name, SignalCourse())
                 course.forget(at - 2 * MINUTES * 60)
                 windows, is_all = discovery.new_windows(metric, MINUTES, course.known, most)
                 course.add(windows)
                 is_complete = is_complete and is_all
-                own = [folder.key for folder in folders if folder.processor == metric.processor_name]
+                own = [key for key, name in versions.items() if name == _name_of(metric)]
                 until = int(at) // 60
                 kind = _kind(metric) or ""
                 day, range_ = _day_of(kind, *course.steps(own, until, STEP, _DAY_STEPS))
@@ -288,6 +303,7 @@ class SignalService:
                 **asdict(load),
                 "per_minute": per_minute,
                 "behind_minutes": behind if behind is not None and behind >= _BEHIND_MINUTES else None,
+                "is_stuck": bool(load.waiting and load.waited and finished == 0),
             },
         }
 
@@ -345,18 +361,34 @@ def _day_of(kind: str, totals: Numbers, counts: Numbers) -> tuple[Numbers, Numbe
     return day, usual(day) if kind == "number" else usual_share(totals, counts)
 
 
-def _newest_versions(found: Sequence[MetricInfo]) -> list[MetricInfo]:
-    """Keep the version of every metric that measured last."""
-    kept: dict[Key, MetricInfo] = {}
+def _name_of(metric: MetricInfo) -> tuple[str, str]:
+    return metric.processor_name, metric.processor_version
+
+
+def _versions_in_use(folders: Sequence[Folder], found: Sequence[MetricInfo]) -> dict[str, tuple[str, str]]:
+    """Return the processor and version whose measurements count for each folder: only those are made in the same way.
+
+    That is the version in its settings. As long as nothing was measured with it, it is the one that measured last.
+    """
+    newest: dict[str, MetricInfo] = {}
     for metric in found:
-        key = metric.processor_name, metric.metric_name
-        if key not in kept or _measured_at(metric) > _measured_at(kept[key]):
-            kept[key] = metric
-    return [kept[key] for key in sorted(kept, key=lambda key: (key[1], key[0]))]
+        known = newest.get(metric.processor_name)
+        if known is None or _measured_at(metric) > _measured_at(known):
+            newest[metric.processor_name] = metric
+    measured = {_name_of(metric) for metric in found}
+    in_use = {}
+    for folder in folders:
+        wanted = str(folder.processor), str(folder.version)
+        if wanted in measured:
+            in_use[folder.key] = wanted
+        elif wanted[0] in newest:
+            in_use[folder.key] = _name_of(newest[wanted[0]])
+    return in_use
 
 
 def _measured_at(metric: MetricInfo) -> str:
-    return (metric.artifact_key or "").split("/", 3)[-1]
+    """Return the place in time of the newest window, which is the end of its key without what tells it from others."""
+    return (metric.artifact_key or "").split("/", 3)[-1].rsplit("-", 1)[0]
 
 
 def _drifting(signals: Iterable[_Signal], at: float) -> list[Trouble]:
@@ -368,7 +400,8 @@ def _drifting(signals: Iterable[_Signal], at: float) -> list[Trouble]:
             continue
         for key, values, (low, high) in zip(signal.folders, signal.day, signal.usual, strict=True):
             begin = outside_since(values, low, high)
-            if begin is not None:
+            is_current = not np.isnan(values[-_CURRENT_STEPS:]).all()  # What was odd before the end of work is over.
+            if begin is not None and is_current:
                 since = 60.0 * (first + begin * STEP)
                 found.append(Trouble(Kind.DRIFTING, (key,), since, metric=signal.metric.metric_name))
     return found
@@ -385,7 +418,7 @@ def _described(signal: _Signal, now: _Now, period: _Period) -> dict[str, Any]:
         "kind": signal.kind,
         "unit": signal.course.unit,
         "name": signal.course.leading,
-        "is_leading": now.leading(metric.processor_name) is signal,
+        "is_leading": bool(signal.folders) and now.leading(signal.folders[0]) is signal,
         **signal.figures(signal.folders),
         "values": _plain(period.curve(signal.course, signal.folders)),
         "folders": len(own),
@@ -438,10 +471,11 @@ def _explained(
     by_key = {folder.key: folder for folder in now.folders}
     processors = {by_key[key].processor for key in trouble.folders}
     processor = by_key[trouble.folders[0]].processor
-    signal = now.signals.get((str(processor), trouble.metric)) if trouble.metric else now.leading(processor)
+    first = trouble.folders[0]
+    signal = now.of(first, trouble.metric) if trouble.metric else now.leading(first)
     own = [file for file in failed if trouble.kind == Kind.FAILING and file["folder"] in trouble.folders]
     reasons = Counter(file["error"] for file in own if file["error"])
-    same = [key for key in trouble.folders if by_key[key].processor == processor]
+    same = [key for key in trouble.folders if signal is None or key in signal.folders]
     last = max((newest[key] for key in same if key in newest), key=lambda file: str(file["at"]), default=None)
     return {
         **asdict(trouble),
@@ -461,8 +495,8 @@ def _newest_files(now: _Now, newest: Mapping[str, dict[str, Any]]) -> list[dict[
     found: dict[str, dict[str, Any]] = {}
     for file in sorted(newest.values(), key=lambda file: str(file["at"]), reverse=True):
         folder = by_key.get(file["folder"])
-        signal = now.leading(folder.processor) if folder else None
-        if folder and signal and str(folder.processor) not in found and folder.key in signal.folders:
+        signal = now.leading(folder.key) if folder else None
+        if folder and signal and str(folder.processor) not in found:
             found[str(folder.processor)] = {
                 "file": file,
                 "folder": folder.key,

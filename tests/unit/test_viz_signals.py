@@ -11,6 +11,7 @@ import pytest
 from src.setup.review import Folder
 from src.visualization.discovery import MetricInfo
 from src.visualization.services.pipeline_stats import FolderCourses, Load, PipelineStats
+from src.visualization.services.prometheus_service import PrometheusQueryResult
 from src.visualization.services.signals import SignalService, place_of
 from tests.unit.test_viz_pipeline_stats import UP, FakePrometheus
 
@@ -191,12 +192,39 @@ class TestSignals:
 
         assert service(WELL, metrics={"centre": []}, infos=[info]).describe(3600)["signals"] == []
 
-    def test_the_version_that_measured_last_counts(self) -> None:
-        old, new = metric("width", version="1.0.0", at=END - 90), metric("width", version="1.1.0", at=END)
+    def test_a_folder_shows_what_its_own_version_measured(self) -> None:
+        """Another version may measure in another way, so its values say nothing about this folder."""
+        both = [Folder("a", "input/a", "edges", "1.0.0"), Folder("b", "input/b", "edges", "2.0.0")]
+        infos = [metric("width", version=version, at=END - i) for i, version in enumerate(("1.0.0", "2.0.0"))]
+        for found in (infos, infos[::-1]):  # whichever measured last
+            answer = service(WELL, metrics={"width": measured({"a": 13.0})}, infos=found, folders=both)
 
-        (signal,) = service(WELL, metrics={"width": measured()}, infos=[new, old]).describe(3600)["signals"]
+            assert {one["version"]: one["folders"] for one in answer.describe(3600)["signals"]} == {
+                "1.0.0": 1,
+                "2.0.0": 1,
+            }
+            rows = answer.values(3600, metric="width")["rows"]
+            assert [(row["folder"], row["version"], row["is_leading"]) for row in rows] == [
+                ("a", "1.0.0", True),
+                ("b", "2.0.0", True),
+            ]
+            assert [one["folders"] for one in answer.describe(3600)["attention"]] == [("a",)]
 
-        assert signal["version"] == "1.1.0"
+    def test_until_a_new_version_has_measured_the_former_one_is_shown(self) -> None:
+        updated = [Folder("a", "input/a", "edges", "3.0.0")]
+        infos = [metric("width", version="1.0.0", at=END - 90), metric("width", version="2.0.0", at=END)]
+
+        (signal,) = service(WELL, metrics={"width": measured()}, infos=infos, folders=updated).describe(3600)["signals"]
+
+        assert signal["version"] == "2.0.0"
+
+    def test_what_was_odd_before_the_end_of_work_is_no_problem_the_next_morning(self) -> None:
+        earlier = [
+            window(minute - 480, {"a": 13.0 if minute >= END - 50 else steady(minute)})
+            for minute in range(END - 600, END)
+        ]
+
+        assert service(WELL, metrics={"width": earlier}).describe(3600)["attention"] == []
 
     def test_the_metric_a_processor_names_stands_for_it(self) -> None:
         named = [Folder("a", "input/a", "edges", "1.0.0", leading="width")]
@@ -306,6 +334,17 @@ def test_the_machine_falls_behind_when_minutes_of_work_wait(waiting: int, minute
     assert answer["load"]["behind_minutes"] == minutes
 
 
+def test_files_that_wait_while_nothing_is_finished_are_stuck() -> None:
+    """A rate of nothing cannot say how many minutes of work wait. A rush that has just begun is no trouble."""
+    nothing = courses({"a": [1] * 40 + [0] * 20})
+
+    stuck = service(nothing, load=Load(5000, 8, 8, waited=4900)).describe(3600)["load"]
+    rush = service(nothing, load=Load(5000, 8, 8, waited=0)).describe(3600)["load"]
+    busy = service(courses({"a": [1] * 60}), load=Load(9, 8, 8, waited=9)).describe(3600)["load"]
+
+    assert [one["is_stuck"] for one in (stuck, rush, busy)] == [True, False, False]
+
+
 def test_many_screens_ask_once() -> None:
     asked = service(courses({"a": [1] * 60}))
 
@@ -332,6 +371,20 @@ def test_files_per_step_come_by_folder_and_a_step_nobody_reported_on_is_unknown(
     assert found is not None
     assert found.completed == {"a": [2, None, 0]}
     assert found.was_up == [True, False, True]
+
+
+@pytest.mark.parametrize("missing", ["tapline_tasks_completed_total", "tapline_tasks_failed_total"])
+def test_one_question_without_an_answer_makes_all_of_it_unknown(missing: str) -> None:
+    """Without the failures every folder would look well, and without the others every file would have failed."""
+    prometheus = FakePrometheus({**UP, "range 0 * (max(": [{"metric": {}, "values": [[60, "0"]]}]})
+    ask = prometheus.query_range
+
+    def refuse(promql: str, *period: str) -> PrometheusQueryResult:
+        return PrometheusQueryResult(success=False, data={}) if missing in promql else ask(promql, *period)
+
+    prometheus.query_range = refuse  # type: ignore[method-assign]
+
+    assert PipelineStats(prometheus).by_folder(180, 60, now=180) is None
 
 
 def test_the_load_is_unknown_without_an_answer() -> None:

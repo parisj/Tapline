@@ -7,7 +7,6 @@ most frequent one is kept.
 
 from __future__ import annotations
 
-from collections import Counter
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -17,7 +16,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
 
 MINUTES = 1440
-_MOST_NAMES = 12  # of one metric; the others count to the total only
+_MOST_NAMES = 12  # of one metric; the rarest one makes room for a new one
 
 Numbers = np.ndarray[Any, np.dtype[np.float64]]
 
@@ -29,6 +28,10 @@ class _Day:
     minute: np.ndarray[Any, np.dtype[np.int64]] = field(default_factory=lambda: np.full(MINUTES, -1, np.int64))
     total: Numbers = field(default_factory=lambda: np.zeros(MINUTES))
     count: Numbers = field(default_factory=lambda: np.zeros(MINUTES))
+
+    def amount(self, since: int) -> float:
+        """Return how many values there were after a minute."""
+        return float(self.count[self.minute > since].sum())
 
     def add(self, minute: int, total: float, count: float) -> None:
         at = minute % MINUTES
@@ -47,7 +50,7 @@ class SignalCourse:
         self._numbers: dict[str, _Day] = {}
         self._names: dict[str, dict[str, _Day]] = {}  # by folder and name
         self._all_names: dict[str, _Day] = {}  # by folder: how many values of any name
-        self._tally: Counter[str] = Counter()
+        self._tally: dict[str, _Day] = {}  # by name, in all folders together
         self._read: dict[str, float] = {}  # the documents that were added, with the end of their windows
         self.unit: str | None = None
 
@@ -59,7 +62,10 @@ class SignalCourse:
     @property
     def leading(self) -> str | None:
         """The most frequent name, or None when numbers are measured."""
-        return None if self._numbers or not self._tally else max(self._tally, key=lambda name: self._tally[name])
+        if self._numbers or not self._tally:
+            return None
+        newest = max(int(day.minute.max()) for day in self._tally.values())
+        return max(self._tally, key=lambda name: self._tally[name].amount(newest - MINUTES))
 
     @property
     def folders(self) -> list[str]:
@@ -86,9 +92,17 @@ class SignalCourse:
             return
         self._all_names.setdefault(folder, _Day()).add(minute, 0, sum(tally.values()))
         for name, count in tally.items():
-            if name in self._tally or len(self._tally) < _MOST_NAMES:
-                self._tally[name] += count
-                self._names.setdefault(folder, {}).setdefault(name, _Day()).add(minute, count, count)
+            if name not in self._tally and len(self._tally) >= _MOST_NAMES:
+                self._drop_rarest(minute)
+            self._tally.setdefault(name, _Day()).add(minute, count, count)
+            self._names.setdefault(folder, {}).setdefault(name, _Day()).add(minute, count, count)
+
+    def _drop_rarest(self, now: int) -> None:
+        """Make room for a name. The one that was seen least in the day before goes."""
+        rarest = min(self._tally, key=lambda name: self._tally[name].amount(now - MINUTES))
+        del self._tally[rarest]
+        for names in self._names.values():
+            names.pop(rarest, None)
 
     def forget(self, before: float) -> None:
         """Forget the keys of windows nobody will ask for again."""

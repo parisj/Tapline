@@ -75,6 +75,13 @@ def test_a_folder_is_not_silent_when_nobody_reported() -> None:
     assert look([*STEADY[:40], *[None] * 20]) is None
 
 
+def test_a_restart_during_an_outage_does_not_hide_it() -> None:
+    found = look([*STEADY[:40], *[0] * 6, None, *[0] * 13])
+
+    assert found is not None
+    assert (found.kind, found.since) == (Kind.SILENT, TIMES[39])
+
+
 SOURCES = [Source(f"{group}{i}", f"processor{i % 4}", group) for group in ("weld", "paint") for i in range(8)]
 
 

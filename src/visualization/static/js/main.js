@@ -12,7 +12,7 @@ import { createSearch } from "./search.js";
 import { CHANGED, ROLES, includes, session } from "./session.js";
 import * as account from "./views/account.js";
 import * as control from "./views/control.js";
-import { hrefOf } from "./views/control.js";
+import { hrefOf, isTwice } from "./views/control.js";
 import * as files from "./views/files.js";
 import * as log from "./views/log.js";
 import * as pipeline from "./views/pipeline.js";
@@ -114,10 +114,10 @@ function markPlace() {
 }
 
 /** The signal a page is about: { metric, processor }, also when only the folder is named. */
-function currentOf({ metric, processor, folder, group }) {
+function currentOf({ metric, processor, version, folder, group }) {
   if (!measured || group && !metric) return null;
   const owner = processor ?? measured.folders.find(({ key }) => key === folder)?.processor;
-  return measured.signals.find((one) => (metric ? one.metric === metric && (!owner || one.processor === owner) : one.processor === owner && one.is_leading)) ?? null;
+  return measured.signals.find((one) => (metric ? one.metric === metric && (!owner || one.processor === owner) && (!version || one.version === version) : one.processor === owner && one.is_leading)) ?? null;
 }
 
 function load(target) {
@@ -318,7 +318,7 @@ function drawTree() {
   if (tree.dataset.shown === text) return;
   tree.dataset.shown = text;
   tree.replaceChildren(
-    ...shown.map((one) => h("a", { href: hrefOf(one, folders), title: words(one.processor), "aria-current": one === here && "page" }, h("span", null, words(one.metric)), h("span", { class: "wrong", title: one.wrong ? `${plural(one.wrong, "folder")} with a problem` : null }, one.wrong ? count(one.wrong) : ""))),
+    ...shown.map((one) => h("a", { href: hrefOf(one, folders, isTwice(one, all)), title: words(one.processor), "aria-current": one === here && "page" }, h("span", null, words(one.metric)), h("span", { class: "wrong", title: one.wrong ? `${plural(one.wrong, "folder")} with a problem` : null }, one.wrong ? count(one.wrong) : ""))),
   );
 }
 

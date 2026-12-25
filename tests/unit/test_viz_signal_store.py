@@ -51,6 +51,20 @@ def test_windows_nobody_asks_for_are_forgotten() -> None:
     assert set(course.known) == {"2"}
 
 
+def test_a_new_name_takes_the_place_of_a_rare_one() -> None:
+    def named(minute: int, **tally: int) -> dict:
+        sums = {"a": {"count": sum(tally.values()), "numeric_count": 0, "sum": 0.0, "tally": tally}}
+        return {"window_start_unix": minute * 60, "window_end_unix": minute * 60 + 60, "folders": sums}
+
+    course = SignalCourse()
+    course.add([(f"old{i}", named(i, **{f"old{i}": 1})) for i in range(12)])
+    course.add([(f"new{i}", named(100 + i, new=3)) for i in range(20)])
+
+    assert course.leading == "new"
+    totals, counts = course.steps(["a"], end=120, step=20, count=1)
+    assert (totals[0, 0], counts[0, 0]) == (60, 60)
+
+
 def test_half_a_day_of_odd_values_does_not_make_them_usual() -> None:
     values = np.array([[10.0, 10.2, 9.8] * 28 + [30.0] * 60])
 

@@ -6,7 +6,7 @@ import { curve } from "../curve.js";
 import { h } from "../dom.js";
 import { fileLink, nameOf, preview } from "../file.js";
 import { clock, count, percent, since, words } from "../format.js";
-import { breakable, empty, heading, loading, notice, processorLink, tabs, when } from "../parts.js";
+import { UNREAD, breakable, empty, heading, loading, notice, processorLink, tabs, when } from "../parts.js";
 import { ALL, MINUTES, RANGES, rangeChoice } from "../range.js";
 import { address } from "../router.js";
 import { figure, fits, isWrong, placeOf, range as rangeOf, to, together, wrongFirst } from "../signals.js";
@@ -24,14 +24,14 @@ export const local = ["text", "all"];
 
 export const title = ({ metric, group, folder }) => (folder ? words(folder) : metric ? words(metric) : group ? words(group) : "Signals");
 
-export function load({ range, metric, processor, group, folder, tab }) {
+export function load({ range, metric, processor, version: chosen, group, folder, tab }) {
   if (tab === "values" && metric) {
     const minutes = MINUTES[range]; // none for all
     const signals = get("signals", { range: range === ALL ? "24h" : range });
     const version = (answer) => answer.data?.signals.find((one) => one.metric === metric && one.processor === processor)?.version;
     return {
       signals,
-      metric: signals.then((answer) => get(`metrics/${encodeURIComponent(metric)}/data`, { algorithm: processor, version: version(answer), time_range: minutes })),
+      metric: signals.then((answer) => get(`metrics/${encodeURIComponent(metric)}/data`, { algorithm: processor, version: chosen ?? version(answer), time_range: minutes })),
       compared: get("comparison", { metric, time_range: minutes }),
     };
   }
@@ -72,16 +72,16 @@ const crumbs = (...steps) => h("span", { class: "crumbs" }, steps.map(([name, hr
 const controls = (params, options) => [filter(params), rangeChoice(params.range, (range) => address("signals", { ...params, range }), options)];
 
 /** All metrics, and with a text also the single places that fit it. */
-function everything({ signals, attention, times }, params, folders) {
+function everything({ signals, attention, times, complete }, params, folders) {
   const { text } = params;
   const head = heading("Signals", controls(params));
-  if (!signals.length) return [head, empty("Nothing was measured yet.")];
+  if (!signals.length) return [head, complete ? empty("Nothing was measured yet.") : notice(UNREAD)];
   const shown = wrongFirst(signals.filter(({ metric, processor }) => fits(text, metric, processor)), ({ wrong }) => wrong > 0);
   const places = text ? [...folders.values()].filter((one) => fits(text, one.name, one.group, one.processor, one.key)) : [];
   if (!shown.length && !places.length) return [head, empty("Nothing has this name.")];
   return [
     head,
-    shown.length > 0 && h("section", { class: "signal-rows", "aria-label": "Signals" }, rowsHead(times, "Usually"), shown.map((signal) => signalOf(signal, attention, folders, times))),
+    shown.length > 0 && h("section", { class: "signal-rows", "aria-label": "Signals" }, rowsHead(times, "Usually"), shown.map((signal) => signalOf(signal, signals, attention, folders, times))),
     places.length > 0 &&
       h(
         "section",
@@ -96,8 +96,8 @@ const moment = (time) => (typeof time === "number" ? new Date(time * 1000).toISO
 
 /** One metric in its folders, or the folders of one group. Many are shown by their groups first. */
 function level(parts, params, folders) {
-  const { metric, processor, group, tab, text } = params;
-  const own = parts.signals.data.signals.find((one) => one.metric === metric && (!processor || one.processor === processor));
+  const { metric, processor, version, group, tab, text } = params;
+  const own = parts.signals.data.signals.find((one) => one.metric === metric && (!processor || one.processor === processor) && (!version || one.version === version));
   const views = metric && !group && [["", "Course"], ["values", "Values"]];
   const parent = crumbs(["Signals", to({})], ...(metric && group ? [[words(metric), to({ metric, processor })]] : []));
   const about = metric ? [own && processorLink(own.processor), own?.usual && `, usually ${rangeOf(own.usual, own)}${own.unit ? ` ${own.unit}` : ""}`] : null;
@@ -106,9 +106,10 @@ function level(parts, params, folders) {
   if (tab === "values") return [head, valuesOf(parts, params, folders)];
   if (!parts.values) return [head, loading()];
   if (!parts.values.ok) return [head, notice(failure(parts.values, "The values are"))];
-  const { rows: found, times } = parts.values.data;
+  const { rows: all, times, complete } = parts.values.data;
+  const found = version ? all.filter((row) => row.version === version) : all;
   const rows = found.filter((row) => folders.has(row.folder)).filter((row) => fits(text, folders.get(row.folder).name, folders.get(row.folder).group, row.metric, row.folder));
-  if (!rows.length) return [head, empty(text ? "Nothing has this name." : "Nothing was measured here yet.")];
+  if (!rows.length) return [head, text ? empty("Nothing has this name.") : unmeasured(complete)];
   const groups = new Set(found.map((row) => folders.get(row.folder)?.group));
   if (metric && !group && !text && found.length > MANY && groups.size > 1) return [head, byGroup(rows, times, params, folders)];
   const isMixed = !metric;
@@ -129,17 +130,19 @@ function level(parts, params, folders) {
   ];
 }
 
-function byGroup(rows, times, { metric, processor }, folders) {
+const unmeasured = (complete) => (complete ? empty("Nothing was measured here yet.") : notice(UNREAD));
+
+function byGroup(rows, times, { metric, processor, version }, folders) {
   const groups = Map.groupBy(rows, (row) => folders.get(row.folder).group ?? row.folder);
   const joined = [...groups].map(([group, own]) => {
     const wrong = own.filter((row) => row.since && isWrong(folders.get(row.folder)));
-    return { ...own[0], ...together(own), group, wrong: wrong.length, folders: own.length, isSilent: wrong.length === own.length && wrong.every((row) => folders.get(row.folder).state === "silent") };
+    return { ...own[0], ...together(own), group, folder: folders.get(own[0].folder).group ? null : own[0].folder, wrong: wrong.length, folders: own.length, isSilent: wrong.length === own.length && wrong.every((row) => folders.get(row.folder).state === "silent") };
   });
   return h(
     "section",
     { class: "signal-rows", "aria-label": words(metric) },
     rowsHead(times, "Usually"),
-    wrongFirst(joined, ({ wrong }) => wrong > 0).map((one) => signalRow(one, times, { href: to({ metric, processor, group: one.group }), name: words(one.group), more: count(one.folders) })),
+    wrongFirst(joined, ({ wrong }) => wrong > 0).map((one) => signalRow(one, times, { href: one.folder ? to({ metric, folder: one.folder }) : to({ metric, processor, version, group: one.group }), name: words(one.group), more: count(one.folders) })),
   );
 }
 
@@ -168,7 +171,7 @@ function single(parts, params, folders) {
       "div",
       { class: "single" },
       reading(row, cause, folder),
-      row ? course(row, parts.values.data.times, folder, name) : h("p", { class: "muted" }, "Nothing was measured here yet."),
+      row ? course(row, parts.values.data.times, folder, name) : unmeasured(parts.values.data.complete),
       h("div", { class: "single-files" }, newestFile(parts.files, cause), fileList(parts.files, params, folder)),
     ),
   ];

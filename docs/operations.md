@@ -350,10 +350,11 @@ together, and so do those of one device.
 | *−33.2 dB, usually −25.6 to −20.9* | The last three known steps of 10 minutes, or more, are outside of the usual range |
 | *No connection* | The last look at a device failed |
 | *12 min behind* | More than 5 minutes of work are waiting |
+| *Nothing finished* | Files wait now and did 10 minutes ago, and none was finished in between |
 
 **What is usual** is said for every number in every folder, from its means over 10 minutes in the last 24 hours: their
 median, plus and minus 3.5 times the usual distance from it (the median distance, made comparable with a standard
-deviation), and at least 2 % of the median. It takes two hours of values. A new level becomes the usual one after half a
+deviation), and at least 2 % of the median. It takes two hours of values, all by the version of the processor the folder uses. A new level becomes the usual one after half a
 day. Shares, such as *in focus*, have a range too, but leaving it is no problem: of a few files a share jumps by chance.
 
 What begins within 10 minutes with the same problem is one entry: two folders or more of a group with the same processor,

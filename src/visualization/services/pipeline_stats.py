@@ -30,6 +30,9 @@ _WAITING = (
     " - (sum(tapline_tasks_failed_total) or 0 * sum(tapline_tasks_created_total))"
 )
 
+_BEFORE = 600  # seconds; what waited then and still does, while nothing was finished, is stuck
+_WAITED = _WAITING.replace("_total)", f"_total offset {_BEFORE}s)")
+
 Point = dict[str, float | None]
 Streams = dict[str, list[float | None]]
 
@@ -73,6 +76,7 @@ class Load:
     waiting: int | None
     busy: int | None
     workers: int | None
+    waited: int | None = None  # how many waited ten minutes ago
 
 
 def count_in_window(metric: str, seconds: int) -> str:
@@ -146,15 +150,28 @@ class PipelineStats:
         return None if self._reason_for_no_data(seconds) else self._by_processor(seconds)
 
     def by_folder(self, seconds: int, step: int, now: float | None = None) -> FolderCourses | None:
-        """Return how many files every watched folder finished per step, or None when that is unknown."""
+        """Return how many files every watched folder finished per step, or None when that is unknown.
+
+        One question that is not answered makes all of it unknown: without the failures every folder would look well.
+        """
         if self._reason_for_no_data(seconds):
             return None
         end = int(time.time() if now is None else now)
         times = range(end - seconds + step, end + 1, step)
-        up = self._per_step(f"0 * {_was_up(step)}", times, "").get("", {})
+        questions = (
+            (f"0 * {_was_up(step)}", ""),
+            *(
+                (f"sum by (directory_key) ({count_in_window(metric, step)})", "directory_key")
+                for metric in (_COMPLETED, _FAILED)
+            ),
+        )
+        answers = [self._answered(promql, times, label) for promql, label in questions]
+        if None in answers:
+            return None
+        reported, completed, failed = (answer or {} for answer in answers)
+        up = reported.get("", {})
 
-        def courses(metric: str) -> dict[str, list[int | None]]:
-            found = self._per_step(f"sum by (directory_key) ({count_in_window(metric, step)})", times, "directory_key")
+        def courses(found: dict[str, dict[float, float]]) -> dict[str, list[int | None]]:
             return {
                 key: [round(values.get(at, 0.0)) if at in up or at in values else None for at in times]
                 for key, values in found.items()
@@ -162,15 +179,16 @@ class PipelineStats:
             }
 
         return FolderCourses(
-            [float(at) for at in times], courses(_COMPLETED), courses(_FAILED), [at in up for at in times]
+            [float(at) for at in times], courses(completed), courses(failed), [at in up for at in times]
         )
 
     def load(self) -> Load:
         """Return what waits and how many workers are busy, right now."""
-        waiting, busy, workers = (
-            self._now(promql) for promql in (_WAITING, "sum(tapline_workers_active)", "max(tapline_worker_pool_size)")
+        waiting, busy, workers, waited = (
+            self._now(promql)
+            for promql in (_WAITING, "sum(tapline_workers_active)", "max(tapline_worker_pool_size)", _WAITED)
         )
-        return Load(None if waiting is None else max(0, waiting), busy, workers)
+        return Load(None if waiting is None else max(0, waiting), busy, workers, waited)
 
     def _now(self, promql: str) -> int | None:
         rows = self._rows(self._prometheus.query(promql))
@@ -245,12 +263,18 @@ class PipelineStats:
 
     def _per_step(self, promql: str, times: range, label: str) -> dict[str, dict[float, float]]:
         """Evaluate the query at every step and return the results by the label."""
+        return self._answered(promql, times, label) or {}
+
+    def _answered(self, promql: str, times: range, label: str) -> dict[str, dict[float, float]] | None:
+        """Do the same, and return None when there is no answer."""
         rows = self._rows(self._prometheus.query_range(promql, str(times[0]), str(times[-1]), str(times.step)))
+        if rows is None:
+            return None
         return {
             row["metric"].get(label, ""): {
                 at: number for at, value in row["values"] if (number := _number(value)) is not None
             }
-            for row in rows or []
+            for row in rows
         }
 
     @staticmethod

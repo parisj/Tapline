@@ -134,9 +134,12 @@ def _silent(busy: Sequence[int], counts: Counts, times: Sequence[float], step: f
     usual = pauses[-2]  # What happened once may have been an outage. What happens twice is how the folder works.
     found = []
     for before, after in pairwise([*busy, len(counts)]):
-        pause = after - before - 1
-        is_known = None not in counts[before:after]  # When nobody reports, nobody knows whether files came.
-        if is_known and pause * step >= SHORTEST_SILENCE and pause > SILENCE * usual:
+        # When nobody reports, nobody knows whether files came. Only what is known in one piece counts, so a restart of
+        # the pipeline during an outage does not hide the outage.
+        unknown = [i for i in range(before, after) if counts[i] is None]
+        begin = unknown[-1] if unknown else before
+        pause = after - begin - 1
+        if pause * step >= SHORTEST_SILENCE and pause > SILENCE * usual:
             until = times[after] - step if after < len(counts) else None
             found.append(Episode(Kind.SILENT, times[before], until))
     return found

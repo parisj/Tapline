@@ -137,21 +137,53 @@ def test_hundreds_of_folders_are_shown_by_their_groups_first(open_page) -> None:
             return
         one = next(folder for folder in body["folders"] if folder["processor"] == "blob_detection")
         body["folders"] = [{**one, "key": f"s{i}", "name": f"tray_{i}", "group": f"site_{i % 8}"} for i in range(400)]
+        body["folders"][0].update(group=None, name="alone")
 
     def prepare(page: Page) -> None:
         answer_with(page, re.compile(r"/api/signals(/values)?\?"), grow)
 
     page = open_page("#/signals?metric=blob_count&processor=blob_detection", prepare=prepare)
-    expect(page.locator("a.signal-row")).to_have_count(8)
-    expect(page.locator("a.signal-row").first).to_contain_text("50")
+    expect(page.locator("a.signal-row")).to_have_count(9)
+    expect(page.locator("a.signal-row").first).to_have_attribute("href", re.compile("folder=s0$"))  # it has no group
+    expect(page.locator("a.signal-row").nth(1)).to_contain_text("50")
 
-    page.locator("a.signal-row").first.click()
+    page.locator("a.signal-row").nth(1).click()
 
-    expect(page.locator("h1")).to_have_text("Blob count, Site 0")
+    expect(page.locator("h1")).to_have_text("Blob count, Site 1")
     expect(page.locator("a.signal-row")).to_have_count(200)  # the made-up answer ignores the group
     page.get_by_role("link", name="200 more").click()
     expect(page.locator("a.signal-row")).to_have_count(400)
     assert page.evaluate("document.documentElement.scrollWidth") <= 1280
+
+
+def test_what_cannot_be_read_is_not_called_unmeasured(open_page) -> None:
+    def forget(body: dict) -> None:
+        body.update(complete=False)
+        body.update({"rows": []} if "rows" in body else {"signals": []})
+
+    def prepare(page: Page) -> None:
+        answer_with(page, re.compile(r"/api/signals(/values)?\?"), forget)
+
+    for address in ("#/control", "#/signals", "#/signals?folder=blob_detection", "#/signals?metric=blob_count"):
+        page = open_page(address, prepare=prepare)
+        expect(page.locator("main").get_by_text("What was measured is unknown")).to_be_visible()
+        expect(page.get_by_text("measured yet")).to_have_count(0)
+
+
+def test_two_versions_of_a_processor_are_two_signals(open_page) -> None:
+    def split(body: dict) -> None:
+        one = next(signal for signal in body["signals"] if signal["metric"] == "blob_count")
+        body["signals"] = [{**one, "version": version} for version in ("1.0.0", "2.0.0")]
+
+    page = open_page("#/signals", prepare=lambda page: answer_with(page, "**/api/signals?*", split))
+    expect(page.locator("a.signal-row .signal-name")).to_have_text(
+        ["Blob countBlob detection 1.0.0", "Blob countBlob detection 2.0.0"]
+    )
+
+    page.locator("a.signal-row").last.click()
+
+    page.wait_for_url("**version=2.0.0*")
+    expect(page.locator("#tree [aria-current]")).to_have_count(1)
 
 
 def test_a_phone_goes_down_and_back_again(signals) -> None:

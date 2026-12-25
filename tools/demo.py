@@ -173,6 +173,8 @@ class DemoPrometheus:
         if promql in fixed:
             labels, value = fixed[promql]
             return self._answer([{"metric": labels, "value": [0, str(value)]}])
+        if promql.startswith("sum(tapline_tasks_created_total offset"):
+            return self._answer([{"metric": {}, "value": [0, "0"]}])  # Nothing waits for long.
         if promql.startswith("sum(tapline_tasks_created_total)"):
             return self._answer([{"metric": {}, "value": [0, str(now // 10 % 4)]}])
         if promql == "tapline_client_up":
