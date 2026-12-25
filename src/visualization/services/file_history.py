@@ -69,6 +69,7 @@ class FileHistory:
         self,
         *,
         processor: str | None = None,
+        folder: str | None = None,
         state: str | None = None,
         text: str = "",
         since: float | None = None,
@@ -83,6 +84,8 @@ class FileHistory:
         found = []
         for file in files:
             if processor and file["processor_name"] != processor:
+                continue
+            if folder and file["folder"] != folder:
                 continue
             if state and file["state"] != state:
                 continue
@@ -103,6 +106,14 @@ class FileHistory:
             if file["processor_name"]:
                 newest.setdefault(file["processor_name"], file)
         return Found([_shown(file) for file in newest.values()], complete)
+
+    def newest_by_folder(self) -> dict[str, dict[str, Any]]:
+        """Return the newest finished file of every folder, for the folders that have one."""
+        newest: dict[str, dict[str, Any]] = {}
+        for file in self._all()[0]:
+            if file["folder"] and file["state"] == "done":
+                newest.setdefault(file["folder"], file)
+        return {folder: _shown(file) for folder, file in newest.items()}
 
     def get(self, task_id: str) -> dict[str, Any] | None:
         """Return one file, or None when it is not among those that were read."""

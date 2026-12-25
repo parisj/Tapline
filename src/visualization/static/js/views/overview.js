@@ -1,54 +1,44 @@
-/** Is everything all right, and what do the processors measure? One line per processor. */
+/** The facility at a glance: what needs somebody, how every station does, and whether the machine keeps up. */
 
 import { failure, get } from "../api.js";
+import { ofTheMachine, problems } from "../attention.js";
+import { facility as table, flow } from "../board.js";
 import { h } from "../dom.js";
-import { plural, worked } from "../format.js";
-import { lanes } from "../lanes.js";
-import { drawings, keyOf, leading } from "../measured.js";
-import { MISSING, empty, heading, loading, notice } from "../parts.js";
+import { count, plural } from "../format.js";
+import { MISSING, empty, heading, link, loading, notice } from "../parts.js";
 import { MINUTES, rangeChoice } from "../range.js";
 import { address } from "../router.js";
 
 export const title = () => "Overview";
 
-export function load({ range }) {
-  const metrics = get("metrics", { refresh: "true", time_range: MINUTES[range] });
-  const isShown = (answer) => (metric) => keyOf(leading(answer.data.metrics, metric.processor_name) ?? metric) === keyOf(metric);
-  return {
-    stats: get("overview", { range }),
-    newest: get("files/latest"),
-    stored: get("tasks/latest"),
-    metrics,
-    details: metrics.then((answer) => drawings(answer, MINUTES[range], isShown(answer))),
-  };
-}
+export const load = ({ range }) => ({ facility: get("stations", { range }), status: get("status") });
 
-export function render({ stats, metrics, details, newest, stored }, params) {
-  const { range, file } = params;
-  const ranges = rangeChoice(range, (value) => address("overview", { range: value, file }));
-  if (!stats) return [heading("Overview", ranges), loading()];
-  return [heading(...summary(stats.data ?? {}, ranges)), pipeline(stats, { newest, stored }, { metrics, details }, params)];
-}
-
-/** What there is to say first. Unknown failures are not none. */
-function summary({ failed, processors = [], ...stats }, ranges) {
-  const files = worked({ failed, ...stats });
-  if (files === null) return ["Overview", ranges];
-  const said = failed > 0 ? h("a", { class: "danger", href: address("files", { state: "failed" }) }, `${plural(failed, "file")} failed`) : files ? "Nothing failed" : "No files";
-  const around = [plural(files, "file"), h("span", { class: "roomy" }, `, ${plural(processors.length, "processor")}`)];
-  return [said, ranges, null, null, around];
-}
-
-function pipeline(result, latest, measured, params) {
-  const stats = result.data ?? {};
-  const { series = [], processors = [] } = stats;
-  const reason = result.ok ? MISSING[stats.reason] : failure(result, "The figures are");
-  const partly = stats.available && ([stats.completed, stats.failed].includes(null) || series.some((point) => point.completed !== null && point.failed === null));
-  const { newest, stored } = latest;
+export function render({ facility, status }, params) {
+  const { range, line, file } = params;
+  const ranges = rangeChoice(range, (value) => address("overview", { range: value, line, file }));
+  if (!facility) return [heading("Overview", ranges), loading()];
+  const services = status?.data?.services ?? [];
+  if (!facility.ok) return [heading("Overview", ranges), notice(failure(facility, "The stations are"))];
+  const { data } = facility;
+  const { stations } = data;
+  const reason = data.available ? null : services.some(({ name, state }) => name === "Prometheus" && state === "up") ? "no_pipeline_data" : "prometheus_unreachable";
+  const isNew = stations.length > 0 && (reason === "no_pipeline_data" || stations.every(({ files }) => files === 0));
+  const wrong = problems(data, services);
+  const seconds = MINUTES[range] * 60;
   return [
-    reason && notice(reason),
-    partly && notice("Some figures could not be read from Prometheus."),
-    processors.length > 0 && lanes(stats, latest, measured, params),
-    newest?.ok && stored?.ok && !newest.data.files.length && !stored.data.tasks.length && empty("No results yet. Put a file into one of the watched folders."),
+    heading(headline(data, wrong), ranges),
+    reason && status && notice(MISSING[reason]),
+    ofTheMachine(wrong),
+    stations.length > 0 ? data.available && [flow(data, seconds), table(data, params, seconds)] : empty(["No folder is watched yet. ", link("pipeline", { add: "folder" }, h("span", { class: "link" }, "Add a folder"))]),
+    isNew && empty("No results yet. Put a file into one of the watched folders."),
   ];
+}
+
+/** Says first what matters. That everything runs is only said when everything is known. */
+export function headline({ available, stations }, wrong) {
+  const affected = new Set(wrong.flatMap((one) => one.stations)).size;
+  if (affected) return h("span", null, h("span", { class: "danger" }, count(affected)), ` of ${plural(stations.length, "station")} ${affected === 1 ? "needs" : "need"} attention`);
+  if (wrong.length) return h("span", { class: "danger" }, plural(wrong.length, "problem"));
+  if (!available || !stations.length || stations.some(({ files }) => files === null)) return "Overview";
+  return stations.length === 1 ? "The station is running" : `All ${count(stations.length)} stations are running`;
 }

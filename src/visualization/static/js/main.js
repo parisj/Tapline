@@ -53,11 +53,11 @@ function open() {
   }
   const { page, params: named } = parse(location.hash);
   const params = withRange(named, page);
-  const { file, ...rest } = params;
+  const { file, line: _, ...rest } = params; // Neither a file nor a line needs other answers.
   const place = JSON.stringify([page, rest]);
   inspector.show(page === "account" ? null : file);
   if (place === visit.place) {
-    // Only another file: the page stays as it is and marks what is open.
+    // Only another file or line: the page stays as it is and marks what is open.
     Object.assign(visit, { hash: location.hash, params, hasOpenedFirst: true });
     if (visit.drawn !== null && !main.querySelector("form")) redraw(visit); // What was typed must stay.
     return;
@@ -176,23 +176,43 @@ function replaceInPlace(nodes, isOtherAddress) {
 function trailTo(element) {
   const steps = [];
   for (let node = element; node !== main; node = node.parentElement) steps.unshift([...node.parentElement.children].indexOf(node));
-  return { tag: element.tagName, id: element.id, href: element.getAttribute("href"), steps };
+  return { tag: element.tagName, id: element.id, href: element.getAttribute("href"), look: element.className, steps };
 }
 
-function successor({ tag, id, href, steps }) {
+function successor({ tag, id, href, look, steps }) {
   if (id) return document.getElementById(id);
-  if (href) return [...main.querySelectorAll("a")].find((link) => link.getAttribute("href") === href);
+  if (href) {
+    // Two links can lead to the same address, such as a chosen line and the chosen time range.
+    const same = [...main.querySelectorAll("a")].filter((link) => link.getAttribute("href") === href);
+    return same.find((link) => link.className === look) ?? same[0];
+  }
   const found = steps.reduce((node, step) => node?.children[step], main);
   return found?.tagName === tag ? found : null;
 }
 
-/** Charts are drawn a moment after they are inserted, so the successor may take a few frames to appear. */
-function restoreFocus(trail, target, frames = 5) {
-  if (target !== visit) return;
-  const found = successor(trail);
-  if (found) found.focus({ preventScroll: true });
-  else if (frames > 0) requestAnimationFrame(() => restoreFocus(trail, target, frames - 1));
-  else main.querySelector("h1")?.focus({ preventScroll: true });
+const LATEST_MS = 2000;
+let stopWaiting = () => {};
+
+/** Charts are drawn some time after they are inserted, so the successor may appear later. The page may be drawn again before. */
+function restoreFocus(trail, target) {
+  stopWaiting();
+  const isNeeded = () => target === visit && [document.body, main, null].includes(document.activeElement);
+  const attempt = () => {
+    const found = isNeeded() ? successor(trail) : null;
+    found?.focus({ preventScroll: true });
+    if (found || !isNeeded()) stopWaiting();
+  };
+  const observer = new MutationObserver(attempt);
+  const timer = setTimeout(() => {
+    stopWaiting();
+    if (isNeeded()) main.querySelector("h1")?.focus({ preventScroll: true });
+  }, LATEST_MS);
+  stopWaiting = () => {
+    observer.disconnect();
+    clearTimeout(timer);
+  };
+  observer.observe(main, { childList: true, subtree: true });
+  attempt();
 }
 
 async function showHealth() {
@@ -251,7 +271,7 @@ function refresh() {
   inspector.refresh();
 }
 
-/** The processors in the navigation, in the configured order, with what failed in the last hour. */
+/** The processors in the navigation, in the configured order, with how many of their stations need somebody now. */
 async function loadProcessors() {
   const { ok, data } = await get("pipeline/names");
   if (!ok) return;
@@ -262,11 +282,11 @@ async function loadProcessors() {
     );
     markPlace();
   }
-  const known = (await get("pipeline/processors", { range: "1h" })).data?.processors ?? [];
+  const { stations = [] } = (await get("stations", { range: "1h" })).data ?? {};
   for (const item of sources.children) {
-    const failed = known.find(({ name }) => name === item.title)?.failed;
-    item.lastChild.textContent = failed > 0 ? count(failed) : "";
-    item.lastChild.title = failed > 0 ? `${plural(failed, "file")} failed in the last hour` : "";
+    const wrong = stations.filter(({ processor, state }) => processor === item.title && ["failing", "silent", "unreachable"].includes(state)).length;
+    item.lastChild.textContent = wrong ? count(wrong) : "";
+    item.lastChild.title = wrong ? `${plural(wrong, "station")} with a problem` : "";
   }
 }
 

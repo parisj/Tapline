@@ -55,6 +55,7 @@ from src.visualization.services.file_history import FileHistory
 from src.visualization.services.originals import Originals
 from src.visualization.services.pipeline_stats import PipelineStats
 from src.visualization.services.setup_service import SetupService
+from src.visualization.services.stations import StationService
 from src.visualization.services.status_service import (
     ServiceCheck,
     StatusService,
@@ -207,10 +208,12 @@ def configure() -> None:
         region=minio.region,
         http_client=impatient_client(read_timeout=3.0),
     )
+    stats, setup = PipelineStats(prometheus), SetupService(CONFIG_ROOT, prometheus)
     app.extensions[EXTENSION_KEY] = PipelineServices(
-        stats=PipelineStats(prometheus),
+        stats=stats,
         status=StatusService(build_checks(prometheus, probe, kafka, links)),
-        setup=SetupService(CONFIG_ROOT, prometheus),
+        setup=setup,
+        stations=StationService(stats, setup.folders, setup.clients_up, lambda: app.extensions.get(FILES_KEY)),
     )
     access = open_access(default_path(), CONFIG_ROOT, allow_code=_is_on("DASHBOARD_ALLOW_CODE"))
     app.extensions[ACCESS_KEY] = access

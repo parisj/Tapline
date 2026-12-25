@@ -44,20 +44,20 @@ main { container: page / inline-size; min-width: 0; min-height: 100dvh; }
 .pages { display: grid; }
 .pages + .pages { margin-top: var(--s5); }
 .pages h2 { display: flex; align-items: center; min-height: 2rem; color: var(--muted); font-size: var(--label); letter-spacing: 0; }
-.find { display: flex; align-items: center; min-height: 2.25rem; margin-bottom: var(--s4); padding: 0; border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; }
+.find { display: flex; align-items: center; gap: var(--s3); min-height: 2.25rem; margin-bottom: var(--s4); padding: 0; border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; }
 kbd { margin-left: auto; font: inherit; font-size: var(--label); }
 .pages a { display: flex; align-items: center; gap: var(--s3); min-height: 2.25rem; color: var(--muted); }
 .pages a[hidden] { display: none; }
-.pages svg { flex: none; width: 1.125rem; height: 1.125rem; fill: none; stroke: currentColor; stroke-width: 1.25; }
+:is(.pages, .find) svg { flex: none; width: 1.125rem; height: 1.125rem; fill: none; stroke: currentColor; stroke-width: 1.25; }
 :is(.pages a, .find, .account, .health):hover { color: var(--text); }
 .pages a[aria-current] { color: var(--text); font-weight: 500; }
-/* The processors hang below their page: a line comes out of its name and branches to each of them. */
+/* The processors hang below their page: a line comes out of its icon and branches to each of them. */
 .pages.tree { grid-template-columns: minmax(0, 1fr) auto; }
 .tree .add { padding-left: var(--s4); }
-.sources { grid-column: 1 / 3; display: grid; margin-left: 1.5rem; }
+.sources { grid-column: 1 / 3; display: grid; margin-left: 1.875rem; }
 .sources a { position: relative; justify-content: space-between; }
-.sources a::before { content: ""; position: absolute; top: 0; left: -1.25rem; width: 0.75rem; height: 50%; border: 1px solid var(--edge); border-width: 0 0 1px 1px; }
-.sources a:not(:last-child)::after { content: ""; position: absolute; top: 50%; bottom: 0; left: -1.25rem; border-left: 1px solid var(--edge); }
+.sources a::before { content: ""; position: absolute; top: 0; left: -1.3125rem; width: 0.8125rem; height: 50%; border: 1px solid var(--edge); border-width: 0 0 1px 1px; }
+.sources a:not(:last-child)::after { content: ""; position: absolute; top: 50%; bottom: 0; left: -1.3125rem; border-left: 1px solid var(--edge); }
 .sources a span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .failures { color: var(--danger); font-feature-settings: "tnum"; }
 .dock { display: none; }
@@ -129,7 +129,80 @@ select, .button { height: 2.25rem; padding-inline: var(--s3); border: 1px solid 
 .figures dt { color: var(--muted); font-size: var(--label); }
 .figures dd { font-size: 2rem; font-weight: var(--thin); letter-spacing: -0.035em; line-height: 1.25; }
 
-/* The overview: one line per processor. The picture, what was measured in it, how that changed, and how many files it took. */
+/* The overview: figures of the facility, a table with one row per line, and beside it the line that is chosen. */
+
+.figures:has(+ .facility) { gap: var(--s4) clamp(2.5rem, 5vw, 6rem); padding-block: var(--s2) var(--s5); }
+.figures dd .muted { margin-left: var(--s2); font-size: var(--label); font-weight: 400; letter-spacing: 0; }
+.machine { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s4); margin: 0 var(--s6) var(--s3); padding: var(--s3) var(--s4); background: var(--ground); }
+.machine strong { font-weight: 500; }
+.wrong-here { display: flex; flex-wrap: wrap; gap: 0 var(--s4); padding: var(--s2) var(--s6) 0; font-size: 1.125rem; }
+
+.facility { display: grid; grid-template-columns: minmax(0, 1fr) clamp(21rem, 27vw, 31rem); grid-template-rows: repeat(var(--lines), auto) 1fr; column-gap: clamp(2rem, 3.5vw, 4.5rem); padding: 0 var(--s6) var(--s6); }
+.facility > .lines-row { grid-column: 1; }
+.lines-row { display: grid; grid-template-columns: clamp(10.5rem, 13vw, 15rem) minmax(6rem, 1fr) 3.5rem 3.5rem 4rem; align-items: center; gap: 0 clamp(1rem, 1.6vw, 2rem); margin-inline: calc(-1 * var(--s4)); padding-inline: var(--s4); }
+.lines-names { height: 2.25rem; font-size: var(--label); }
+.lines-names > :nth-child(n + 3), .station > :nth-child(n + 2) { text-align: right; }
+.axis-of-time { container-type: inline-size; position: relative; height: 1.25rem; }
+.axis-of-time > span { position: absolute; transform: translateX(-50%); }
+/* The names of the times need room. Where there is little, every other one goes, and then all but the ends. */
+@container (max-width: 17rem) { .axis-of-time > :is(span:nth-child(even):not(.is-now), .is-near-now) { display: none; } }
+@container (max-width: 11rem) { .axis-of-time > span:not(.is-now) { display: none; } }
+.axis-of-time > .is-now { right: 0; transform: none; }
+.line-row { height: 4.5rem; border-top: 1px solid var(--line); }
+.line-row:hover { background: var(--ground); }
+.line-row[aria-current] { background: var(--selected); border-color: transparent; }
+.line-row[aria-current] + .line-row, .line-row[aria-current] + .detail + .line-row { border-color: transparent; }
+.line-name { display: grid; min-width: 0; }
+.line-name > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.line-name strong { font-size: var(--title); font-weight: 400; letter-spacing: -0.015em; line-height: 1.35; }
+.line-name span { font-size: var(--label); }
+/* One mark says that somebody is needed. The words beside it stay calm. */
+.needs::before { content: ""; display: inline-block; flex: none; width: 0.4375rem; height: 0.4375rem; margin-right: 0.5rem; border-radius: 50%; background: var(--failed); vertical-align: 0.0625rem; }
+/* The time of a line as a band of one height: quiet while it runs, pale where something was wrong, copper where it still is. */
+.band-of-time { position: relative; height: 0.625rem; overflow: hidden; border-radius: 0.3125rem; background: var(--data-soft); }
+.band-of-time i { position: absolute; top: 0; bottom: 0; min-width: 2px; background: var(--data); }
+.band-of-time i.lasts { background: var(--failed); }
+
+/* What happened, in words: one line of the same height for everything the bands show. */
+.happened { grid-column: 1; margin-top: var(--s5); }
+.happened h3, .detail h3 { margin: 0; font-size: var(--body); font-weight: 400; color: var(--muted); }
+.happened h3 { padding-bottom: var(--s2); }
+.happened a { display: grid; grid-template-columns: 7.5rem minmax(0, 1.2fr) minmax(0, 1.2fr) 5.5rem; align-items: center; gap: var(--s4); min-height: 2.25rem; margin-inline: calc(-1 * var(--s4)); padding-inline: var(--s4); border-top: 1px solid var(--line); }
+.happened a > :last-child { text-align: right; }
+.happened a:hover { background: var(--ground); }
+.happened a > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.detail { grid-column: 2; grid-row: 1 / -1; display: grid; align-content: start; gap: var(--s3); min-width: 0; padding-top: var(--s2); }
+.detail h2 { font-size: 1.75rem; font-weight: var(--thin); letter-spacing: -0.03em; line-height: 1.2; }
+.detail h2 a:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.15em; }
+.detail h3 { margin-top: var(--s4); }
+.wrong-now li, .reasons li { display: flex; justify-content: space-between; gap: var(--s4); }
+.reasons li { padding-block: 0.375rem; }
+.stations { margin-top: var(--s2); }
+.station { display: grid; grid-template-columns: minmax(0, 1fr) 3.5rem 3.75rem 3.75rem; align-items: center; gap: var(--s3); min-height: 2.25rem; border-top: 1px solid var(--line); }
+.station:first-child { min-height: 1.75rem; border: 0; font-size: var(--label); }
+a.station:hover { background: var(--ground); }
+.detail-files { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s3); font-size: var(--label); }
+.detail-files a { display: grid; }
+.detail-files .newest { width: 100%; aspect-ratio: 3 / 2; margin-bottom: 0.375rem; }
+.detail-files .key { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Before the band gets too short to be read, a figure goes that is also in the detail. */
+@container page (max-width: 72rem) {
+  .facility { column-gap: 1.75rem; }
+  .lines-row { grid-template-columns: 10.5rem minmax(6rem, 1fr) 3.5rem 4rem; column-gap: 1.25rem; }
+  .lines-row > :nth-child(3) { display: none; }
+  .happened a { grid-template-columns: 7rem minmax(0, 1.5fr) minmax(0, 1.3fr) 4.75rem; gap: 0.75rem; }
+}
+
+/* Beside an open file there is no room for a second column: what is chosen stands below its row. */
+@container page (max-width: 58rem) {
+  .facility { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+  .detail > h2, .detail > .wrong-now { display: none; }
+  .detail { grid-column: 1; grid-row: auto; margin-inline: calc(-1 * var(--s4)); padding: var(--s2) var(--s4) var(--s5); background: var(--selected); }
+}
+
+/* The processors, one line each: the picture, what was measured in it, how that changed, and how many files it took. */
 
 .lanes { display: grid; gap: var(--s5); padding: var(--s4) var(--s6) var(--s6); }
 .lanes ul { display: grid; gap: 1.75rem; }
@@ -490,11 +563,14 @@ details .scroll { max-height: 18rem; margin-top: var(--s2); }
   main { min-height: 0; }
 
   /* The main pages are at the bottom, in reach of a thumb. Everything else is in the menu, which covers the page. */
-  .dock { position: fixed; inset: auto 0 0; z-index: 3; display: flex; justify-content: space-between; height: calc(3.5rem + env(safe-area-inset-bottom)); padding: 0 calc(var(--s4) - var(--s2)) env(safe-area-inset-bottom); background: var(--surface); box-shadow: 0 -1.25rem 1.25rem -0.5rem var(--surface); }
+  .dock { position: fixed; inset: auto 0 0; z-index: 3; display: flex; justify-content: space-between; height: calc(3.5rem + env(safe-area-inset-bottom)); padding: 0 var(--s1) env(safe-area-inset-bottom); background: var(--surface); box-shadow: 0 -1.25rem 1.25rem -0.5rem var(--surface); }
   body:has(.entry) .dock { display: none; }
-  .dock > * { display: grid; align-content: center; padding: 0 var(--s2); border: 0; background: none; color: var(--muted); font: 400 var(--body) / 1 var(--sans); cursor: pointer; }
+  .dock > * { display: grid; flex: 1; align-content: center; justify-items: center; gap: 0.3125rem; padding: 0; border: 0; background: none; color: var(--muted); font: 400 0.75rem / 1 var(--sans); cursor: pointer; }
+  .dock svg { width: 1.375rem; height: 1.375rem; fill: none; stroke: currentColor; stroke-width: 1.25; }
   .dock :is([aria-current], [aria-expanded="true"]) { color: var(--text); font-weight: 500; }
+  .dock :is([aria-current], [aria-expanded="true"]) svg { stroke-width: 1.6; }
   body:has(#menu[aria-expanded="true"]) .dock [aria-current] { color: var(--muted); font-weight: 400; }
+  body:has(#menu[aria-expanded="true"]) .dock [aria-current] svg { stroke-width: 1.25; }
   .side { display: none; }
   body:has(#menu[aria-expanded="true"]) { overflow: hidden; }
   body:has(#menu[aria-expanded="true"]) .side { position: fixed; inset: 0 0 calc(3.5rem + env(safe-area-inset-bottom)); z-index: 3; display: flex; height: auto; border: 0; }
@@ -529,6 +605,26 @@ details .scroll { max-height: 18rem; margin-top: var(--s2); }
   .search { width: 100%; max-width: none; max-height: 70dvh; margin: 0; border-width: 0 0 1px; border-radius: 0; }
   .part { padding: var(--s5) var(--s4); }
   .block, .empty, .notice, .more, .figures, .panels { padding-inline: var(--s4); }
+  .figures:has(+ .facility) { grid-template-columns: 1fr 1fr; padding: 0 var(--s4) var(--s4); }
+  .machine { margin-inline: var(--s4); }
+  .facility { padding: 0 var(--s4) var(--s5); }
+  /* A row on a phone: name and what is wrong, the band below it over the whole width. */
+  .lines-row { grid-template: "name files failed" auto "band band band" auto / minmax(0, 1fr) 3.25rem 3.5rem; gap: var(--s2) var(--s3); }
+  .lines-row > :nth-child(1) { grid-area: name; }
+  .lines-row > :nth-child(2) { grid-area: band; }
+  .lines-row > :nth-child(3) { display: block; grid-area: files; }
+  .lines-row > :nth-child(4) { grid-area: failed; }
+  .lines-row > :nth-child(5) { display: none; }
+  .lines-names { height: auto; }
+  .line-row { height: 5.75rem; align-content: center; }
+  .band-of-time { height: 0.625rem; }
+  .station { min-height: 2.75rem; }
+  .happened a { grid-template: "who long" auto "what when" auto / minmax(0, 1fr) auto; text-align: left; gap: 0 var(--s3); padding-block: var(--s2); }
+  .happened a > :nth-child(1) { grid-area: when; text-align: right; }
+  .happened a > :nth-child(2) { grid-area: who; }
+  .happened a > :nth-child(3) { grid-area: what; }
+  .happened a > :nth-child(4) { grid-area: long; }
+  .wrong-here { padding-inline: var(--s4); }
   .lanes { padding: 0 var(--s4) var(--s5); }
   .lane.is-first .latest { margin-inline: calc(-1 * var(--s4)); }
   .block { padding-block: var(--s4); }
@@ -565,11 +661,5 @@ details .scroll { max-height: 18rem; margin-top: var(--s2); }
 
 /* On a wide screen forms and lists of facts keep a width at which a line can be followed. */
 @media (min-width: 90rem) {
-  main:not(:has(.panels, .files, .lanes)) :is(.head-row, .notice, .block), .part { max-width: 84rem; }
-}
-
-/* The five words at the bottom of the narrowest phones */
-@media (max-width: 23rem) {
-  .dock { padding-inline: var(--s2); }
-  .dock > * { padding-inline: var(--s1); font-size: 0.875rem; }
+  main:not(:has(.panels, .files, .lanes, .facility)) :is(.head-row, .notice, .block), .part { max-width: 84rem; }
 }

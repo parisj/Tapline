@@ -13,7 +13,9 @@ export function withRange(params, page, storage = sessionStorage) {
   const { range } = params;
   if (Object.hasOwn(MINUTES, range ?? "")) storage.setItem(KEY, range);
   if (range === ALL && page === "metrics") return params;
-  return { ...params, range: Object.hasOwn(MINUTES, range ?? "") ? range : (storage.getItem(KEY) ?? RANGES[0][0]) };
+  // The overview tells what happened, and an hour is too short for that.
+  const usual = page === "overview" ? "6h" : RANGES[0][0];
+  return { ...params, range: Object.hasOwn(MINUTES, range ?? "") ? range : (storage.getItem(KEY) ?? usual) };
 }
 
 export const rangeChoice = (range, hrefOf, options = RANGES) => choice("Time range", options, range, hrefOf);

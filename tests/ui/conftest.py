@@ -15,6 +15,7 @@ from werkzeug.serving import make_server
 from src.visualization import api_server
 from src.visualization.middleware import rate_limiter
 from tools.demo import create_demo
+from tools.demo_facility import FEW, Station
 
 Open = Callable[..., Page]
 
@@ -37,7 +38,7 @@ def address_of_server() -> Iterator[str]:
 
 @pytest.fixture
 def open_page(browser: Browser, address_of_server: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[Open]:
-    """Return open(address, state, width, scheme, prepare).
+    """Return open(address, state, width, scheme, prepare, stations).
 
     `prepare` gets the page before it loads. Any script error or blocked request fails the test.
     """
@@ -50,8 +51,9 @@ def open_page(browser: Browser, address_of_server: str, monkeypatch: pytest.Monk
         width: int = 1280,
         scheme: str = "light",
         prepare: Callable[[Page], None] | None = None,
+        stations: tuple[Station, ...] = FEW,
     ) -> Page:
-        create_demo(state)
+        create_demo(state, stations=stations)
         context = browser.new_context(viewport={"width": width, "height": 900}, color_scheme=scheme)
         contexts.append(context)
         page = context.new_page()

@@ -48,7 +48,7 @@ class SetupService:
         for processor, shown in zip(found.processors, answer["processors"], strict=True):
             shown["settings"] = [_with_limits(value) for value in processor.settings]
         answer["general"] = [_with_limits(value) for value in found.general]
-        is_up = self._clients_up() if found.clients else {}
+        is_up = self.clients_up() if found.clients else {}
         for client in answer["clients"]:
             client["is_up"] = is_up.get(client["name"])  # None: nobody says
         return answer
@@ -58,7 +58,8 @@ class SetupService:
         if not found.problems or not self._folders:
             self._folders = routed
 
-    def _clients_up(self) -> dict[str, bool]:
+    def clients_up(self) -> dict[str, bool]:
+        """Return which other devices could be read at the last look. One nobody asked is missing."""
         result = self._prometheus.query("tapline_client_up")
         if not result.success or result.data.get("status") != "success":
             return {}

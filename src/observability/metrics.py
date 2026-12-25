@@ -44,13 +44,13 @@ TASKS_CREATED = Counter(
 TASKS_COMPLETED = Counter(
     "tapline_tasks_completed_total",
     "Total number of tasks completed successfully",
-    ["processor_name", "processor_version"],
+    ["directory_key", "processor_name", "processor_version"],
 )
 
 TASKS_FAILED = Counter(
     "tapline_tasks_failed_total",
     "Total number of tasks failed",
-    ["processor_name", "error_type"],
+    ["directory_key", "processor_name", "error_type"],
 )
 
 TASK_DURATION = Histogram(

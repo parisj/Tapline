@@ -21,7 +21,7 @@ def services() -> PipelineServices:
         Folder("in1", "in/1", "blob", "1.0.0"),
         Folder("in2", "in/2", "edge", "1.0.0"),
     ]
-    return PipelineServices(stats=MagicMock(), status=MagicMock(), setup=setup)
+    return PipelineServices(stats=MagicMock(), status=MagicMock(), setup=setup, stations=MagicMock())
 
 
 @pytest.fixture

@@ -20,7 +20,7 @@ from tests.ui.test_dashboard import answer_with
 from tools.demo import PASSWORD
 
 BLOB = "#/processors?processor=blob_detection"
-OVERVIEW = re.compile(r"^\d+ files failed$")  # its heading says what matters first
+OVERVIEW = re.compile(r"stations? (are running|needs? attention)$")  # its heading says what matters first
 SETTINGS = f"{BLOB}&tab=settings"
 EDIT = f"{SETTINGS}&edit=blob_detection"
 

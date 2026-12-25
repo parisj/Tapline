@@ -4,22 +4,22 @@
 @font-face { font-family: "Geist Mono"; font-weight: 100 900; font-display: swap; src: url("/static/fonts/Geist/GeistMono-Variable.woff2") format("woff2"); }
 
 :root {
-  --surface: #f4f3f0;
-  --ground: #eceae6;
-  --selected: #e3e1dc;
-  --line: #dcdad4;
-  --edge: #bdbbb4;
-  --text: #17181b;
-  --muted: #5f6169;
-  --accent: #46608f;
-  --data: #46608f;
-  --data-soft: #a9b8d3;
-  --art: #eceae6;
-  --art-line: #dedcd6;
-  --good: #46608f;
+  --surface: #f7f7f5;
+  --ground: #eff0ef;
+  --selected: #e6e9ee;
+  --line: #dfe1e3;
+  --edge: #b7bcc6;
+  --text: #141821;
+  --muted: #586074;
+  --accent: #3a5a99;
+  --data: #3a5a99;
+  --data-soft: #c3cfe6;
+  --art: #eff0ef;
+  --art-line: #e2e4e6;
+  --good: #3a5a99;
   --warning: #86560a;
-  --danger: #ab4416;
-  --failed: #d2602b;
+  --danger: #b3420f;
+  --failed: #e0652a;
 
   --sans: Geist, system-ui, sans-serif;
   --mono: "Geist Mono", ui-monospace, monospace;
@@ -40,21 +40,21 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --surface: #000000;
-    --ground: #0b0c0e;
-    --selected: #15171b;
-    --line: #1b1d21;
-    --edge: #363a42;
-    --text: #e6e4df;
-    --muted: #8f929b;
-    --accent: #9fb3dc;
-    --data: #9fb3dc;
-    --data-soft: #3a4a6b;
-    --art: #000000;
-    --art-line: #101216;
-    --good: #9fb3dc;
-    --warning: #d9b888;
-    --danger: #f0986c;
-    --failed: #ec8453;
+    --surface: #05070c;
+    --ground: #0b0f18;
+    --selected: #121927;
+    --line: #182031;
+    --edge: #34405a;
+    --text: #ebe9e4;
+    --muted: #8d97ab;
+    --accent: #a9c1f0;
+    --data: #a9c1f0;
+    --data-soft: #2b3a5c;
+    --art: #05070c;
+    --art-line: #0d1320;
+    --good: #a9c1f0;
+    --warning: #e3c08d;
+    --danger: #ff9d6e;
+    --failed: #ff8a55;
   }
 }
