@@ -149,7 +149,15 @@ def test_a_processor_that_cannot_be_loaded_is_named(root: Path) -> None:
 def test_included_processors_without_a_folder_are_listed(root: Path) -> None:
     unused = {processor.name for processor in review(root).processors if not processor.folders}
 
-    assert unused == {"analysis_probe", "model_inference", "model_yolo_segmentation"}
+    assert unused == {
+        "analysis_probe",
+        "log_scan",
+        "model_inference",
+        "model_yolo_segmentation",
+        "sound_level",
+        "table_check",
+        "vibration",
+    }
     probe = review(root).processors[0]
     assert [(one.name, one.value) for one in probe.settings] == [
         ("pass_threshold", 0.5),
@@ -164,7 +172,7 @@ def test_settings_of_a_processor_that_declares_none_are_shown_as_they_are(root: 
         name = "silent"
         version = "1.0.0"
 
-        def run(self, image_bytes, settings):
+        def run(self, data, settings):
             raise NotImplementedError
 
     registry = build_default_registry()
@@ -205,7 +213,7 @@ def test_a_secret_of_a_processor_is_not_shown(root: Path) -> None:
         name = "silent"
         version = "1.0.0"
 
-        def run(self, image_bytes, settings):
+        def run(self, data, settings):
             raise NotImplementedError
 
     registry = build_default_registry()

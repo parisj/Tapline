@@ -1,0 +1,7 @@
+# Settings of log_scan 1.0.0
+
+# Words that make a line an error
+words = ["ERROR", "CRITICAL", "FATAL"]
+
+# Errors per 1,000 lines below which a log is quiet
+quiet_below = 10.0

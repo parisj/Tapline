@@ -338,6 +338,15 @@ a.compared[aria-current] { background: var(--selected); }
 :is(.lane h2 a, .reading a, .amounts a, .strip a, .figures a):hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.2em; }
 .latest a { display: block; }
 :is(.latest, .strip) a[aria-current] .newest { outline: 2px solid var(--text); outline-offset: 3px; }
+/* A file that is no picture: a table, a text, or the course of a sound. */
+.drawing { display: block; width: 100%; height: 100%; }
+.drawing text { fill: var(--text); font: 400 9.5px var(--mono); white-space: pre; }
+.drawing .quiet { fill: var(--muted); }
+.drawing .wrong { fill: var(--danger); }
+.drawing path { vector-effect: non-scaling-stroke; }
+.body-of-file { fill: var(--data); }
+.course-of-file { fill: none; stroke: var(--data); stroke-width: 1.5; }
+.drawn { aspect-ratio: 3 / 2; background: var(--ground); }
 .document { display: grid; place-items: center; background: var(--selected); }
 .document svg { width: 1.5rem; height: 1.5rem; fill: none; stroke: var(--muted); stroke-width: 1.1; }
 

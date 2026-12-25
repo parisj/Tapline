@@ -116,7 +116,7 @@ What happens then:
 
 - The pipeline looks every 5 seconds. A file is copied when it did not change between two looks, into
   `input/<client>_<folder>`, and processed like any other. Folders below it are included, up to 8 levels. Links are not
-  followed, and other endings than those in `allowed_image_exts` are left alone.
+  followed, and files with endings the processor does not read are left alone.
 - Files that are there already are copied too. A changed file is copied and processed again.
 - What was copied is remembered in `data/clients`, so you can move copies away and they do not come back.
 - A device that is switched off holds up nobody. It is tried again, after a minute at the latest. The page *Pipeline* and
@@ -400,7 +400,7 @@ only when it was asked to stop.
 | Tasks fail for one processor only | The error type is in the metric and in `TASK_FAILED` | Look at the log of the pipeline for the task id |
 | A task fails with `FileChangedError` | The file was changed between finding and processing it | Nothing. The new content gets a task of its own |
 | A task fails with `OutsideFolderError` | The file is a link to a place outside of the folder, or the path of the folder was changed while tasks were waiting | Copy the file into the folder. After a changed path, `pixi run reprocess <folder key>` |
-| Nothing happens for a file | Its ending is not in `allowed_image_exts`, or a file with the same content was processed in this folder | Check the ending, or `pixi run reprocess <folder key>` |
+| Nothing happens for a file | Its ending is not one of those under *Files* in the settings of its processor, or a file with the same content was processed in this folder | Check the ending, or `pixi run reprocess <folder key>` |
 | The log says that `ingest.db` cannot be used | What was processed is unknown. The broken file is kept as `ingest.db.broken` | Nothing. Files still in the folders can be processed again |
 
 ## Limits

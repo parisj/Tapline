@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 
 
 class Processor(abc.ABC):
-    """Shared interface for both traditional CV processors and trained-model inference.
+    """Shared interface for everything that turns the bytes of a file into measurements.
 
     Contract:
     - initialize(...) is called once per worker instance (not per file).
@@ -21,11 +21,13 @@ class Processor(abc.ABC):
     - Return ProcessorResult only.
 
     ``description`` is one sentence for the dashboard. ``settings`` declares what the settings file may contain; the
-    file is checked against it before the pipeline starts.
+    file is checked against it before the pipeline starts. ``files`` names the endings it reads, such as ``(".csv",)``,
+    or ``("*",)`` for every file; without it the list of the pipeline holds.
     """
 
     description: str = ""
     settings: tuple[Setting, ...] = ()
+    files: tuple[str, ...] = ()
 
     @property
     @abc.abstractmethod
@@ -42,15 +44,15 @@ class Processor(abc.ABC):
         return read(self.settings, settings)
 
     def initialize(self, _settings: Mapping[str, Any]) -> None:
-        """Load model weights, allocate resources, build CV kernels, etc.
+        """Load model weights, allocate resources, and prepare what every file needs.
 
         Called once per worker instance.
         """
         return
 
     @abc.abstractmethod
-    def run(self, image_bytes: bytes, settings: Mapping[str, Any]) -> ProcessorResult:
-        """Pure compute: takes bytes and settings, returns metrics + optional artifacts."""
+    def run(self, data: bytes, settings: Mapping[str, Any]) -> ProcessorResult:
+        """Pure compute: takes the bytes of one file and the settings, returns metrics + optional artifacts."""
         raise NotImplementedError
 
 

@@ -124,13 +124,13 @@ class YoloSegmentationProcessor(Processor):
             logger.exception(msg)
             raise RuntimeError(msg) from e
 
-    def run(self, image_bytes: bytes, settings: Mapping[str, Any]) -> ProcessorResult:  # noqa: ARG002
+    def run(self, data: bytes, settings: Mapping[str, Any]) -> ProcessorResult:  # noqa: ARG002
         """Run YOLO segmentation and return metrics.
 
         Note: Model availability is guaranteed by fail-fast initialization.
         If we reach run(), the model is ready.
         """
-        img = decode_image(image_bytes)
+        img = decode_image(data)
 
         # Run inference
         results = self._model(

@@ -394,15 +394,15 @@ class KafkaWorkerPool:
             )
 
             # Read image data (using I/O executor if available for non-blocking reads)
-            image_bytes = self._read_file(str(path_in_folder(job, self._directories)))
-            require_published_content(job, image_bytes)
+            data = self._read_file(str(path_in_folder(job, self._directories)))
+            require_published_content(job, data)
 
             # Execute algorithm
             context = ExecutionContext(
                 job=job,
                 algo=plan.processor,
                 settings=dict(plan.settings),
-                image_bytes=image_bytes,
+                data=data,
             )
 
             exec_result = self._strategy.execute(context)

@@ -1,0 +1,4 @@
+# Settings of sound_level 1.0.0
+
+# Level in dB below which a moment is silent
+silent_below = -45.0

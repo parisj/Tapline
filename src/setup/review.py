@@ -18,6 +18,7 @@ from src.clients.config import FILE as CLIENTS
 from src.clients.config import Clients, load_clients
 from src.clients.ssh import fingerprint as host_key_fingerprint
 from src.config.loader import ConfigError, load_runtime_config
+from src.dispatch.endings import endings_of
 from src.dispatch.routes import RoutesConfigError, load_route, load_routes_toml
 from src.setup.general import GENERAL, GeneralValue
 
@@ -67,6 +68,7 @@ class Folder:
     settings: list[SettingValue] = field(default_factory=list)
     client: str | None = None  # the device it is on; then ``path`` is where the copies are
     remote_path: str | None = None
+    endings: list[str] = field(default_factory=list)  # of the files that are processed
 
 
 @dataclass(frozen=True)
@@ -142,6 +144,7 @@ class _Reader:
         self._registry = registry
         self._problems: list[Problem] = []
         self._notes: list[Problem] = []
+        self._usual_endings: list[str] = []
 
     def read(self) -> Review:
         paths = self._paths()
@@ -188,6 +191,7 @@ class _Reader:
         except (OSError, ConfigError, ValueError) as error:
             self._problem(PIPELINE, error)
             return None
+        self._usual_endings = runtime.endings
         return {key: str(path) for key, path in runtime.directories.items()}
 
     def _routes(self) -> dict[str, object] | None:
@@ -221,6 +225,7 @@ class _Reader:
             route.version,
             route.settings_relpath,
             _values(declared, route.settings),
+            endings=sorted(endings_of(route, processor.files if processor else (), self._usual_endings)),
         )
 
     def _route(self, key: str, entry: object) -> LoadedRoute | None:

@@ -228,11 +228,11 @@ const unused = (known) =>
     ),
   );
 
-const settled = ({ key, path, file, version, processor, settings }, root, user, open) =>
+const settled = ({ key, path, file, version, processor, settings, endings }, root, user, open) =>
   part(
     path,
     [
-      h("dl", { class: "stack" }, fact("Settings file", h("code", null, `${root}/${file}`)), fact("Version", version)),
+      h("dl", { class: "stack" }, fact("Settings file", h("code", null, `${root}/${file}`)), fact("Version", version), fact("Files", endings.includes("*") ? "All" : endings.join(", "))),
       settings.length > 0 && editLink(user, address("processors", { processor, tab: "settings", edit: key, file: open })),
     ],
     settings.length ? settingsTable(`Settings for ${path}`, settings) : h("p", { class: "muted" }, "This processor has no settings."),

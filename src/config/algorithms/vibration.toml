@@ -1,0 +1,10 @@
+# Settings of vibration 1.0.0
+
+# How many rows are recorded in a second
+samples_per_second = 1000.0
+
+# Name of the column to read; empty for the last one
+column = ""
+
+# Level above which a vibration counts as strong
+strong_above = 5.0

@@ -52,7 +52,7 @@ def test_the_example_processor_runs_as_written(example: type[Processor], tmp_pat
 
     execution = LocalWorkerStrategy().execute(
         ExecutionContext(
-            job=SimpleNamespace(task_id="t"), algo=plan.processor, settings=dict(plan.settings), image_bytes=image
+            job=SimpleNamespace(task_id="t"), algo=plan.processor, settings=dict(plan.settings), data=image
         ),
     )
 

@@ -27,8 +27,12 @@ PROCESSORS = {
     ("edge_detection", "2.0.0"): "src.algorithms.cv.edge_detection:EdgeDetectionProcessor",
     ("histogram_analysis", "2.0.0"): "src.algorithms.cv.histogram_analysis:HistogramAnalysisProcessor",
     ("image_quality", "2.0.0"): "src.algorithms.cv.image_quality:ImageQualityProcessor",
+    ("log_scan", "1.0.0"): "src.algorithms.data.log_scan:LogScanProcessor",
     ("model_inference", "0.1.0"): "src.algorithms.models.inference:ModelInferenceProcessor",
     ("model_yolo_segmentation", "1.1.0"): "src.algorithms.models.yolo_segmentation:YoloSegmentationProcessor",
+    ("sound_level", "1.0.0"): "src.algorithms.data.sound_level:SoundLevelProcessor",
+    ("table_check", "1.0.0"): "src.algorithms.data.table_check:TableCheckProcessor",
+    ("vibration", "1.0.0"): "src.algorithms.data.vibration:VibrationProcessor",
 }
 
 

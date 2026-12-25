@@ -4,7 +4,8 @@
 
 [ingest]
 poll_interval_sec = 0.1
-allowed_image_exts = [
+# Files with other endings are left alone. A processor can name its own, and so can a folder in routes.toml
+endings = [
   ".jpg",
   ".jpeg",
   ".png",

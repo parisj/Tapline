@@ -2,6 +2,7 @@
 
 import { artifactPath, failure } from "./api.js";
 import { h } from "./dom.js";
+import { drawing } from "./drawing.js";
 import { bytes, number, words } from "./format.js";
 import { breakable, loading } from "./parts.js";
 
@@ -40,6 +41,7 @@ function piece(file, answer) {
 function content(file, name, answer) {
   if (!answer.ok) return h("p", { class: "warning" }, failure(answer, "The content is"));
   const { render_type: type, data } = answer.data;
+  if (type === "preview") return h("div", { class: "drawn" }, drawing(data, true));
   if (type !== "json") return h("p", { class: "muted" }, "There is no preview for this type of file.");
   const { rows, isWhole } = facts(data);
   return [

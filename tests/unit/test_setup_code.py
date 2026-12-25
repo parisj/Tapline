@@ -82,7 +82,7 @@ class TestTrial:
             .text.replace("import Measurement,", "import Artifact, Measurement,")
             .replace(
                 "            },\n        )",
-                '            },\n            artifacts=(Artifact("a.png", "image/png", image_bytes * 1),),\n        )',
+                '            },\n            artifacts=(Artifact("a.png", "image/png", data * 1),),\n        )',
             )
         )
 

@@ -133,8 +133,8 @@ class Brightness(Processor):
     description = "Measures how bright an image is and marks the dark parts."
     settings = (Setting("dark_below", 60, "Grey level below which a pixel is dark", low=0, high=255),)
 
-    def run(self, image_bytes, settings):
-        gray = cv2.imdecode(np.frombuffer(image_bytes, np.uint8), cv2.IMREAD_GRAYSCALE)
+    def run(self, data, settings):
+        gray = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_GRAYSCALE)
         dark = gray < self.values(settings)["dark_below"]
         marked = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
         marked[dark] = (64, 87, 228)

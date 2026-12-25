@@ -29,7 +29,7 @@ class ExecutionContext:
     job: Job
     algo: Algorithm
     settings: dict[str, Any]
-    image_bytes: bytes
+    data: bytes
 
 
 @dataclass
@@ -74,10 +74,7 @@ class LocalWorkerStrategy:
         result: AlgoResult | None = None
 
         try:
-            result = context.algo.run(
-                image_bytes=context.image_bytes,
-                settings=context.settings,
-            )
+            result = context.algo.run(context.data, context.settings)
             if result is None:
                 msg = f"{context.algo.name} returned None instead of a result"
                 raise TypeError(msg)

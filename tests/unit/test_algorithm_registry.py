@@ -26,7 +26,7 @@ class _StubProcessor(Processor):
     def version(self) -> str:
         return "1.0.0"
 
-    def run(self, image_bytes: bytes, settings: Mapping[str, Any]) -> ProcessorResult:
+    def run(self, data: bytes, settings: Mapping[str, Any]) -> ProcessorResult:
         return ProcessorResult()
 
 

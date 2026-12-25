@@ -105,6 +105,23 @@ def get_file(task_id: str) -> FlaskResponse:
     return jsonify(file) if file else (jsonify({"error": "This file is not in the newest part of the history"}), 404)
 
 
+@files_bp.get("/<task_id>/preview")
+def get_preview(task_id: str) -> FlaskResponse:
+    """Return what can be drawn of a file that is no picture. 404 when it is gone, changed, or of an unknown kind."""
+    originals = cast("Originals | None", current_app.extensions.get(ORIGINALS_KEY))
+    if originals is None:
+        return _not_yet()
+    try:
+        found = originals.preview(task_id)
+    except Exception as error:
+        return failure_response(error, "read a preview")
+    if found is None:
+        return jsonify({"error": "There is no preview of this file"}), 404
+    response = jsonify(found)
+    response.headers["Cache-Control"] = "private, max-age=3600"  # A task belongs to one content.
+    return response
+
+
 @files_bp.get("/<task_id>/picture")
 def get_picture(task_id: str) -> FlaskResponse:
     """Return the file itself as a picture, ``size`` small, medium or large. 404 when it is gone or changed."""

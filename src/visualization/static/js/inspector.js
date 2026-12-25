@@ -1,6 +1,7 @@
 /** One file beside the page: its picture, what was measured, and how it was processed. The page stays where it is. */
 
 import { artifactPath, failure, get } from "./api.js";
+import { drawing, isPicture, previewOf } from "./drawing.js";
 import { h, svg } from "./dom.js";
 import { isImage, nameOf, state } from "./file.js";
 import { duration, moment, words } from "./format.js";
@@ -79,8 +80,8 @@ export function createInspector(panel, { close, step }) {
   function pictures(file, target) {
     const drawn = file.artifacts.filter(isImage);
     const original = `/api/files/${file.task_id}/picture`;
-    if (target.original === undefined) probe(original, target);
-    return [...drawn.map((one, i) => [`${i || "result"}`, drawn.length > 1 ? `Result ${i + 1}` : "Result", `/api/artifact/${artifactPath(one)}?raw=true`]), ...(target.original && target.original !== WAITING ? [["original", "Original", original]] : [])];
+    if (target.original === undefined) isPicture(file.name) ? probe(original, target) : sketch(file, target);
+    return [...drawn.map((one, i) => [`${i || "result"}`, drawn.length > 1 ? `Result ${i + 1}` : "Result", `/api/artifact/${artifactPath(one)}?raw=true`]), ...(target.original && target.original !== WAITING ? [["original", "Original", target.original]] : [])];
   }
 
   const chosenOf = (views, { side }) => views.find(([key]) => key === side) ?? views[0];
@@ -90,6 +91,7 @@ export function createInspector(panel, { close, step }) {
     // The place is kept until it is known whether there is a picture, so that nothing jumps.
     if (!views.length) return target.original === WAITING && h("div", { class: "stage" });
     const [chosen, , source] = chosenOf(views, target);
+    if (typeof source !== "string") return h("div", { class: "stage", role: "img", "aria-label": `The file ${nameOf(file)}` }, source);
     return h("div", { class: "stage" }, h("img", { src: source, alt: `${chosen === "original" ? "The file" : "The result"} ${nameOf(file)}` }));
   }
 
@@ -120,6 +122,14 @@ export function createInspector(panel, { close, step }) {
     image.addEventListener("load", answer(source));
     image.addEventListener("error", answer(null));
     image.src = source;
+  }
+
+  /** What is no picture is drawn from what the server says about it. */
+  async function sketch(file, target) {
+    target.original = WAITING;
+    const { ok, data } = await previewOf(file);
+    target.original = ok ? drawing(data, true) : null;
+    if (target === current) draw();
   }
 
   followSwipes(panel, step);

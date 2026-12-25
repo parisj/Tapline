@@ -103,6 +103,12 @@ def _lazy_image_viewer() -> Any:
     return ImageViewer()
 
 
+def _lazy_preview_viewer() -> Any:
+    from src.visualization.viewers.preview_viewer import PreviewViewer
+
+    return PreviewViewer()
+
+
 def build_default_registry() -> ViewerRegistry:
     """Build the default viewer registry with all built-in viewers.
 
@@ -114,6 +120,7 @@ def build_default_registry() -> ViewerRegistry:
 
     registry.register(_lazy_image_viewer(), priority=50)
     registry.register(_lazy_json_viewer(), priority=90)
+    registry.register(_lazy_preview_viewer(), priority=95)
 
     return registry
 

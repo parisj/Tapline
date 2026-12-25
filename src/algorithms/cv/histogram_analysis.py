@@ -151,9 +151,9 @@ class HistogramAnalysisProcessor(Processor):
             for left, right in combinations(_peaks(smoothed, self._peak_threshold), 2)
         )
 
-    def run(self, image_bytes: bytes, settings: Mapping[str, Any]) -> ProcessorResult:  # noqa: ARG002
+    def run(self, data: bytes, settings: Mapping[str, Any]) -> ProcessorResult:  # noqa: ARG002
         """Analyze histogram and return metrics."""
-        img = decode_image(image_bytes)
+        img = decode_image(data)
 
         # Convert to grayscale for intensity histogram
         gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
