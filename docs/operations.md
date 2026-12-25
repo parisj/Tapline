@@ -339,15 +339,15 @@ only. The pipeline submits the job `tapline-metric-aggregation` when it starts, 
 
 ## Watch it
 
-The control center shows what needs somebody, for any number of folders, with its evidence: the file that failed, or the
-course of the value. Folders below the same one, such as `input/bern/machine_1` and `input/bern/machine_2`, belong
+The control center shows what needs somebody, for any number of folders, with a number, what it is compared
+with, and since when. Folders below the same one, such as `input/bern/machine_1` and `input/bern/machine_2`, belong
 together, and so do those of one device.
 
 | It shows | When |
 |---|---|
-| *42 % files failed* | A file failed among the last few of a folder. Over once 5 steps of 2 minutes with files had no failure |
-| *28 min since the last file* | Nothing came for at least 10 minutes and for more than twice the longest pause the folder made repeatedly in the last 6 hours |
-| *−33.2 dB, usually −25.6 to −20.9* | The last three known steps of 10 minutes, or more, are outside of the usual range |
+| *42 %, 49 of 116 files failed since 13:39* | A file failed among the last few of a folder. Over once 5 steps of 2 minutes with files had no failure |
+| *28 min since the last file at 13:49* | Nothing came for at least 10 minutes and for more than twice the longest pause the folder made repeatedly in the last 6 hours |
+| *−33.2 dB, 7.6 dB below usual since 12:57* | The last three known steps of 10 minutes, or more, are outside of the usual range |
 | *No connection* | The last look at a device failed |
 | *12 min behind* | More than 5 minutes of work are waiting |
 | *Nothing finished* | Files wait now and did 10 minutes ago, and none was finished in between |

@@ -155,7 +155,7 @@ the page. The page loads nothing from other servers and allows no inline script.
 | `GET /api/overview?range=1h` | Figures and time series, in total and per processor (`1h`, `6h`, `24h`) |
 | `GET /api/pipeline/processors?range=24h` | Processors with their directories and results |
 | `GET /api/setup` | Folders, processors and settings as the files have them, what is wrong with them, and whether the pipeline uses them |
-| `GET /api/signals?range=6h` | Every signal, that is a metric of a processor, with its value, usual range and course; every folder; what needs somebody; the load of the workers |
+| `GET /api/signals?range=6h` | Every signal, that is a metric of a processor, with its value, usual range and course; every folder; what is irregular, with what it was before and how the other places do; the load and the pace of the workers |
 | `GET /api/signals/values?metric=&processor=&group=&folder=&range=` | The same for each folder on its own |
 | `GET /api/comparison?metric=&algorithm=&time_range=` | A metric in every folder, in one group for each processor and version, with the folders that differ |
 | `GET /api/files?processor=&folder=&state=&search=&since=&until=&limit=` | Files with their name, state, duration and reason of failure, from the newest part of the history. `complete` says whether that was all of it |

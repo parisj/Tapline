@@ -16,7 +16,7 @@ something is not.
 You write one Python class. Tapline brings the queue, the workers, the storage, the statistics and the dashboard.
 
 <p>
-<a href="docs/video/tapline.mp4"><img src="docs/video/tapline.webp" alt="A film of 38 seconds: files become values, a value becomes a curve, the curve leaves its usual range and ends up as a card in the control center. A click leads to the signal and its newest file. A setting is tried before it is saved. The same on a phone" width="100%"></a>
+<a href="docs/video/tapline.mp4"><img src="docs/video/tapline.webp" alt="A film of 38 seconds: files become values, a value becomes a curve, the curve leaves its usual range and ends up in the control center, beside two other problems. A click leads to its page, where every place stands on one scale. A setting is tried before it is saved. The same on a phone" width="100%"></a>
 </p>
 
 ## What you see
@@ -24,21 +24,21 @@ You write one Python class. Tapline brings the queue, the workers, the storage, 
 <p>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/control-dark.png">
-  <img src="docs/screenshots/control.png" alt="The control center: three cards show what is wrong, a log with an unreadable line, a sensor that stopped and a recording that got too quiet. Below them one row for each signal with its value, its course and its usual range" width="100%">
+  <img src="docs/screenshots/control.png" alt="The control center: a line that got 7 dB too quiet with its course and its usual range, below it hosts whose files fail and machines that stopped sending. At the side the signals that are as usual, and how much work is done" width="100%">
 </picture>
 </p>
 
-**The control center shows what is wrong, with its evidence.** The file that failed with the place marked, or the curve from
-the moment it changed. What has one cause is one card, also when it concerns 20 folders. It fits on one screen, with 5
-folders or 2,000.
+**The control center says how much, compared with what, and since when.** The value and how far it is outside its usual
+range, what it was before, and how the other places do. What has one cause is one entry, also when it concerns 20
+folders. Everything that is as usual stands beside it. It fits on one screen, with 5 folders or 2,000.
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="docs/screenshots/signal.png" alt="One signal: the loudness of a line with its usual range, its course, the newest recording and the newest files"><br><b>What happened there?</b> One signal, with its value, its usual range, its newest files and where they come from.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/signal.png" alt="One signal: failed files over time above the course of the value, all places on one scale, the file with the line that cannot be read, and what changed"><br><b>What happened there?</b> The course, all places on one scale, a file that shows the reason, and what changed.</td>
 <td width="50%" valign="top"><img src="docs/screenshots/files.png" alt="The list of files, and the open one beside it"><br><b>What became of a file?</b> Every file with what is in it, what was measured, or the reason why it failed.</td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="docs/screenshots/values.png" alt="All folders that measure the same, next to each other on one scale"><br><b>Is it only this one?</b> All places that measure the same, on one scale.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/values.png" alt="All folders that measure the same, next to each other on one scale"><br><b>How are the values spread?</b> Mean, median and extremes, place by place and all together.</td>
 <td width="50%" valign="top"><img src="docs/screenshots/edit.png" alt="Settings of a processor, with a comparison of what they would measure"><br><b>What if?</b> Try other settings on your files before you save them.</td>
 </tr>
 <tr>
@@ -61,7 +61,8 @@ Everybody can look around. To change settings, sign in as `editor` with the pass
 `developer` and `admin` have the same one. Changes stay in the demo and are gone when it stops.
 
 <kbd>Ctrl</kbd> <kbd>K</kbd> finds pages, signals, places, settings and files. A file opens beside the page you are on,
-<kbd>↑</kbd> and <kbd>↓</kbd> go to the next one, <kbd>Esc</kbd> closes it.
+<kbd>↑</kbd> and <kbd>↓</kbd> go to the next one, <kbd>Esc</kbd> closes it. The arrows also lead
+through the control center, and <kbd>←</kbd> <kbd>→</kbd> read a chart.
 
 ## Run it
 
