@@ -4,6 +4,7 @@ import { h, svg } from "./dom.js";
 import { axis, count, number } from "./format.js";
 import { table } from "./parts.js";
 import { density, extent, linear, ticks } from "./scale.js";
+import { paths } from "./trend.js";
 
 const HEIGHT = 200;
 const MARGIN = { top: 8, right: 16, bottom: 24, left: 36 };
@@ -185,33 +186,14 @@ export function columns({ label, x: positions, xName, series, formatX }) {
   return h("figure", null, chart, timeTable(label, positions, xName, formatX, series));
 }
 
-/** A small line without axes, for a row of a table. */
-export function sparkline(values, label) {
-  const known = values.filter((value) => value !== null);
-  if (known.length < 2) return null;
-  const [min, max] = extent(known);
-  const x = linear([0, values.length - 1], [1, 95]);
-  const y = min === max ? () => 12 : linear([min, max], [22, 2]);
-  const path = values.map((value, i) => (value === null ? "" : `${(values[i - 1] ?? null) === null ? "M" : "L"}${x(i)} ${y(value)}`)).join("");
-  return svg("svg", { class: "spark", viewBox: "0 0 96 24", role: "img", "aria-label": label }, svg("path", { class: "line", d: path }));
-}
-
-/** The mean of a metric over time, and the range its values were in: [{ time, avg, min, max }]. A pause is a gap. */
+/** The mean of a metric over time, and the range its values were in: [{ time, avg, min, max }]. A pause is a thinner line. */
 export function course({ label, steps, formatX, formatY }) {
-  const known = (step) => step && step.avg !== null;
-  const hasRange = steps.some((step) => known(step) && step.min !== step.max);
-  const band = (x, y) =>
-    steps.map((step, i) => {
-      if (!known(step) || !known(steps[i + 1])) return "";
-      const [from, to, next] = [x(step.time), x(steps[i + 1].time), steps[i + 1]];
-      return `M${from} ${y(step.max)}L${to} ${y(next.max)}V${y(next.min)}L${from} ${y(step.min)}Z`;
-    }).join("");
-  const mean = (x, y) => steps.map((step, i) => (known(step) ? `${known(steps[i - 1]) ? "L" : "M"}${x(step.time)} ${y(step.avg)}h0` : "")).join("");
+  const known = steps.filter((step) => step.avg !== null);
   return timeline({
     label,
     x: steps.map(({ time }) => time),
-    bounds: extent(steps.flatMap(({ avg, min, max }) => (hasRange ? [min, max] : [avg]))),
-    marks: (x, y) => [hasRange && svg("path", { class: "band", d: band(x, y) }), svg("path", { class: "line", d: mean(x, y) })],
+    bounds: extent(known.flatMap(({ min, max }) => [min, max])),
+    marks: (x, y) => Object.entries(paths(steps, x, y)).map(([name, d]) => d && svg("path", { class: name, d })).reverse(),
     readings: (i) => [[steps[i].avg]],
     dot: (i) => steps[i].avg,
     formatX,

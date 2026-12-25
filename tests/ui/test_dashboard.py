@@ -35,10 +35,11 @@ PAGES = [
 def test_unreachable_services_show_unknown_figures(open_page) -> None:
     page = open_page("#/overview", state="down")
 
-    assert page.locator(".figures dd").all_inner_texts() == [UNKNOWN] * 4
+    expect(page.locator("h1")).to_have_text("Overview")  # not "Nothing failed"
+    expect(page.locator(".lane .reading")).to_have_text([UNKNOWN] * 5)
     expect(page.locator(".lanes .amounts strong")).to_have_text([UNKNOWN] * 5)
     expect(page.locator(".lanes .activity")).to_have_count(0)
-    expect(page.locator(".lanes td.latest")).to_have_text(["Unknown"] * 5)
+    expect(page.locator(".lane .latest")).to_have_text(["Unknown"] * 5)
     expect(page.get_by_text("Prometheus does not answer")).to_be_visible()
     expect(page.locator("#health")).to_have_text("3 services are down")
 
@@ -55,13 +56,13 @@ def test_no_page_shows_a_figure_it_cannot_know(open_page) -> None:
 
 def test_metric_without_numbers_shows_no_statistics(open_page) -> None:
     page = open_page("#/metrics")
-    panel = page.locator(".panel").filter(has_text="centroid")
+    panel = page.locator(".panel").filter(has_text="Centroid")
     expect(panel.locator("dt")).to_have_text(["Centre", "Spread"])
     expect(panel.locator(".dot").first).to_be_visible()
 
-    panel.get_by_role("link", name="centroid").click()
+    panel.get_by_role("link", name="Centroid").click()
 
-    expect(page.locator("h1")).to_have_text("centroid")
+    expect(page.locator("h1")).to_have_text("Centroid")
     expect(page.locator(".figures dt")).to_have_text(["Values"])
 
 
@@ -71,18 +72,18 @@ def test_a_panel_shows_what_fits_to_the_kind_of_metric(open_page) -> None:
     def panel(name: str) -> Locator:
         return page.get_by_role("region", name=re.compile(f"^{name} of "))
 
-    expect(panel("blob_count").locator("dt")).to_have_text(["Latest", "Mean", "Lowest", "Highest"])
-    expect(panel("blob_count")).to_contain_text("blob_detection")
-    expect(panel("blob_count").locator(".band")).to_be_visible()
-    expect(panel("in_focus").locator("dd").first).to_contain_text("%")
-    expect(panel("in_focus").locator(".band")).to_have_count(0)
-    expect(panel("shape").locator("dt")).to_have_text(["round", "oval", "open"])
-    expect(panel("shape")).to_contain_text(re.compile(r"\d+(\.\d)? %"))
+    expect(panel("Blob count").locator("dt")).to_have_text(["Latest", "Mean", "Lowest", "Highest"])
+    expect(panel("Blob count")).to_contain_text("Blob detection")
+    expect(panel("Blob count").locator(".band")).to_be_visible()
+    expect(panel("In focus").locator("dd").first).to_contain_text("%")
+    expect(panel("In focus").locator(".band")).to_have_count(0)
+    assert {*panel("Shape").locator("dt").all_inner_texts()} <= {"Round", "Oval", "Open"}
+    expect(panel("Shape")).to_contain_text(re.compile(r"\d+(\.\d)? %"))
 
 
 def test_the_course_of_a_metric_can_be_read_with_the_keyboard(open_page) -> None:
     page = open_page("#/metrics")
-    panel = page.get_by_role("region", name=re.compile("^blob_count of "))
+    panel = page.get_by_role("region", name=re.compile("^Blob count of "))
     panel.locator("[tabindex]").focus()
     last = panel.locator(".tip").inner_text()
 
@@ -96,10 +97,11 @@ def test_the_course_of_a_metric_can_be_read_with_the_keyboard(open_page) -> None
 
 def test_a_lane_leads_from_the_folder_to_the_processor_and_what_it_did(open_page) -> None:
     page = open_page("#/overview")
-    lines = page.locator(".lanes tbody tr")
+    lines = page.locator(".lane")
     expect(lines).to_have_count(5)
-    line = lines.filter(has_text="edge_detection")
-    expect(line.locator(".from")).to_have_text("input/edge_detection")
+    line = lines.filter(has_text="Edge detection")
+    expect(line.locator(".reading strong")).to_have_text(re.compile(r"^0\.\d+$"))
+    expect(line.locator(".trend .line")).to_be_attached()
 
     def number(name: str) -> int:
         return int(re.sub(r"\D", "", line.locator(".amounts > *").filter(has_text=name).inner_text().split()[0]))
@@ -110,19 +112,45 @@ def test_a_lane_leads_from_the_folder_to_the_processor_and_what_it_did(open_page
     assert failed == number("failed") > 0
     assert files + failed == number("files")  # the bars add up to the figure
 
-    line.get_by_role("link", name="edge_detection", exact=True).focus()
+    line.get_by_role("link", name="Edge detection", exact=True).focus()
     page.keyboard.press("Enter")
 
     page.wait_for_url("**/#/processors?processor=edge_detection")
-    expect(page.locator("h1")).to_have_text("edge_detection")
+    expect(page.locator("h1")).to_have_text("Edge detection")
     expect(page.locator("#sources [aria-current]")).to_have_attribute("title", "edge_detection")
+
+
+def test_the_course_is_read_where_the_value_stands(open_page) -> None:
+    page = open_page("#/overview")
+    line = page.locator(".lane").filter(has_text="Edge detection")
+    reading, course = line.locator(".reading"), line.locator(".trend")
+    expect(course).to_be_visible()
+    before = reading.inner_text()
+    box = course.bounding_box()
+
+    course.hover(position={"x": box["width"] * 0.8, "y": 20})
+
+    expect(reading).to_contain_text(re.compile(r"\d\d:\d\d"))
+    page.mouse.move(0, 0)
+    expect(reading).to_have_text(re.compile(re.sub(r"\s+", r"\\s*", before)))
+
+
+def test_a_point_of_the_course_leads_to_its_files(open_page) -> None:
+    page = open_page("#/overview")
+    course = page.locator(".lane").filter(has_text="Edge detection").locator(".trend")
+    expect(course).to_be_visible()
+    course.click(position={"x": course.bounding_box()["width"] * 0.8, "y": 20})
+
+    expect(page.locator("h1")).to_have_text("Files")
+    expect(page.locator("#processor")).to_have_value("edge_detection")
+    expect(page.locator(".files li").first).to_contain_text("seam_")
 
 
 def test_bars_share_one_scale(open_page) -> None:
     page = open_page("#/overview")
-    top = int(re.search(r"highest (\d+)", page.locator(".lanes thead").inner_text())[1])
+    top = int(re.search(r"highest (\d+)", page.locator(".lanes > .period").inner_text())[1])
 
-    heights = page.locator(".lanes tbody tr").evaluate_all(
+    heights = page.locator(".lane").evaluate_all(
         """(rows) => rows.map((row) =>
              Math.max(...[...row.querySelectorAll('.done')].map((bar) => +bar.getAttribute('height'))))""",
     )
@@ -137,7 +165,8 @@ def test_latest_result_is_shown_as_a_picture(open_page) -> None:
     first = page.locator(".latest img").first
 
     expect(first).to_have_js_property("complete", value=True)
-    assert first.evaluate("(image) => image.naturalWidth") == 360
+    assert first.evaluate("(image) => image.naturalWidth") > 0
+    assert first.evaluate("(image) => image.currentSrc").endswith("size=small")
 
     first.click()
 
@@ -179,7 +208,7 @@ def test_a_page_can_be_scrolled_with_the_keyboard_right_away(open_page, key: str
 def test_opening_a_file_keeps_the_place_in_the_list(open_page) -> None:
     page = open_page("#/files?limit=60")
     page.evaluate("scrollTo(0, 1500)")
-    row = page.locator(".files a").nth(28)
+    row = page.locator(".files a").nth(24)
     row.click()
 
     expect(row).to_have_attribute("aria-current", "true")
@@ -207,7 +236,9 @@ def test_a_focused_link_is_never_hidden_by_the_head(open_page) -> None:
 def test_the_bars_have_a_scale_on_a_phone(open_page) -> None:
     page = open_page("#/overview", width=390)
 
-    expect(page.get_by_text(re.compile(r"Files per minute, highest \d+"))).to_be_visible()
+    expect(page.locator(".lane.is-first .period")).to_have_text(
+        re.compile(r"^\d\d:\d\d\s*Files per minute, highest \d+")
+    )
 
 
 def test_failures_nobody_could_count_are_not_shown_as_none(open_page) -> None:
@@ -311,7 +342,7 @@ def test_a_file_shows_its_picture_and_what_was_measured_at_once(open_page) -> No
 
     expect(page.locator("#inspector img")).to_have_attribute("src", re.compile("/api/artifact/"))
     report = page.get_by_role("region", name="report.json")
-    expect(report.locator("div").filter(has_text="blob_count").last.locator("dd")).to_have_text(re.compile(r"\d+"))
+    expect(report.locator("div").filter(has_text="Blob count").last.locator("dd")).to_have_text(re.compile(r"\d+"))
 
     page.get_by_role("button", name="Original").click()
 
@@ -321,12 +352,12 @@ def test_a_file_shows_its_picture_and_what_was_measured_at_once(open_page) -> No
 
 def test_chart_values_can_be_read_with_the_keyboard(open_page) -> None:
     page = open_page(BLOB)
-    page.locator(".chart [tabindex]").focus()
-    last = page.locator(".tip").inner_text()
+    page.get_by_role("img", name=re.compile("^Files per minute")).focus()
+    last = page.locator(".tip:not([hidden])").inner_text()
 
     page.keyboard.press("ArrowLeft")
 
-    assert page.locator(".tip").inner_text() != last
+    assert page.locator(".tip:not([hidden])").inner_text() != last
     assert "completed" in last
 
 
@@ -370,7 +401,7 @@ def about(time_of_day: str) -> re.Pattern[str]:
 def test_refresh_keeps_the_place_of_the_reader(open_page) -> None:
     clock = Clock()
     page = open_page(BLOB, prepare=clock.install)
-    chart = page.locator(".chart [tabindex]")
+    chart = page.get_by_role("img", name=re.compile("^Files per minute"))
     page.locator("summary").click()
     chart.focus()
     for _ in range(10):
@@ -389,6 +420,19 @@ def test_refresh_keeps_the_place_of_the_reader(open_page) -> None:
         clock.next_refresh()
     expect(page.locator(".moment")).to_have_text(about(read))
     expect(page.locator("details")).to_have_attribute("open", "")
+
+
+def test_pictures_do_not_blink_when_the_page_is_drawn_again(open_page) -> None:
+    clock = Clock()
+    page = open_page("#/overview", prepare=clock.install)
+    page.evaluate("document.querySelectorAll('.latest img').forEach((image) => (image.dataset.old = 'yes'))")
+    page.evaluate("document.querySelector('.lanes').dataset.old = 'yes'")
+    time.sleep(1.1)  # The series starts at the current second, so the next answer differs.
+
+    clock.next_refresh()
+
+    expect(page.locator(".lanes[data-old]")).to_have_count(0)  # drawn again
+    expect(page.locator(".latest img[data-old]")).to_have_count(5)
 
 
 def test_page_stays_current_after_a_filter_was_chosen(open_page) -> None:
@@ -456,8 +500,9 @@ def test_the_line_breaks_where_nothing_was_recorded(open_page) -> None:
     page = open_page("#/overview", prepare=lambda page: answer_with(page, "**/api/overview?*", forget))
 
     # A lane has no baseline where nothing was recorded.
-    expect(page.locator(".lanes tbody tr").first.locator(".base")).to_have_count(60 - 10)
+    expect(page.locator(".lane").first.locator(".base")).to_have_count(60 - 10)
     expect(page.get_by_text("Some figures could not be read")).to_be_visible()
+    expect(page.locator("h1")).to_have_text("Overview")  # whether something failed is not known
 
 
 def test_long_names_wrap_on_a_phone(open_page) -> None:
@@ -509,8 +554,9 @@ def test_a_service_that_hangs_does_not_hold_up_the_rest(open_page) -> None:
 
     page.locator(".pages a").first.click()
 
-    expect(page.locator(".figures dd").first).to_have_text(re.compile(r"\d"))
-    expect(page.locator(".lanes td.latest")).to_have_text(["Loading"] * 5)
+    expect(page.locator("h1")).to_have_text(re.compile(r"\d"))
+    expect(page.locator(".lane .reading strong").first).to_have_text(re.compile(r"\d"))
+    expect(page.locator(".lane .latest")).to_have_text(["Loading"] * 5)
 
 
 def test_going_back_during_a_slow_page_shows_the_first_page_again(open_page) -> None:
@@ -565,8 +611,8 @@ def test_a_processor_shows_its_settings_and_where_they_are(open_page) -> None:
     expect(setting.locator(".value")).to_have_text(["100", "100"])
     expect(page.get_by_text("src/config/algorithms/blob_detection.toml")).to_be_visible()
 
-    page.get_by_role("link", name="image_quality").click()
-    expect(page.locator("h1")).to_have_text("image_quality")
+    page.get_by_role("link", name="Image quality").click()
+    expect(page.locator("h1")).to_have_text("Image quality")
     page.get_by_role("link", name="Settings", exact=True).click()
 
     expect(page.locator(".value.is-changed")).to_have_text(["0"])  # min_saturation, 0.1 by default

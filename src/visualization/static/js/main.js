@@ -2,10 +2,10 @@
 
 import { failure, get, whenRefused } from "./api.js";
 import { h } from "./dom.js";
-import { count, plural } from "./format.js";
+import { count, plural, words } from "./format.js";
 import { createInspector } from "./inspector.js";
 import { listenToKeys } from "./keys.js";
-import { breakable, refreshTimes } from "./parts.js";
+import { refreshTimes } from "./parts.js";
 import { withRange } from "./range.js";
 import { address, parse } from "./router.js";
 import { createSearch } from "./search.js";
@@ -258,7 +258,7 @@ async function loadProcessors() {
   if (data.names.join() !== names.join()) {
     names = data.names;
     sources.replaceChildren(
-      ...names.map((name) => h("a", { href: address("processors", { processor: name }), title: name }, h("span", null, breakable(name)), h("span", { class: "failures" }))),
+      ...names.map((name) => h("a", { href: address("processors", { processor: name }), title: name }, h("span", null, words(name)), h("span", { class: "failures" }))),
     );
     markPlace();
   }

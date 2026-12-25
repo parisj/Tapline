@@ -20,6 +20,7 @@ from tests.ui.test_dashboard import answer_with
 from tools.demo import PASSWORD
 
 BLOB = "#/processors?processor=blob_detection"
+OVERVIEW = re.compile(r"^\d+ files failed$")  # its heading says what matters first
 SETTINGS = f"{BLOB}&tab=settings"
 EDIT = f"{SETTINGS}&edit=blob_detection"
 
@@ -70,7 +71,7 @@ def test_from_looking_to_a_change_in_the_log(open_page) -> None:
     expect(save).to_have_text("Save 2 changes")
     save.click()
 
-    expect(page.locator("h1")).to_have_text("blob_detection")
+    expect(page.locator("h1")).to_have_text("Blob detection")
     expect(page.locator(".value.is-changed")).to_have_text(["250", "false"])
     expect(page.get_by_text("Restart the pipeline to use what is shown here")).to_be_visible()
 
@@ -175,7 +176,7 @@ def test_an_administrator_adds_someone_who_chooses_a_password(signed_in) -> None
     expect(page.get_by_text("typed in two different ways")).to_be_visible()
     page.get_by_label("New password again").fill("another long password")
     page.get_by_role("button", name="Save the password").click()
-    expect(page.locator("h1")).to_have_text("Overview")
+    expect(page.locator("h1")).to_have_text(OVERVIEW)
     expect(page.locator("#account")).to_have_text("eveEditor")
 
 
@@ -246,7 +247,7 @@ def test_the_sign_in_page_stands_alone_and_shows_the_password_on_request(open_pa
     page.get_by_role("button", name="Hide").click()
     expect(secret).to_have_attribute("type", "password")
     page.get_by_role("link", name="Look around without signing in").click()
-    expect(page.locator("h1")).to_have_text("Overview")
+    expect(page.locator("h1")).to_have_text(OVERVIEW)
     expect(page.locator(".side")).to_be_visible()
     expect(page.get_by_role("link", name="Log", exact=True)).to_be_hidden()  # it needs a user
 
@@ -360,7 +361,7 @@ def test_a_folder_can_be_added_and_left_again(signed_in) -> None:
     page.get_by_role("button", name="Add the folder").click()
 
     expect(folders).to_have_count(6)
-    expect(folders.last).to_contain_text("edge_detection")
+    expect(folders.last).to_contain_text("Edge detection")
     expect(page.get_by_text("Restart the pipeline to use what is shown here")).to_be_visible()
     page.get_by_role("button", name="Stop watching input/line2").click()
     expect(folders).to_have_count(5)
@@ -462,7 +463,7 @@ def test_a_stranger_is_led_to_the_sign_in_and_back_to_where_they_were(open_close
 def test_signing_out_closes_a_dashboard_that_needs_a_user(open_closed) -> None:
     page = open_closed("#/account")
     sign_in(page, "viewer")
-    expect(page.locator("h1")).to_have_text("Overview")
+    expect(page.locator("h1")).to_have_text(OVERVIEW)
     expect(page.locator("#account")).to_contain_text("viewer")
 
     go(page, "#/account")
@@ -472,7 +473,7 @@ def test_signing_out_closes_a_dashboard_that_needs_a_user(open_closed) -> None:
 
     expect(page.locator(".entry h1")).to_have_text("Sign in")
     sign_in(page, "viewer")
-    expect(page.locator("h1")).to_have_text("Overview")
+    expect(page.locator("h1")).to_have_text(OVERVIEW)
 
 
 def test_a_late_answer_from_before_the_sign_in_does_not_lead_back_to_it(open_closed) -> None:
@@ -548,7 +549,7 @@ def test_a_first_password_comes_before_looking(open_closed) -> None:
     page.get_by_label("New password again").fill("another long password")
     page.get_by_role("button", name="Save the password").click()
 
-    expect(page.locator("h1")).to_have_text("Overview")
+    expect(page.locator("h1")).to_have_text(OVERVIEW)
     expect(page.locator("#account")).to_have_text("eveViewer")
 
 
@@ -563,3 +564,12 @@ def test_the_page_security_says_who_can_look(open_page, monkeypatch, closed: boo
     go(page, "#/security")
 
     expect(page.locator(".access")).to_have_text("Only users can look" if closed else "Everybody can look")
+
+
+def test_the_log_can_be_read_on_a_phone(signed_in) -> None:
+    page = signed_in("editor", "#/log")
+    page.set_viewport_size({"width": 390, "height": 844})
+
+    what = page.locator(".log tbody tr:not(.group)").first.locator("td").last
+
+    assert what.bounding_box()["width"] > 340

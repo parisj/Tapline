@@ -1,15 +1,17 @@
 /** The building blocks shared by the pages. */
 
 import { h, svg } from "./dom.js";
-import { ago } from "./format.js";
+import { ago, words } from "./format.js";
 import { address } from "./router.js";
 
-/** The bar at the top of a page: where the reader is, and what applies to the whole page. */
-export const heading = (title, controls, parent, tabs) =>
+/** The top of a page: where the reader is, what applies to the whole page, and in a few words what it holds. */
+export const heading = (title, controls, parent, tabs, about) =>
   h(
     "div",
     { class: `head ${tabs ? "has-tabs" : ""}` },
-    h("div", { class: "head-row" }, parent && [parent, h("span", { class: "muted", "aria-hidden": "true" }, "/")], h("h1", { tabindex: "-1" }, title), controls),
+    parent && h("p", { class: "parent" }, parent),
+    h("div", { class: "head-row" }, h("h1", { tabindex: "-1" }, title), controls),
+    about && h("p", { class: "head-about muted" }, about),
     tabs,
   );
 
@@ -60,10 +62,8 @@ export function refreshTimes(root) {
 /** Long names may break after an underscore, a dot or a dash, and only then in the middle of a word. */
 export const breakable = (name) => name.split(/(?<=[_.-])/).flatMap((part, i) => (i ? [h("wbr"), part] : [part]));
 
-export const processor = (name, ...rest) => h("span", { class: "key" }, breakable(name), rest);
-
 /** The page of a processor: what it did, how it is set, and which folders it watches. */
-export const processorLink = (name, ...content) => h("a", { href: address("processors", { processor: name }) }, content.length ? content : breakable(name));
+export const processorLink = (name, ...content) => h("a", { href: address("processors", { processor: name }), title: name }, content.length ? content : words(name));
 
 /** title: a text, or a text and what stands next to it, such as a button */
 export function block(title, ...content) {

@@ -163,7 +163,7 @@ the page. The page loads nothing from other servers and allows no inline script.
 | `GET /api/tasks/<id>/artifacts` | Files of a task |
 | `GET /api/artifacts/view/<bucket>/<key>` | Content of a file, prepared for the page |
 | `GET /api/artifact/<bucket>/<key>?raw=true` | The file itself, always as a download |
-| `GET /api/thumbnail/<bucket>/<key>` | A small preview of a PNG or JPEG |
+| `GET /api/thumbnail/<bucket>/<key>` | A preview of a PNG or JPEG, `?size=small` (the default), `medium` or `large` |
 | `GET /api/metrics?time_range=60` | Metrics with their summary, for the last minutes |
 | `GET /api/metrics/<name>/data` | Values, distribution and statistics of one metric |
 | `GET /api/buckets`, `GET /api/audit/verify` | Size of the storage, check of the event history |

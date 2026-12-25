@@ -19,7 +19,7 @@ dashboard.
 <p>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png">
-  <img src="docs/screenshots/overview.png" alt="The overview: figures of the last hour, and one row per processor with its folder, its files over time and its latest file" width="100%">
+  <img src="docs/screenshots/overview.png" alt="The overview: how many files failed, and one line per processor with its newest picture, what was measured in it and how that changed over the last hour" width="100%">
 </picture>
 </p>
 

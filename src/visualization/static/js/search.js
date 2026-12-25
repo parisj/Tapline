@@ -2,7 +2,7 @@
 
 import { get } from "./api.js";
 import { h } from "./dom.js";
-import { ago } from "./format.js";
+import { ago, words } from "./format.js";
 import { nameOf } from "./file.js";
 import { address } from "./router.js";
 
@@ -10,7 +10,9 @@ const MOST = 6; // per group
 const PAUSE_MS = 150;
 const SHORTEST = 2; // letters before files are asked for
 
-const begins = (name, text) => name.toLowerCase().startsWith(text.trim().toLowerCase());
+/** Names are found as they are read and as they are written in the code. */
+const plain = (text) => text.toLowerCase().replaceAll("_", " ").trim();
+const begins = (name, text) => plain(name).startsWith(plain(text));
 
 /** The groups that have something, those with a name that begins with the text first. */
 export const ordered = (groups, text) =>
@@ -22,10 +24,10 @@ export const ordered = (groups, text) =>
 
 /** Entries that have every word of the text, those that begin with it first. */
 export function matching(entries, text) {
-  const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+  const wanted = plain(text).split(/\s+/).filter(Boolean);
   const at = ({ name, more = "" }) => {
-    const all = `${name} ${more}`.toLowerCase();
-    if (!words.every((word) => all.includes(word))) return null;
+    const all = plain(`${name} ${more}`);
+    if (!wanted.every((word) => all.includes(word))) return null;
     return begins(name, text) ? 0 : 1;
   };
   return entries
@@ -39,16 +41,16 @@ export function matching(entries, text) {
 export function known(pages, { metrics = [], folders = [], processors = [] }) {
   return [
     ["Pages", pages],
-    ["Processors", processors.filter(({ folders: own }) => own.length).map(({ name }) => ({ name, href: address("processors", { processor: name }) }))],
+    ["Processors", processors.filter(({ folders: own }) => own.length).map(({ name }) => ({ name: words(name), more: name, href: address("processors", { processor: name }) }))],
     [
       "Settings",
       folders.flatMap(({ processor, settings }) =>
-        settings.map(({ name, meaning }) => ({ name, more: `${meaning ?? ""} ${processor}`, note: processor, href: address("processors", { processor, tab: "settings" }) })),
+        settings.map(({ name, meaning }) => ({ name, more: `${meaning ?? ""} ${processor}`, note: words(processor), href: address("processors", { processor, tab: "settings" }) })),
       ),
     ],
     [
       "Metrics",
-      metrics.map(({ metric_name: name, processor_name: processor, processor_version: version }) => ({ name, more: processor, note: processor, href: address("metrics", { metric: name, processor, version }) })),
+      metrics.map(({ metric_name: name, processor_name: processor, processor_version: version }) => ({ name: words(name), more: `${name} ${processor}`, note: words(processor), href: address("metrics", { metric: name, processor, version }) })),
     ],
   ];
 }

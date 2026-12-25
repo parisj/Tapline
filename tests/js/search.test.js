@@ -34,3 +34,8 @@ test("processors, settings and metrics lead to their place", () => {
   assert.equal(groups.Settings[0].href, "#/processors?processor=blobs&tab=settings");
   assert.equal(groups.Metrics[0].href, "#/metrics?metric=count&processor=blobs&version=1");
 });
+
+test("a name is found as it is read and as it is written in the code", () => {
+  const entries = [{ name: "Edge density" }, { name: "Blob count", more: "blob_count blob_detection" }];
+  for (const text of ["blob_count", "Blob count", "blob_det"]) assert.deepEqual(matching(entries, text), [entries[1]]);
+});

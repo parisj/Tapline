@@ -3,7 +3,7 @@
 import { artifactPath, failure, get } from "./api.js";
 import { h, svg } from "./dom.js";
 import { isImage, nameOf, state } from "./file.js";
-import { duration, moment } from "./format.js";
+import { duration, moment, words } from "./format.js";
 import { breakable, loading, notice } from "./parts.js";
 import { pieces } from "./result.js";
 import { address } from "./router.js";
@@ -155,7 +155,7 @@ const reason = (answer) => (answer.status === 404 ? "This file is older than wha
 function facts(file) {
   const { processor_name: processor, processor_version: version, folder, at, duration_ms: ms, task_id: id } = file;
   const links = processor && [
-    h("a", { class: "link", href: address("processors", { processor, file: id }) }, breakable(processor)),
+    h("a", { class: "link", href: address("processors", { processor, file: id }) }, words(processor)),
     version && h("span", { class: "muted" }, ` ${version}`),
   ];
   const rows = [

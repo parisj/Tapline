@@ -19,7 +19,7 @@ from src.visualization.constants import (
     validate_task_id,
 )
 from src.visualization.routes.errors import failure_response
-from src.visualization.services.thumbnails import thumbnail
+from src.visualization.services.thumbnails import SIDES, thumbnail
 
 if TYPE_CHECKING:
     from src.storage.minio_service import MinioStorageService
@@ -122,13 +122,16 @@ def get_artifact(bucket: str, key: str) -> FlaskResponse:
 
 @artifacts_bp.route("/thumbnail/<bucket>/<path:key>", methods=["GET"])
 def get_thumbnail(bucket: str, key: str) -> FlaskResponse:
-    """Return a small preview of a stored image."""
+    """Return a preview of a stored image, ``size`` small (the default), medium or large."""
     if _storage is None:
         return jsonify({"error": "Storage service not initialized"}), 503
     if bucket not in ALLOWED_BUCKETS or ".." in key or key.startswith("/"):
         return jsonify({"error": "Invalid bucket or key"}), 400
+    side = SIDES.get(request.args.get("size", "small"))
+    if side is None:
+        return jsonify({"error": f"size is one of {', '.join(SIDES)}"}), 400
     try:
-        small = thumbnail(_storage.retrieve_by_key(_storage.buckets[bucket], key))
+        small = thumbnail(_storage.retrieve_by_key(_storage.buckets[bucket], key), side)
     except FileNotFoundError:
         return jsonify({"error": "Artifact not found"}), 404
     except Exception as e:
