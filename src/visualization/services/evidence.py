@@ -18,7 +18,8 @@ if TYPE_CHECKING:
 
 MOST_LINES = 12  # more curves than this are shown as the band most of them are in
 _FEWEST_TO_CUT = 40  # places; below that the lowest and the highest one are named
-_NEAR = 8  # a value has arrived when it is within this part of the usual width
+_NEAR = 4  # a value has arrived when it is within this part of the usual width
+CHANGE_STEP = 5  # minutes; how exactly it is said how long a change took
 _STEPS_BEFORE = 5  # with files, to say how often they usually come
 
 
@@ -58,17 +59,20 @@ def _across(curves: Numbers, percent: float) -> Numbers:
     return found
 
 
-def change(curve: Numbers, times: Sequence[float], since: float, usual: Sequence[float]) -> dict[str, Any]:
-    """Say what a value was before it left its range, and how long it took to get to where it is."""
-    ends = np.array(times, float)
-    before = curve[(ends <= since) & ~np.isnan(curve)]
-    after = np.flatnonzero((ends > since) & ~np.isnan(curve))
+def change(before: Numbers, after: Numbers, usual: Sequence[float]) -> dict[str, Any]:
+    """Say what a value was before it left its range, and in how many seconds it got to where it has been since.
+
+    Both courses have steps of ``CHANGE_STEP`` minutes and meet where it began, so the answer stays the same later.
+    """
+    known = np.flatnonzero(~np.isnan(after))
     took = None
-    if len(after):
+    if len(known):
         near = (usual[1] - usual[0]) / _NEAR
-        arrived = next(i for i in after if abs(curve[i] - curve[after[-1]]) <= near)
-        took = float(ends[arrived] - since)
-    return {"before": short(float(np.median(before))) if len(before) else None, "took": took}
+        settled = float(np.median(after[known]))
+        arrived = next((i for i in known if abs(after[i] - settled) <= near), known[-1])
+        took = 60.0 * CHANGE_STEP * (int(arrived) + 1)
+    former = before[~np.isnan(before)]
+    return {"before": short(float(np.median(former))) if len(former) else None, "took": took}
 
 
 def failures(recent: FolderCourses | None, folders: Sequence[str], since: float) -> dict[str, Any]:
@@ -84,35 +88,63 @@ def failures(recent: FolderCourses | None, folders: Sequence[str], since: float)
     first = len(together) % width
     times, counts = [], []
     for begin in range(first, len(together), width):
-        part = [count for count in together[begin : begin + width] if count is not None]
         times.append(recent.times[begin + width - 1])
-        counts.append(sum(part) if part else None)
+        counts.append(_sum(together[begin : begin + width]))
     earlier = [count for count, time in zip(together, recent.times, strict=True) if time <= since]
     known = [count for count in earlier if count is not None]
-    return {"times": times, "counts": counts, "failed_before": sum(known) if known else None}
+    is_known = len(known) > len(earlier) / 2  # Of a few minutes nobody can say what it was like before.
+    return {"times": times, "counts": counts, "failed_before": sum(known) if is_known else None}
+
+
+def _sum(counts: Sequence[int | None]) -> int | None:
+    """Add up counts. When one of them is unknown, so is the sum."""
+    return None if None in counts else sum(count or 0 for count in counts)
+
+
+def worked_since(recent: FolderCourses | None, folders: Sequence[str], since: float) -> dict[str, int | None]:
+    """Return how many files of some places failed since then, and how many there were."""
+    if recent is None:
+        return {"failed": None, "files": None}
+    sides = [
+        sum(row[key][i] or 0 for key in folders if key in row for i, time in enumerate(recent.times) if time > since)
+        for row in (recent.failed, recent.completed)
+    ]
+    return {"failed": sides[0], "files": sum(sides)}
 
 
 def rhythm(recent: FolderCourses | None, folders: Sequence[str], since: float, at: float) -> dict[str, Any]:
-    """Say how often a file came to a place before it fell silent, and how many are missing by now."""
-    gaps = []
-    for key in folders if recent else ():
-        rows = [side[key] for side in (recent.completed, recent.failed) if key in side]  # type: ignore[union-attr]
-        steps = [
-            sum(row[i] or 0 for row in rows)
-            for i, time in enumerate(recent.times)  # type: ignore[union-attr]
-            if time <= since and all(row[i] is not None for row in rows)
-        ]
-        length = recent.times[1] - recent.times[0]  # type: ignore[union-attr]
-        if rows and sum(steps) and sum(1 for count in steps if count) >= _STEPS_BEFORE:
-            gaps.append(length * len(steps) / sum(steps))
-    if not gaps:
+    """Say how often a file came to a place before it fell silent, and how many are missing by now.
+
+    What came before its first file says nothing: the place may be new.
+    """
+    gaps = [_gap(recent, key, since) for key in folders] if recent else []
+    known = [gap for gap in gaps if gap is not None]
+    if not known:
         return {"every": None, "missing": None}
-    return {"every": round(float(np.median(gaps)), 1), "missing": round(sum((at - since) / gap for gap in gaps))}
+    missing = round(sum((at - since) / gap for gap in known)) if len(known) == len(gaps) else None
+    return {"every": round(float(np.median(known)), 1), "missing": missing}
+
+
+def _gap(recent: FolderCourses, key: str, since: float) -> float | None:
+    """Return the seconds from file to file, or None when there were too few of them."""
+    rows = [side[key] for side in (recent.completed, recent.failed) if key in side]
+    steps = [
+        sum(row[i] or 0 for row in rows)
+        for i, time in enumerate(recent.times)
+        if time <= since and all(row[i] is not None for row in rows)
+    ]
+    if not rows or sum(1 for count in steps if count) < _STEPS_BEFORE:
+        return None
+    steps = steps[next(i for i, count in enumerate(steps) if count) :]
+    return (recent.times[1] - recent.times[0]) * len(steps) / sum(steps)
 
 
 def elsewhere(wrong: Sequence[str], groups: Mapping[str, str | None]) -> dict[str, Any] | None:
-    """Return how many places of another group have the same trouble. ``groups``: of every place with the processor."""
-    own = {groups[key] for key in wrong}
+    """Return how many places of another group have the same trouble.
+
+    ``groups``: of every place with the processor that is known to have worked.
+    """
+    own = {groups.get(key) for key in wrong}
     others = Counter(group for group in groups.values() if group and group not in own)
     if len(own) != 1 or not others:
         return None

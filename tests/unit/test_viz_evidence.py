@@ -42,16 +42,22 @@ class TestOthers:
 
 
 class TestChange:
-    TIMES = (60.0, 120.0, 180.0, 240.0, 300.0)
+    USUAL = (9.0, 11.0)
 
     def test_it_says_what_was_before_and_how_long_the_change_took(self) -> None:
-        curve = np.array([10.0, 10.2, 7.0, 4.1, 4.0])
+        before, after = np.array([10.0, NAN, 10.2]), np.array([8.0, 6.0, 4.1, 4.0, 3.9])
 
-        assert evidence.change(curve, self.TIMES, 120.0, (9.0, 11.0)) == {"before": 10.1, "took": 120.0}
+        assert evidence.change(before, after, self.USUAL) == {"before": 10.1, "took": 900.0}
 
-    def test_before_the_time_that_is_shown_nothing_is_known(self) -> None:
-        assert evidence.change(np.array([4.0] * 5), self.TIMES, 0.0, (9.0, 11.0))["before"] is None
-        assert evidence.change(np.array([NAN] * 5), self.TIMES, 120.0, (9.0, 11.0)) == {"before": None, "took": None}
+    def test_the_answer_is_the_same_later_although_the_value_never_stands_still(self) -> None:
+        after = np.array([8.0, 6.0, *([4.4, 3.6, 4.0] * 8)])
+
+        assert {evidence.change(np.zeros(0), after[:end], self.USUAL)["took"] for end in range(6, 26)} == {900.0}
+
+    def test_what_was_not_measured_is_not_known(self) -> None:
+        nothing = np.array([NAN, NAN])
+
+        assert evidence.change(nothing, nothing, self.USUAL) == {"before": None, "took": None}
 
 
 class TestFailures:
@@ -64,11 +70,22 @@ class TestFailures:
         assert found["times"] == [START + 2 * 120, START + 5 * 120]  # the end of each step
 
     def test_a_step_that_nobody_reported_on_is_not_counted_as_none(self) -> None:
-        recent = courses({}, {"a": [None, None, None, 1, None, 1]})
+        recent = courses({}, {"a": [None, None, None, 1, None, 1, 1, 0, 1]})
 
         found = evidence.failures(recent, ["a"], since=START + 2 * 120)
 
-        assert (found["counts"], found["failed_before"]) == ([None, 2], None)
+        assert (found["counts"], found["failed_before"]) == ([None, None, 2], None)
+
+    def test_of_a_few_known_minutes_nothing_is_said_about_before(self) -> None:
+        recent = courses({}, {"a": [None] * 7 + [0, 0, 5]})
+
+        assert evidence.failures(recent, ["a"], since=START + 8 * 120)["failed_before"] is None
+
+    def test_the_files_since_then_are_counted_place_by_place(self) -> None:
+        recent = courses({"a": [3, 1, 2], "b": [5, 5, 5]}, {"a": [0, 1, 1], "b": [0, 0, 1]})
+
+        assert evidence.worked_since(recent, ["a"], START) == {"failed": 2, "files": 5}
+        assert evidence.worked_since(None, ["a"], START) == {"failed": None, "files": None}
 
     def test_without_prometheus_nothing_is_claimed(self) -> None:
         assert evidence.failures(None, ["a"], START) == {"times": [], "counts": [], "failed_before": None}
@@ -82,6 +99,18 @@ class TestRhythm:
         found = evidence.rhythm(recent, ["a", "b"], since, at=since + 600)
 
         assert found == {"every": 90.0, "missing": 15}  # 5 of one place and 10 of the other
+
+    def test_the_hours_before_the_first_file_of_a_place_do_not_count(self) -> None:
+        recent = courses({"a": [0] * 100 + [2] * 30 + [0] * 5})
+        since = START + 129 * 120
+
+        assert evidence.rhythm(recent, ["a"], since, at=since + 1800) == {"every": 60.0, "missing": 30}
+
+    def test_the_missing_files_are_not_counted_when_one_place_is_not_known(self) -> None:
+        recent = courses({"a": [1] * 10, "b": [0] * 9 + [1]})
+        since = START + 9 * 120
+
+        assert evidence.rhythm(recent, ["a", "b"], since, at=since + 600) == {"every": 120.0, "missing": None}
 
     @pytest.mark.parametrize("folders", [{"a": [1, 0, 0, 0, 0, 0]}, {"a": [None] * 6}])
     def test_with_too_few_files_no_rhythm_is_made_up(self, folders: dict[str, list[int | None]]) -> None:

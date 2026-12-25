@@ -21,7 +21,7 @@
 .plot .end { fill: var(--data); }
 .plot .end.is-odd { fill: var(--hot); }
 :is(.plot, .track) .hollow { fill: var(--surface); stroke: var(--hot); stroke-width: 2; }
-.plot .wave-body { fill: var(--data); }
+.plot .wave-body { fill: var(--data-dim); }
 .cursor-of-plot line { stroke: var(--edge); }
 .cursor-of-plot circle { fill: var(--text); stroke: var(--surface); stroke-width: 2; }
 

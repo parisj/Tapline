@@ -181,3 +181,23 @@ def outside_since(values: Numbers, low: float, high: float) -> int | None:
     is_out = (values[known] < low) | (values[known] > high)
     length = len(is_out) if is_out.all() else int(np.argmin(is_out[::-1]))
     return int(known[-length]) if length >= OUTSIDE_STEPS else None
+
+
+def outside_from(course: SignalCourse, folder: str, until: int, low: float, high: float) -> int | None:
+    """Return the minute since 1970 from which on a value is outside of its usual range, or None.
+
+    Its steps begin at full ten minutes and not at the moment somebody looks, so that later the answer is the same.
+    """
+    end = until // STEP * STEP
+    count = MINUTES // STEP
+    begin = outside_since(means(*course.steps([folder], end, STEP, count))[0], low, high)
+    if begin is None:
+        return None
+    first = end - STEP * (count - begin)
+    # Where in that step, or in the one before it, was the last value that is as usual?
+    values = means(*course.steps([folder], first + STEP, 1, 2 * STEP))[0]
+    usual_ones = np.flatnonzero((values >= low) & (values <= high))
+    after = np.flatnonzero(~np.isnan(values))
+    if len(usual_ones):
+        after = after[after > usual_ones[-1]]
+    return first - STEP + int(after[0]) if len(after) else first

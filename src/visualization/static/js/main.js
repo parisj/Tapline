@@ -32,7 +32,7 @@ import * as users from "./views/users.js";
 const VIEWS = { control, signals, files, processors, pipeline, log, users, security, system, account };
 const REFRESH_MS = 30_000;
 const PATIENCE_MS = 200;
-const GROWING_MS = 1000; // Nothing can grow into a page that is still loading.
+const GROWING_MS = 500; // Nothing can grow into a page that is still loading.
 const CHOOSING_MS = 60_000;
 const SCROLLED = ".scroll, pre";
 

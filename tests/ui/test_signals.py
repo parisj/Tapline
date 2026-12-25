@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import time
 
 import pytest
 
@@ -142,14 +143,67 @@ def test_failing_files_have_a_course_and_say_why(signals) -> None:
     expect(page.locator("h1")).to_have_text("Files")
 
 
-def test_one_of_several_failing_places_does_not_claim_the_share_of_all(signals) -> None:
-    page = signals("#/signals?folder=zurich_host_1", prepare=with_causes(FAILING))
+def test_one_of_several_failing_places_has_its_own_share(open_page) -> None:
+    page = open_page("#/signals?folder=zurich_host_1", watched=FACILITY.folders)
+    place = page.locator(".whole, .subject-statement").first.inner_text()
+    page.locator(".crumbs").get_by_role("link", name="Errors per 1000").click()
+    expect(page.locator("h1")).to_have_text("Errors per 1000 Zurich, 4 of 6")
 
-    expect(page.locator(".subject-number")).not_to_contain_text("%")
-    expect(page.locator(".subject-statement .hot")).to_have_text(re.compile(r"^files fail since \d\d:\d\d$"))
-    expect(page.locator(".is-failures")).to_contain_text("4 places together")
-    page.get_by_role("link", name="All files").click()
-    expect(page.locator(".chip")).to_contain_text("Zurich host 1")
+    failed = [int(re.search(r"(\d+) of (\d+)", text)[1]) for text in (place, page.locator(".whole").inner_text())]
+
+    assert 0 < failed[0] < failed[1]
+
+
+def test_both_charts_of_a_failing_signal_have_the_same_axis(open_page) -> None:
+    for period in ("1h", "6h", "24h"):
+        address = f"#/signals?metric=errors_per_1000&processor=log_scan&range={period}"
+        page = open_page(address, watched=FACILITY.folders)
+        expect(page.locator(".is-page .plot .rule")).to_have_count(2)
+
+        above, below = page.evaluate(
+            """() => [...document.querySelectorAll(".is-page .plot")].map((plot) => [...plot.querySelectorAll("text")]
+              .filter((one) => /^(\\d\\d:\\d\\d|now)$/.test(one.textContent))
+              .map((one) => `${one.textContent} ${Math.round(one.getBoundingClientRect().left / 4)}`))"""
+        )
+        assert above == below, period
+        page.context.close()
+
+
+def test_the_charts_of_a_page_are_read_with_the_keyboard(signals) -> None:
+    page = signals("#/signals?metric=errors_per_1000&processor=log_scan", prepare=with_causes(FAILING))
+    charts = page.locator(".is-page .plot")
+    expect(charts).to_have_count(2)
+
+    for chart in charts.all():
+        expect(chart).to_have_accessible_name(re.compile("^Chart . of Errors per 1000"))
+        chart.focus()
+        page.keyboard.press("ArrowLeft")
+        expect(chart.locator(".cursor-of-plot line")).to_have_count(1)
+    expect(charts.first.locator(".cursor-of-plot line")).to_have_count(0)
+
+
+def test_files_that_cannot_be_read_are_not_called_none(signals) -> None:
+    def refuse(page: Page) -> None:
+        page.route("**/api/files?*", lambda route: route.fulfill(status=503, json={"error": "away"}))
+
+    page = signals(SINGLE, prepare=refuse)
+
+    expect(page.locator(".file-of")).to_contain_text("The files are")
+    expect(page.locator(".file-of")).not_to_contain_text("No file yet")
+
+
+def test_a_value_outside_of_its_range_is_not_called_usual(signals) -> None:
+    def low(body: dict) -> None:
+        for row in body["rows"]:
+            row.update(usual=[-20.0, -10.0], values=[-15.0] * 59 + [-30.0])
+
+    def prepare(page: Page) -> None:
+        with_causes()(page)
+        answer_with(page, "**/api/signals/values?*", low)
+
+    page = signals("#/signals?metric=loudness&folder=geneva_line_1", prepare=prepare)
+
+    expect(page.locator(".subject-statement")).to_have_text(re.compile(r"^10\.0\sdB below usual$"))
 
 
 @pytest.mark.parametrize("period", ["1h", "6h", "24h"])
@@ -233,6 +287,33 @@ def test_two_versions_of_a_processor_are_two_signals(open_page) -> None:
     page.locator("a.signal").last.click()
 
     page.wait_for_url("**version=2.0.0*")
+
+
+def test_trouble_of_one_version_is_not_that_of_the_other(open_page) -> None:
+    def split(body: dict) -> None:
+        one = next(signal for signal in body["signals"] if signal["metric"] == "loudness")
+        body["signals"] = [{**one, "version": version, "wrong": 0} for version in ("1.0.0", "2.0.0")]
+        body["signals"][1]["wrong"] = 1
+        for folder in body["folders"]:
+            folder["version"] = "2.0.0" if folder["key"] == "geneva_line_3" else "1.0.0"
+        name = {"metric": "loudness", "processor": "sound_level", "version": "2.0.0"}
+        body["attention"] = [{**STRANGE, "since": time.time() - 1800, "signals": [name]}]
+
+    def of_two(body: dict) -> None:
+        for row in body["rows"]:
+            row["version"] = "2.0.0" if row["folder"] == "geneva_line_3" else "1.0.0"
+
+    def prepare(page: Page) -> None:
+        answer_with(page, "**/api/signals?*", split)
+        answer_with(page, "**/api/signals/values?*", of_two)
+
+    page = open_page("#/signals", prepare=prepare, watched=FACILITY.folders)
+
+    expect(page.locator("a.signal").nth(0)).to_contain_text("2.0.0Geneva, Line 3")
+    expect(page.locator("a.signal").nth(1).locator(".odd-line")).to_have_count(0)
+    page.goto(page.url.split("#")[0] + "#/control")
+    page.locator(".subject").first.click()
+    expect(page.locator("h1")).to_have_text("Loudness Geneva, Line 3")
 
 
 def test_a_phone_goes_down_and_back_again(signals) -> None:

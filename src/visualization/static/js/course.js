@@ -3,11 +3,14 @@
 import { svg } from "./dom.js";
 import { count, plural } from "./format.js";
 import { joined, path, plot, round, scaleOf, timeAxis } from "./plot.js";
-import { beyond, bare, full, scaled, unitOf } from "./signals.js";
+import { bare, beyond, full, scaled, unitOf } from "./signals.js";
 
 const known = (values) => values.filter((value) => value !== null && value !== undefined);
 const SMALL = 220; // px; there is only room for the shape
 let number = 0; // of clip paths and patterns: every drawing needs names of its own
+
+/** The parts of a line between its gaps. */
+const pieces = (points) => points.reduce((found, point) => (point ? [...found.slice(0, -1), [...found.at(-1), point]] : [...found, []]), [[]]).filter((piece) => piece.length);
 
 /** The step next to a place in a chart. */
 const nearestOf = (times, x) => (at) => times.reduce((best, time, i) => (Math.abs(x(time) - at) < Math.abs(x(times[best]) - at) ? i : best), 0);
@@ -68,7 +71,8 @@ export function drawCourse({ signal, times, cause, begin, others, isOne, isLarge
 
     /* The value itself, cut where the trouble begins. */
     const stop = isSilent && begin ? begin : now;
-    const points = values.map((value, i) => (value === null ? null : [Math.min(times[i], stop), value]));
+    const step = times[1] - times[0];
+    const points = values.map((value, i) => (value === null || times[i] - step >= stop ? null : [Math.min(times[i], stop), value]));
     const out = cause === "drifting" ? beyond(known(values).at(-1), usual) : 0;
     let [calm, wrong] = [points, []];
     if (cause === "drifting" && begin) {
@@ -118,22 +122,30 @@ export function drawCourse({ signal, times, cause, begin, others, isOne, isLarge
   };
 }
 
-/** Failed files in steps of six minutes: nothing until it began, and then how many. */
-export function drawFailures({ failures, begin, title = "Failed files in 6 min" }) {
+/**
+ * Failed files in steps of six minutes: nothing until it began, and then how many. A step nobody reported on stays open.
+ * span: first and last moment of the axis, so that the chart below can have the same one.
+ */
+export function drawFailures({ failures, begin, span, title = "Failed files in 6 min" }) {
   return (width, height) => {
     const isSmall = width < SMALL;
-    const { times, counts } = failures;
+    const every = failures.times[1] - failures.times[0];
+    const [first, now] = span ?? [failures.times[0], failures.times.at(-1)];
+    const shown = failures.times.map((time, i) => [Math.min(time, now), failures.counts[i]]).filter(([time]) => time > first);
+    const [times, counts] = [shown.map(([time]) => time), shown.map(([, failed]) => failed)];
     const [left, right] = [0, width - (isSmall ? 8 : 44 + 76)];
     const [top, bottom] = [isSmall ? 4 : 26, height - (isSmall ? 3 : 28)];
     if (!known(counts).length) return { nodes: [svg("text", { x: left, y: 14 }, "The number of failed files is unknown")], reading: null };
     const most = Math.max(1, ...known(counts));
-    const now = times.at(-1);
-    const x = (time) => left + ((time - times[0]) / (now - times[0])) * (right - left);
+    const x = (time) => left + ((time - first) / (now - first)) * (right - left);
     const y = (value) => bottom - (value / most) * (bottom - top);
-    const started = Math.max(begin ?? times[0], times[0]);
-    const after = times.map((time, i) => [time, counts[i]]).filter(([time, failed]) => time > started && failed !== null);
-    const line = path([[x(started), y(0)], ...after.map(([time, failed]) => [x(time), y(failed)])]);
-    const last = after.at(-1);
+    const started = begin ?? first;
+    const after = shown.filter(([time]) => time > started);
+    const last = after.findLast(([, failed]) => failed !== null);
+    const points = after.map(([time, failed]) => (failed === null ? null : [x(time), y(failed)]));
+    // It rises from nothing where it began. What began before the axis is only known from there on.
+    if (started > first && points[0]) points.unshift([x(started), y(0)]);
+    const line = path(points);
     const nodes = [];
     if (!isSmall) {
       for (const mark of scaleOf(0, most, Math.max(2, Math.min(3, Math.floor((bottom - top) / 36)))).values.filter(Number.isInteger)) {
@@ -145,14 +157,14 @@ export function drawFailures({ failures, begin, title = "Failed files in 6 min" 
     nodes.push(svg("path", { class: "course", d: path(times.map((time, i) => (time <= started && counts[i] !== null ? [x(time), y(counts[i])] : null))), "stroke-width": 1.75 }));
     if (last) {
       nodes.push(
-        svg("path", { class: "odd-area", d: `${line}L${round(x(last[0]))} ${bottom}Z` }),
+        ...pieces(points).map((piece) => svg("path", { class: "odd-area", d: `${path(piece)}L${round(piece.at(-1)[0])} ${bottom}L${round(piece[0][0])} ${bottom}Z` })),
         svg("path", { class: "odd-line", d: line, "stroke-width": isSmall ? 2 : 2.5 }),
         svg("circle", { class: "end is-odd", cx: round(x(last[0])), cy: round(y(last[1])), r: isSmall ? 3 : 4 }),
         !isSmall && svg("text", { class: "odd", x: right + 12, y: round(y(last[1]) + 4.5) }, plural(last[1], "file")),
       );
     }
-    if (!isSmall) nodes.push(...timeAxis({ x, left, right, y: bottom, times, begin }));
-    const at = (i) => ({ x: x(times[i]), top, bottom, y: counts[i] === null ? undefined : y(counts[i]), time: times[i], from: times[i] - (times[1] - times[0]), failed: counts[i] });
+    if (!isSmall) nodes.push(...timeAxis({ x, left, right, y: bottom, times: [first, now], begin }));
+    const at = (i) => ({ x: x(times[i]), top, bottom, y: counts[i] === null ? undefined : y(counts[i]), time: times[i], from: times[i] - every, failed: counts[i] });
     return { nodes: nodes.filter(Boolean), reading: { nearest: nearestOf(times, x), at, last: times.length - 1 } };
   };
 }
@@ -183,7 +195,7 @@ export function drawSpark(signal, times, hasLimits) {
     nodes.push(svg("path", { class: "course", d: path(joined(cut >= 0 ? points.slice(0, cut + 1) : points)), "stroke-width": 1.5 }));
     if (cut >= 0) nodes.push(svg("path", { class: "odd-line", d: path(joined(points.slice(cut))), "stroke-width": 2 }));
     const end = points.findLast(Boolean);
-    nodes.push(svg("circle", { class: cut >= 0 ? "end is-odd" : "end", cx: round(end[0]), cy: round(end[1]), r: 2.5 }));
+    if (end) nodes.push(svg("circle", { class: cut >= 0 ? "end is-odd" : "end", cx: round(end[0]), cy: round(end[1]), r: 2.5 }));
     const at = (i) => ({ x: x(times[i]), top: 0, bottom: height, y: values[i] === null ? undefined : y(values[i]), radius: 3, time: times[i], value: values[i] });
     return { nodes, reading: { nearest: nearestOf(times, x), at, last: times.length - 1 } };
   };
