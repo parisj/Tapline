@@ -180,7 +180,7 @@ function axis(from, to) {
     "span",
     { class: "axis-of-time" },
     ticks.map((time) => {
-      const tick = h("span", null, clock(time));
+      const tick = h("span", { class: place(time, from, to) > 64 && "is-near-now" }, clock(time));
       tick.style.left = `${place(time, from, to)}%`;
       return tick;
     }),
