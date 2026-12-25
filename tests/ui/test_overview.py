@@ -219,18 +219,59 @@ def test_the_times_of_the_axis_have_room_at_every_time_of_the_day(open_page, wid
     assert collisions == []
 
 
-def test_all_lines_fit_on_one_screen(facility) -> None:
+OUTSIDE = """() => {
+  const rows = [...document.querySelectorAll(".line-row, .happened li, .detail > *, .detail a.station")];
+  return {
+    scrolls: document.documentElement.scrollHeight - innerHeight,
+    cut: rows.filter((one) => !one.hidden && one.offsetHeight && one.getBoundingClientRect().bottom > innerHeight)
+      .map((one) => one.textContent.slice(0, 30)),
+  };
+}"""
+
+
+@pytest.mark.parametrize(
+    "size", [(1280, 720), (1366, 650), (1440, 780), (1440, 900), (1920, 929), (1920, 1080), (2560, 1300)]
+)
+def test_the_overview_fits_on_one_screen_and_nothing_is_cut_off(facility, size: tuple[int, int]) -> None:
     page = facility(STOPPED, FAILING)
+    page.set_viewport_size({"width": size[0], "height": size[1]})
+    page.wait_for_timeout(200)
+
+    assert page.evaluate(OUTSIDE) == {"scrolls": 0, "cut": []}
+    expect(page.locator(".line-row:visible")).to_have_count(6)
+    assert page.locator(".happened li:visible").count() >= 2
+    expect(page.locator(".detail a.station:visible")).to_have_count(8)
+
+
+def test_many_lines_scroll_in_their_table_and_not_the_page(open_page) -> None:
+    def grow(body: dict) -> None:
+        one = body["stations"][0]
+        body["stations"] = [{**one, "key": f"s{i}", "group": f"line_{i // 20}"} for i in range(600)]
+
+    page = open_page("#/overview", prepare=lambda page: answer_with(page, "**/api/stations?*", grow))
     page.set_viewport_size({"width": 1440, "height": 900})
+    page.wait_for_timeout(200)
 
-    last = page.locator(".line-row").last.bounding_box()
-    assert last["y"] + last["height"] <= 900
-    expect(page.locator(".detail")).to_be_in_viewport()
+    expect(page.locator(".line-row")).to_have_count(30)
+    assert page.evaluate(OUTSIDE)["scrolls"] == 0
+    table = page.locator(".lines")
+    assert table.evaluate("(one) => one.scrollHeight > one.clientHeight")
+    page.locator(".line-row").last.scroll_into_view_if_needed()
+    expect(page.locator(".lines-names")).to_be_in_viewport()
+
+    page.get_by_role("link", name="All 20 stations").click()
+
+    expect(page.locator("h1")).to_have_text("Connections")
+    expect(page.locator(".route")).to_have_count(20)
 
 
-def test_a_phone_opens_a_line_below_its_row(facility) -> None:
+def test_a_phone_shows_all_lines_and_opens_the_chosen_one_below_its_row(facility) -> None:
     page = facility(STOPPED, width=390)
     page.set_viewport_size({"width": 390, "height": 844})
+    expect(page.locator(".detail")).to_be_hidden()
+    last, dock = page.locator(".line-row").last.bounding_box(), page.locator(".dock").bounding_box()
+    assert last["y"] + last["height"] <= dock["y"]
+
     row(page, "Press shop").click()
     expect(page.locator(".detail h2")).to_have_text("Press shop")
 
