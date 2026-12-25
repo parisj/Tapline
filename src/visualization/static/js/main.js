@@ -27,6 +27,7 @@ import * as users from "./views/users.js";
  *   load(params)          -> { part: promise }; a slow part does not hold up the others
  *   render(parts, params) -> nodes; a part that is still loading is undefined
  *   title(params)         -> text
+ *   local                 -> params that only change what is shown of the answers (optional)
  *   first(parts)          -> the file that is open when the address names none (optional)
  */
 const VIEWS = { overview, connections, files, metrics, processors, pipeline, log, users, security, system, account };
@@ -54,7 +55,9 @@ function open() {
   }
   const { page, params: named } = parse(location.hash);
   const params = withRange(named, page);
-  const { file, line: _, ...rest } = params; // Neither a file nor a line needs other answers.
+  const { file } = params;
+  const held = ["file", ...(VIEWS[page].local ?? [])]; // What needs no other answers from the server.
+  const rest = Object.fromEntries(Object.entries(params).filter(([key]) => !held.includes(key)));
   const place = JSON.stringify([page, rest]);
   inspector.show(page === "account" ? null : file);
   if (place === visit.place) {
@@ -133,13 +136,14 @@ function draw(target) {
 }
 
 function redraw(target, isFirst = false) {
+  const trail = focusTrail(); // Before drawing, because a field that stays the same element is moved by it.
   const nodes = VIEWS[target.page].render(target.parts, target.params).flat(Infinity).filter(Boolean);
   if (isFirst && target.isNewPage) {
     main.replaceChildren(...nodes);
     main.querySelector("h1").focus({ preventScroll: true });
     scrollTo(0, 0);
   } else {
-    replaceInPlace(nodes, isFirst);
+    replaceInPlace(nodes, isFirst, trail);
   }
   showChosen(target);
 }
@@ -156,9 +160,7 @@ function showChosen(target) {
  * Swaps the content but keeps the reader's place: focus, opened tables and scrolled areas.
  * For another address only the areas stay that say they have the same content. The others start at their top.
  */
-function replaceInPlace(nodes, isOtherAddress) {
-  const focused = main.contains(document.activeElement) && document.activeElement !== main ? document.activeElement : null;
-  const trail = focused && trailTo(focused);
+function replaceInPlace(nodes, isOtherAddress, trail) {
   const opened = [...main.querySelectorAll("details[open]")].map((details) => details.id);
   const scrolled = [...main.querySelectorAll(SCROLLED)].map((area) => ({ content: area.dataset.content, place: [area.scrollLeft, area.scrollTop] }));
 
@@ -172,6 +174,8 @@ function replaceInPlace(nodes, isOtherAddress) {
   });
   if (trail) restoreFocus(trail, visit);
 }
+
+const focusTrail = () => (main.contains(document.activeElement) && document.activeElement !== main ? trailTo(document.activeElement) : null);
 
 /** Describes an element so that its successor can be found after the content was replaced. */
 function trailTo(element) {

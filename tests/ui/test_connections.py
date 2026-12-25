@@ -2,73 +2,118 @@
 
 from __future__ import annotations
 
-import re
-
 import pytest
 
 pytest.importorskip("playwright")
 
 from playwright.sync_api import Locator, Page, expect
 
-from tests.ui.test_dashboard import CONTRAST
+from tests.ui.test_dashboard import CONTRAST, answer_with
 from tools.demo_facility import FACILITY
 
 EDGES = "#/metrics?metric=edge_density&processor=edge_detection&version=1.0.0&range=1h"
 SHARPNESS = "#/metrics?metric=sharpness&processor=image_quality&version=1.0.0&range=1h"
-ADDRESSES = ["#/connections", "#/connections?open=welding", EDGES]
+ADDRESSES = ["#/connections", "#/connections?line=welding", EDGES]
 
 
-def row(page: Page, name: str) -> Locator:
-    return page.locator(".matrix tbody tr").filter(has=page.get_by_role("link", name=name, exact=True))
+def facet(page: Page, name: str) -> Locator:
+    return page.get_by_role("group", name=name, exact=True)
 
 
-def test_a_line_shows_how_many_folders_go_to_which_processor(open_page) -> None:
+def routes(page: Page) -> Locator:
+    return page.locator(".route:not(.route-names)")
+
+
+def test_every_folder_says_where_it_is_and_where_it_goes(open_page) -> None:
     page = open_page("#/connections", stations=FACILITY.stations)
+    expect(routes(page)).to_have_count(48)
 
-    expect(page.locator(".matrix tbody tr")).to_have_count(6)
-    expect(row(page, "Packaging")).to_contain_text("192.0.2.20")
-    welding = row(page, "Welding")
-    expect(welding).to_contain_text("This machine")
-    expect(welding.locator(".meets")).to_have_text(["2", "6"])
-    expect(welding.get_by_role("img", name=re.compile("^6 folders to Edge detection"))).to_be_visible()
+    count = routes(page).filter(has_text="Count 1")
+    for text in ("Packaging", "192.0.2.20", "/data/count_1", "Blob detection", "Centroid"):
+        expect(count).to_contain_text(text)
 
 
-def test_a_number_stands_below_its_processor_and_what_that_measures(open_page) -> None:
+def test_a_choice_narrows_everything_that_is_connected_and_nothing_is_loaded_again(open_page) -> None:
     page = open_page("#/connections", stations=FACILITY.stations)
-    head = page.locator(".matrix thead th").filter(has_text="Contour analysis")
-    expect(head.get_by_role("link", name="Shape")).to_be_visible()
+    page.wait_for_load_state("networkidle")
+    asked: list[str] = []
+    page.on("request", lambda request: asked.append(request.url))
 
-    number = row(page, "Assembly").get_by_role("img", name=re.compile("Contour analysis")).bounding_box()
-    above = head.bounding_box()
+    facet(page, "Metric").get_by_role("link", name="Sharpness").click()
 
-    assert above["x"] < number["x"] < above["x"] + above["width"]
+    expect(facet(page, "Processor").get_by_role("link")).to_have_text(["Image quality10", "Edge detection10"])
+    expect(page.locator(".routes-about")).to_contain_text("20 of 48 folders")
+    facet(page, "Line").get_by_role("link", name="Welding").click()
+    expect(routes(page)).to_have_count(6)
+    expect(facet(page, "Line").get_by_role("link")).to_have_count(5)  # the others can still be chosen
+    assert not [url for url in asked if "/api/setup" in url or "/api/stations" in url]
+
+    facet(page, "Line").get_by_role("link", name="Welding").click()
+    expect(routes(page)).to_have_count(20)
+    page.get_by_role("link", name="Show all").click()
+    expect(routes(page)).to_have_count(48)
 
 
-def test_a_line_opens_to_its_folders_and_a_folder_leads_to_its_station(open_page) -> None:
+def test_typing_narrows_the_folders_and_the_field_keeps_the_focus(open_page) -> None:
     page = open_page("#/connections", stations=FACILITY.stations)
-    page.get_by_role("link", name="Welding", exact=True).click()
-    folder = row(page, "Seam 5")
+    field = page.get_by_role("searchbox", name="Filter")
+    field.focus()
 
-    expect(folder).to_contain_text("input/welding/seam_5")
-    expect(folder.get_by_role("img", name="Edge detection")).to_be_visible()
-    folder.get_by_role("link").click()
+    page.keyboard.type("seam_5 weld", delay=40)
 
+    expect(field).to_have_value("seam_5 weld")
+    expect(field).to_be_focused()
+    expect(routes(page)).to_have_count(1)
+    expect(routes(page)).to_contain_text("Seam 5")
+
+
+def test_a_row_leads_to_its_station_and_its_processor_to_the_page_of_that(open_page) -> None:
+    page = open_page("#/connections?line=welding", stations=FACILITY.stations)
+    box = routes(page).filter(has_text="Seam 5").bounding_box()
+    page.mouse.click(box["x"] + box["width"] - 4, box["y"] + 6)
     expect(page.locator("h1")).to_have_text("Seam 5")
+    page.go_back()
+
+    routes(page).first.get_by_role("link", name="Edge detection").click()
+
+    expect(page.locator("h1")).to_have_text("Edge detection")
 
 
-def test_few_folders_are_shown_one_by_one(open_page) -> None:
-    page = open_page("#/connections")
+def test_hundreds_of_folders_and_dozens_of_processors_stay_usable(open_page) -> None:
+    lines, processors, folders = 25, 30, 400
 
-    expect(page.locator(".matrix tbody tr")).to_have_count(5)
-    expect(page.locator(".meets.is-one")).to_have_count(5)
+    def grow(body: dict) -> None:
+        if "stations" in body:
+            one = body["stations"][0]
+            body["stations"] = [
+                {**one, "key": f"s{i}", "group": f"line_{i % lines}", "processor": f"check_{i % processors}"}
+                for i in range(folders)
+            ]
+        elif "folders" in body:
+            body["folders"] = [{**body["folders"][0], "key": f"s{i}"} for i in range(folders)]
+
+    page = open_page("#/overview")
+    answer_with(page, "**/api/stations?*", grow)
+    answer_with(page, "**/api/setup", grow)
+    page.evaluate("location.hash = '#/connections'")
+
+    expect(facet(page, "Processor").get_by_role("link")).to_have_count(processors)
+    expect(routes(page)).to_have_count(100)
+    lists = page.locator(".facets").bounding_box()
+    assert lists["height"] < 450, "the lists scroll and do not push the folders away"
+    assert page.evaluate("document.documentElement.scrollWidth") <= 1280
+    page.get_by_role("link", name="Show all 400").click()
+    expect(routes(page)).to_have_count(folders)
 
 
-def test_a_phone_names_the_processors_below_each_line(open_page) -> None:
+def test_a_phone_chooses_from_menus(open_page) -> None:
     page = open_page("#/connections", width=390, stations=FACILITY.stations)
-    meets = row(page, "Press shop").locator(".meets").first
+    expect(page.locator(".facets")).to_be_hidden()
 
-    expect(page.locator(".matrix thead")).to_be_hidden()
-    assert "Histogram analysis" in meets.evaluate("(one) => getComputedStyle(one, '::after').content")
+    page.locator("#facet-processor").select_option("contour_analysis")
+
+    expect(routes(page)).to_have_count(6)
+    assert "processor=contour_analysis" in page.url
 
 
 def test_stations_stand_on_one_scale_and_the_odd_one_is_marked(open_page) -> None:
