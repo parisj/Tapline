@@ -324,12 +324,12 @@ def test_on_a_phone_the_navigation_is_behind_a_button(open_page) -> None:
     expect(metrics).to_be_hidden()
 
 
-def test_where_there_is_room_the_newest_task_is_open(open_page) -> None:
-    page = open_page("#/tasks?processor=blob_detection")
-    expect(page.locator(".detail img")).to_be_visible()  # its picture comes first
-    assert "task=" in page.url
+def test_where_there_is_room_the_newest_file_is_open(open_page) -> None:
+    page = open_page("#/files")
+    expect(page.locator("#inspector img")).to_be_visible()  # its picture comes first
+    assert "file=" in page.url
 
-    expect(open_page("#/tasks", width=390).locator(".detail")).to_have_count(0)
+    expect(open_page("#/files", width=390).locator("#inspector")).to_be_hidden()
 
 
 def test_a_slow_answer_does_not_empty_the_sign_in_form(open_page) -> None:
@@ -443,7 +443,7 @@ def open_closed(open_page, monkeypatch):
     return open_
 
 
-@pytest.mark.parametrize("address", ["#/tasks?processor=blob_detection", "#/metrics", "#/system", SETTINGS])
+@pytest.mark.parametrize("address", ["#/files?processor=blob_detection", "#/metrics", "#/system", SETTINGS])
 def test_a_stranger_is_led_to_the_sign_in_and_back_to_where_they_were(open_closed, address: str) -> None:
     page = open_closed(address)
     expect(page.locator(".entry h1")).to_have_text("Sign in")
@@ -505,13 +505,13 @@ def test_a_late_answer_from_before_the_sign_in_does_not_lead_back_to_it(open_clo
 
 
 def test_a_session_that_ended_leads_to_the_sign_in(open_closed) -> None:
-    page = open_closed("#/tasks?processor=blob_detection")
+    page = open_closed("#/files")
     sign_in(page, "viewer")
-    expect(page.locator("h1")).to_have_text("Tasks")
+    expect(page.locator("h1")).to_have_text("Files")
     # Everything has arrived. Otherwise what is still asked for would lead to the sign-in before the click.
     expect(page.locator("#sources a")).to_have_count(5)
     expect(page.locator("#health")).to_have_text("All services up")
-    expect(page.locator(".detail img")).to_be_visible()
+    expect(page.locator("#inspector img")).to_be_visible()
     page.context.clear_cookies()
 
     page.locator(".pages").get_by_role("link", name="Metrics").click()

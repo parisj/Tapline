@@ -40,7 +40,7 @@ _ABOUT_FILES = {EventType.TASK_CREATED, EventType.TASK_STARTED, EventType.ARTIFA
 
 @dataclass(frozen=True)
 class Found:
-    """The files that were asked for, the newest first. complete: whether the whole history was read."""
+    """The files that were asked for, the newest first. complete: whether none can be missing."""
 
     files: list[dict[str, Any]]
     complete: bool
@@ -77,6 +77,8 @@ class FileHistory:
     ) -> Found:
         """Return the newest files that fit. A time range is without its start and with its end, like a bar is."""
         files, complete = self._all()
+        # Everything after the oldest file that was read is known.
+        complete = complete or bool(since is not None and files and files[-1]["at_unix"] <= since)
         wanted = text.casefold()
         found = []
         for file in files:
@@ -92,6 +94,15 @@ class FileHistory:
             if len(found) == limit:
                 break
         return Found(found, complete)
+
+    def latest(self) -> Found:
+        """Return the newest file of every processor."""
+        files, complete = self._all()
+        newest: dict[str, dict[str, Any]] = {}
+        for file in files:
+            if file["processor_name"]:
+                newest.setdefault(file["processor_name"], file)
+        return Found([_shown(file) for file in newest.values()], complete)
 
     def get(self, task_id: str) -> dict[str, Any] | None:
         """Return one file, or None when it is not among those that were read."""

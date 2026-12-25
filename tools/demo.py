@@ -338,7 +338,7 @@ def _fill(storage: DemoStorage, now: float, seconds: int) -> None:
         labels = {"task_id": file.task_id, "processor_name": file.processor, "processor_version": "1.0.0"}
         stored = []
         if not file.failed:
-            report = {"at": round(file.at), **_report(file.processor, picture(file.processor, file.variant)[1], rng)}
+            report = _report(file.processor, picture(file.processor, file.variant)[1], rng)
             content = json.dumps(report).encode()
             stored.append(_put_file(storage, content, "application/json", file.at, name="report.json", **labels))
         if not file.failed and file.processor in {"blob_detection", "edge_detection"}:

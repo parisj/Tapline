@@ -14,12 +14,12 @@ from playwright.sync_api import Locator, Page, expect
 
 BLOB_COUNT = "#/metrics?metric=blob_count&processor=blob_detection&version=1.0.0"
 UNKNOWN = "\N{EN DASH}"
-TASK = f"#/tasks?task={hashlib.sha256(b'demo 0').hexdigest()}"
+FILE = f"#/files?file={hashlib.sha256(b'demo 0').hexdigest()}"
 BLOB = "#/processors?processor=blob_detection"
 PAGES = [
     "#/overview",
-    "#/tasks",
-    TASK,
+    "#/files",
+    FILE,
     "#/metrics",
     BLOB_COUNT,
     "#/processors",
@@ -102,7 +102,7 @@ def test_a_lane_leads_from_the_folder_to_the_processor_and_what_it_did(open_page
     expect(line.locator(".from")).to_have_text("input/edge_detection")
 
     def number(name: str) -> int:
-        return int(re.sub(r"\D", "", line.locator(".amounts span").filter(has_text=name).inner_text().split()[0]))
+        return int(re.sub(r"\D", "", line.locator(".amounts > *").filter(has_text=name).inner_text().split()[0]))
 
     drawn = line.locator(".activity title").all_text_contents()
     files = sum(int(re.search(r": (\d+) file", title)[1]) for title in drawn)
@@ -110,12 +110,12 @@ def test_a_lane_leads_from_the_folder_to_the_processor_and_what_it_did(open_page
     assert failed == number("failed") > 0
     assert files + failed == number("files")  # the bars add up to the figure
 
-    line.get_by_role("link", name="edge_detection").focus()
+    line.get_by_role("link", name="edge_detection", exact=True).focus()
     page.keyboard.press("Enter")
 
     page.wait_for_url("**/#/processors?processor=edge_detection")
     expect(page.locator("h1")).to_have_text("edge_detection")
-    expect(page.locator("#sources [aria-current]")).to_have_text("edge_detection")
+    expect(page.locator("#sources [aria-current]")).to_have_attribute("title", "edge_detection")
 
 
 def test_bars_share_one_scale(open_page) -> None:
@@ -141,25 +141,26 @@ def test_latest_result_is_shown_as_a_picture(open_page) -> None:
 
     first.click()
 
-    expect(page.locator(".detail img")).to_be_visible()
+    expect(page.locator("#inspector img")).to_be_visible()
 
 
 def test_a_processor_that_worked_long_ago_still_has_its_result(open_page) -> None:
-    """The latest result does not depend on how busy the other processors were."""
+    """What is older than the history that is read may still be in the storage."""
 
     def keep_one_processor(body: dict) -> None:
-        body["tasks"] = [task for task in body["tasks"] if task["processor_name"] == "blob_detection"]
+        body["files"] = [file for file in body["files"] if file["processor_name"] == "blob_detection"]
 
-    page = open_page("#/overview", prepare=lambda page: answer_with(page, "**/api/tasks?*", keep_one_processor))
+    page = open_page("#/overview", prepare=lambda page: answer_with(page, "**/api/files/latest*", keep_one_processor))
 
     expect(page.locator(".latest a")).to_have_count(5)
 
 
 def test_a_missing_result_is_unknown_when_not_everything_was_read(open_page) -> None:
-    def cut(body: dict) -> None:
-        body.update(tasks=body["tasks"][:1], complete=False)
+    def prepare(page: Page) -> None:
+        answer_with(page, "**/api/files/latest*", lambda body: body.update(files=body["files"][:1], complete=False))
+        answer_with(page, "**/api/tasks/latest*", lambda body: body.update(tasks=[]))
 
-    page = open_page("#/overview", prepare=lambda page: answer_with(page, "**/api/tasks/latest*", cut))
+    page = open_page("#/overview", prepare=prepare)
 
     expect(page.locator(".latest").get_by_text("Unknown")).to_have_count(4)
 
@@ -175,29 +176,23 @@ def test_a_page_can_be_scrolled_with_the_keyboard_right_away(open_page, key: str
     assert page.evaluate("scrollY") > 20
 
 
-def test_choosing_a_task_keeps_the_place_in_the_list(open_page) -> None:
-    page = open_page("#/tasks?limit=60")
-    row = page.locator(".list a").nth(44)
+def test_opening_a_file_keeps_the_place_in_the_list(open_page) -> None:
+    page = open_page("#/files?limit=60")
+    page.evaluate("scrollTo(0, 1500)")
+    row = page.locator(".files a").nth(28)
     row.click()
+
     expect(row).to_have_attribute("aria-current", "true")
-    expect(row).to_be_in_viewport(ratio=0.9)
+    assert page.evaluate("scrollY") == 1500
 
-    def scrolled() -> int:
-        return page.locator(".tasks").evaluate("(pane) => pane.scrollTop")
-
-    page.locator(".tasks").evaluate("(pane) => pane.scrollTo(0, 1500)")
-    page.locator(".list a").nth(38).click()
-    expect(page.locator(".list a").nth(38)).to_have_attribute("aria-current", "true")
-    assert scrolled() == 1500
-
-    page.locator("select").select_option("image_quality")
-    expect(page.locator(".list a")).not_to_have_count(60)
-    assert scrolled() == 0
+    page.locator("select").select_option("contour_analysis")
+    expect(page.locator(".files a")).not_to_have_count(60)
+    expect(page.locator(".files a").first).to_be_in_viewport()
 
 
 def test_a_focused_link_is_never_hidden_by_the_head(open_page) -> None:
-    page = open_page("#/tasks?limit=60")
-    page.locator(".list a").nth(40).focus()
+    page = open_page("#/files?limit=60")
+    page.locator(".files a").nth(40).focus()
     hidden = 0
     for _ in range(30):
         page.keyboard.press("Shift+Tab")
@@ -231,9 +226,10 @@ def test_the_processors_in_the_navigation_arrive_later_when_the_first_answer_fai
 
     def fail_once(page: Page) -> None:
         clock.install(page)
-        page.route("**/api/pipeline/names*", lambda route: route.fulfill(status=429, json={}), times=1)
+        # Asked twice: for the navigation and for the filter of the page.
+        page.route("**/api/pipeline/names*", lambda route: route.fulfill(status=429, json={}), times=2)
 
-    page = open_page("#/tasks", prepare=fail_once)
+    page = open_page("#/files", prepare=fail_once)
     expect(page.locator("#sources a")).to_have_count(0)
 
     clock.next_refresh()
@@ -248,8 +244,8 @@ def test_new_installation_says_what_to_do(open_page) -> None:
 def test_old_address_opens_the_new_page(open_page) -> None:
     page = open_page("#artifacts-browser")
 
-    expect(page.locator("h1")).to_have_text("Tasks")
-    expect(page.locator(".pages [aria-current]")).to_have_text("Tasks")
+    expect(page.locator("h1")).to_have_text("Files")
+    expect(page.locator(".pages [aria-current]")).to_have_text("Files")
 
 
 @pytest.mark.parametrize("width", [320, 390])
@@ -292,26 +288,35 @@ def test_every_text_is_readable(open_page, address: str, state: str, scheme: str
     assert ratio >= 4.5, text
 
 
-def test_a_result_can_be_opened_with_the_keyboard(open_page) -> None:
-    page = open_page("#/tasks?processor=blob_detection")
-    page.locator("#processor").focus()
-
-    page.keyboard.press("Tab")
+def test_a_file_can_be_opened_with_the_keyboard(open_page) -> None:
+    page = open_page("#/files?processor=blob_detection", width=900)
+    row = page.locator(".files a").first
+    row.focus()
     page.keyboard.press("Enter")
 
-    page.locator(".detail img").wait_for()
-    assert "task=" in page.url
-    page.get_by_role("region", name="overlay.png").get_by_role("link").focus()
-    page.keyboard.press("Tab")
-    expect(page.locator(":focus")).to_have_attribute("download", "report.json")
+    page.locator("#inspector img").wait_for()
+    assert "file=" in page.url
+    download = page.get_by_role("region", name="report.json").get_by_role("link")
+    download.focus()
+    expect(download).to_have_attribute("download", "report.json")
+
+    page.keyboard.press("Escape")
+
+    expect(page.locator("#inspector")).to_be_hidden()
+    assert "file=" not in page.url
 
 
-def test_a_task_shows_everything_it_produced_at_once(open_page) -> None:
-    page = open_page(TASK)
+def test_a_file_shows_its_picture_and_what_was_measured_at_once(open_page) -> None:
+    page = open_page(FILE)
 
-    expect(page.get_by_role("region", name="overlay.png").locator("img")).to_be_visible()
+    expect(page.locator("#inspector img")).to_have_attribute("src", re.compile("/api/artifact/"))
     report = page.get_by_role("region", name="report.json")
     expect(report.locator("div").filter(has_text="blob_count").last.locator("dd")).to_have_text(re.compile(r"\d+"))
+
+    page.get_by_role("button", name="Original").click()
+
+    expect(page.locator("#inspector img")).to_have_attribute("src", re.compile("/api/files/.*/picture"))
+    expect(page.locator("#inspector img")).to_have_js_property("naturalWidth", 720)
 
 
 def test_chart_values_can_be_read_with_the_keyboard(open_page) -> None:
@@ -326,13 +331,13 @@ def test_chart_values_can_be_read_with_the_keyboard(open_page) -> None:
 
 
 def test_skip_link_goes_to_the_content_of_the_same_page(open_page) -> None:
-    page = open_page("#/tasks")
+    page = open_page("#/files")
 
     page.keyboard.press("Tab")
     page.keyboard.press("Enter")
 
     expect(page.locator("main")).to_be_focused()
-    expect(page.locator("h1")).to_have_text("Tasks")
+    expect(page.locator("h1")).to_have_text("Files")
 
 
 class Clock:
@@ -388,27 +393,27 @@ def test_refresh_keeps_the_place_of_the_reader(open_page) -> None:
 
 def test_page_stays_current_after_a_filter_was_chosen(open_page) -> None:
     clock = Clock()
-    page = open_page("#/tasks", prepare=clock.install)
+    page = open_page("#/files", prepare=clock.install)
     page.locator("#processor").select_option("edge_detection")
-    page.wait_for_url("**processor=edge_detection")
+    page.wait_for_url("**processor=edge_detection*")
 
     clock.next_refresh()
 
-    assert any("/api/tasks" in url for url in clock.requests)
+    assert any("/api/files?" in url for url in clock.requests)
     expect(page.locator("#processor")).to_have_value("edge_detection")
 
 
 def test_an_open_list_of_options_is_left_alone(open_page) -> None:
     clock = Clock()
-    page = open_page("#/tasks", prepare=clock.install)
+    page = open_page("#/files", prepare=clock.install)
     page.locator("#processor").dispatch_event("pointerdown")
 
     clock.next_refresh()
 
-    assert not any("/api/tasks" in url for url in clock.requests)
+    assert not any("/api/files?" in url for url in clock.requests)
 
 
-def answer_with(page: Page, path: str, change) -> None:
+def answer_with(page: Page, path: str | re.Pattern[str], change) -> None:
     """Change the JSON the server answers with."""
 
     def handle(route) -> None:
@@ -422,11 +427,11 @@ def answer_with(page: Page, path: str, change) -> None:
 
 def test_a_partial_answer_is_marked(open_page) -> None:
     def prepare(page: Page) -> None:
-        for path in ("**/api/tasks?*", "**/api/metrics?*"):
-            answer_with(page, path, lambda body: body.update(complete=False))
+        answer_with(page, "**/api/files?*", lambda body: body.update(files=body["files"][:3], complete=False))
+        answer_with(page, "**/api/metrics?*", lambda body: body.update(complete=False))
 
-    for address in ("#/tasks", "#/metrics"):
-        expect(open_page(address, prepare=prepare).get_by_text("something is missing")).to_be_visible()
+    expect(open_page("#/files", prepare=prepare).get_by_text("Older files are not listed")).to_be_visible()
+    expect(open_page("#/metrics", prepare=prepare).get_by_text("something is missing")).to_be_visible()
 
 
 @pytest.mark.parametrize("address", ["#/metrics", BLOB_COUNT])
@@ -457,9 +462,14 @@ def test_the_line_breaks_where_nothing_was_recorded(open_page) -> None:
 
 def test_long_names_wrap_on_a_phone(open_page) -> None:
     def rename(body: dict) -> None:
-        body["artifacts"][0]["name"] = "n" * 90
+        for file in body.get("files", [body]):
+            file["name"] = "n" * 90
 
-    page = open_page(TASK, width=390, prepare=lambda page: answer_with(page, "**/artifacts", rename))
+    page = open_page(FILE, width=390, prepare=lambda page: answer_with(page, re.compile(r"/api/files/\w+\?"), rename))
+    assert page.evaluate("document.documentElement.scrollWidth") <= 390
+    assert page.locator("#inspector").evaluate("(panel) => panel.scrollWidth") <= 390
+
+    page = open_page("#/files", width=390, prepare=lambda page: answer_with(page, "**/api/files?*", rename))
     assert page.evaluate("document.documentElement.scrollWidth") <= 390
 
     page = open_page(f"#/metrics?metric={'m' * 90}&processor={'p' * 90}&version=1", width=390)
@@ -471,7 +481,7 @@ def test_a_long_report_is_summed_up_and_can_be_read_whole(open_page) -> None:
         body["data"] = {"lines": list(range(500))}
         body["render_type"] = "json"
 
-    page = open_page(TASK, prepare=lambda page: answer_with(page, "**/api/artifacts/view/**", lengthen))
+    page = open_page(FILE, prepare=lambda page: answer_with(page, "**/api/artifacts/view/**", lengthen))
     report = page.get_by_role("region", name="report.json")
     expect(report.locator("dd")).to_have_text("500 entries")
     expect(report.locator("pre")).to_be_hidden()
@@ -483,7 +493,7 @@ def test_a_long_report_is_summed_up_and_can_be_read_whole(open_page) -> None:
 
 def test_times_stay_current_when_nothing_else_changes(open_page) -> None:
     clock = Clock()
-    page = open_page("#/tasks", prepare=clock.install)
+    page = open_page("#/files", prepare=clock.install)
     newest = page.locator("time").first
     before = newest.inner_text()
 
@@ -495,7 +505,7 @@ def test_times_stay_current_when_nothing_else_changes(open_page) -> None:
 
 def test_a_service_that_hangs_does_not_hold_up_the_rest(open_page) -> None:
     page = open_page("#/system")
-    page.route("**/api/tasks/latest*", lambda _route: None)  # never answered
+    page.route("**/api/files/latest*", lambda _route: None)  # never answered
 
     page.locator(".pages a").first.click()
 
@@ -505,8 +515,8 @@ def test_a_service_that_hangs_does_not_hold_up_the_rest(open_page) -> None:
 
 def test_going_back_during_a_slow_page_shows_the_first_page_again(open_page) -> None:
     page = open_page("#/system")
-    page.route("**/api/tasks*", lambda _route: None)
-    page.get_by_role("link", name="Tasks").click()
+    page.route("**/api/files*", lambda _route: None)
+    page.get_by_role("link", name="Files").click()
     page.get_by_text("Loading", exact=True).wait_for()
 
     page.go_back()
@@ -516,20 +526,20 @@ def test_going_back_during_a_slow_page_shows_the_first_page_again(open_page) -> 
 
 
 def test_a_filter_that_no_longer_exists_is_named(open_page) -> None:
-    page = open_page("#/tasks?processor=gone")
+    page = open_page("#/files?processor=gone")
 
     expect(page.locator("#processor")).to_have_value("gone")
-    expect(page.get_by_text("No results yet")).to_be_visible()
+    expect(page.get_by_text("No files.")).to_be_visible()
 
 
 def test_filter_is_part_of_the_address(open_page) -> None:
-    page = open_page("#/tasks")
+    page = open_page("#/files")
 
     page.locator("#processor").select_option("edge_detection")
 
-    page.wait_for_url("**/#/tasks?processor=edge_detection")
-    expect(page.locator(".list li").filter(has_text="blob_detection")).to_have_count(0)
-    expect(page.locator(".list li").first).to_contain_text("edge_detection")
+    page.wait_for_url("**/#/files?processor=edge_detection*")
+    expect(page.locator(".files li").filter(has_text="blob_detection")).to_have_count(0)
+    expect(page.locator(".files li").first).to_contain_text("edge_detection")
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
@@ -609,11 +619,13 @@ def test_files_that_could_not_be_listed_at_first_appear_with_the_next_refresh(op
 
     def fail_once(page: Page) -> None:
         clock.install(page)
-        page.route("**/artifacts?*", lambda route: route.fulfill(status=503, json={}), times=1)
+        page.route(
+            f"**/api/files/{FILE.partition('file=')[2]}?*", lambda route: route.fulfill(status=503, json={}), times=1
+        )
 
-    page = open_page(TASK, prepare=fail_once)
-    expect(page.get_by_text("The files are unknown")).to_be_visible()
+    page = open_page(FILE, prepare=fail_once)
+    expect(page.get_by_text("What became of the file is unknown")).to_be_visible()
 
     clock.next_refresh()
 
-    expect(page.locator(".detail img")).to_be_visible()
+    expect(page.locator("#inspector img")).to_be_visible()

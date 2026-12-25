@@ -1,0 +1,36 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { known, matching, ordered } from "../../src/visualization/static/js/search.js";
+
+const entries = [{ name: "Overview" }, { name: "min_threshold", more: "Lowest grey level blob_detection" }, { name: "threshold", more: "Edges edge_detection" }];
+const names = (text) => matching(entries, text).map(({ name }) => name);
+
+test("every word has to be there, in the name or in what is said about it", () => {
+  assert.deepEqual(names("grey blob"), ["min_threshold"]);
+  assert.deepEqual(names("grey edge"), []);
+  assert.deepEqual(names(""), ["Overview", "min_threshold", "threshold"]);
+});
+
+test("a name that begins with the text comes first", () => {
+  assert.deepEqual(names("thresh"), ["threshold", "min_threshold"]);
+});
+
+test("a group with a name that begins with the text comes before one that only mentions it", () => {
+  const groups = [["Pages", []], ["Settings", [{ name: "min_blob_count" }]], ["Metrics", [{ name: "blob_count" }]]];
+  assert.deepEqual(ordered(groups, "blob_c").map(([name]) => name), ["Metrics", "Settings"]);
+  assert.deepEqual(ordered(groups, "").map(([name]) => name), ["Settings", "Metrics"]);
+});
+
+test("processors, settings and metrics lead to their place", () => {
+  const groups = Object.fromEntries(
+    known([], {
+      processors: [{ name: "blobs", folders: [{}] }, { name: "unused", folders: [] }],
+      folders: [{ processor: "blobs", path: "input/a", settings: [{ name: "low", meaning: "Lowest" }] }],
+      metrics: [{ metric_name: "count", processor_name: "blobs", processor_version: "1" }],
+    }),
+  );
+  assert.deepEqual(groups.Processors.map(({ href }) => href), ["#/processors?processor=blobs"]);
+  assert.equal(groups.Settings[0].href, "#/processors?processor=blobs&tab=settings");
+  assert.equal(groups.Metrics[0].href, "#/metrics?metric=count&processor=blobs&version=1");
+});

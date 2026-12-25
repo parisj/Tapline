@@ -5,16 +5,17 @@ export function linear([from, to], [start, end]) {
   return (value) => start + ((value - from) / span) * (end - start);
 }
 
-/** Round numbers that enclose the data, about `wanted` steps apart. */
-export function ticks(min, max, wanted) {
+/** Round numbers that enclose the data, about `wanted` steps apart, and at least `least` from each other. */
+export function ticks(min, max, wanted, least = 0) {
   if (min === max) {
     if (min === 0) return [0, 1];
     const margin = Math.abs(min) * 0.1;
-    return ticks(min - margin, max + margin, wanted);
+    return ticks(min - margin, max + margin, wanted, least);
   }
   const rough = (max - min) / wanted;
   const power = 10 ** Math.floor(Math.log10(rough));
   const step = [1, 2, 5, 10].map((factor) => factor * power).find((candidate) => candidate >= rough);
+  if (step < least) return ticks(min, Math.max(max, min + least * wanted), wanted);
   const first = Math.floor(min / step + 1e-9);
   const last = Math.ceil(max / step - 1e-9);
   return Array.from({ length: last - first + 1 }, (_, i) => Number(((first + i) * step).toPrecision(12)));

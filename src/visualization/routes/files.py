@@ -80,6 +80,18 @@ def list_files() -> FlaskResponse:
     return jsonify(asdict(found))
 
 
+@files_bp.get("/latest")
+def list_latest_files() -> FlaskResponse:
+    """Return the newest file of every processor."""
+    history = _history()
+    if history is None:
+        return _not_yet()
+    try:
+        return jsonify(asdict(history.latest()))
+    except Exception as error:
+        return failure_response(error, "list the latest files")
+
+
 @files_bp.get("/<task_id>")
 def get_file(task_id: str) -> FlaskResponse:
     """Return one file with what it left behind."""

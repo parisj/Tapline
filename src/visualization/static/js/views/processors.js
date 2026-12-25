@@ -4,39 +4,41 @@ import { activity, activityHeading, filesPerStep, highest } from "../activity.js
 import { failure, get } from "../api.js";
 import { columns, sparkline } from "../charts.js";
 import { h } from "../dom.js";
+import { fileLink, nameOf, preview } from "../file.js";
 import { clock, count, duration, number, percent, worked } from "../format.js";
-import { MISSING, block, breakable, choice, copyable, empty, figures, heading, link, loading, notice, part, processorLink, table, tabs } from "../parts.js";
+import { pick } from "../lanes.js";
+import { MISSING, block, breakable, copyable, empty, figures, heading, link, loading, notice, part, processorLink, table, tabs, when } from "../parts.js";
+import { MINUTES, rangeChoice } from "../range.js";
 import { address } from "../router.js";
 import { currentUser, denied, editLink, includes } from "../session.js";
 import { STATES, problems, settingsTable } from "../setup.js";
 import { settingsForm } from "../settingsform.js";
 
-const RANGES = [["1h", "1 hour"], ["6h", "6 hours"], ["24h", "24 hours"]];
-const MINUTES = { "1h": 60, "6h": 360, "24h": 1440 };
+const NEWEST = 12;
 
 export const title = ({ processor, add }) => processor ?? (add ? "Add a processor" : "Processors");
 
-export function load({ range = "24h", processor, tab, edit, add }) {
+export function load({ range, processor, tab, edit, add }) {
   const user = currentUser();
   if (add) return { user };
   if (!processor) return { processors: get("overview", { range }) };
   if (edit) return { setup: get("setup"), user };
   if (tab === "settings") return { setup: get("setup"), user };
   if (tab === "code") return { user, code: user.then((found) => (includes(found, "developer") ? get(`processors/${encodeURIComponent(processor)}/code`) : null)) };
-  return { processors: get("overview", { range }), setup: get("setup"), user, metrics: get("metrics", { refresh: "true", time_range: MINUTES[range] }) };
+  return { files: get("files", { processor, limit: NEWEST }), processors: get("overview", { range }), setup: get("setup"), user, metrics: get("metrics", { refresh: "true", time_range: MINUTES[range] }) };
 }
 
 export function render(parts, params) {
-  const { range = "24h", processor, tab, edit, add } = params;
+  const { range, processor, tab, edit, add, file } = params;
   if (add) return adding();
-  const ranges = choice("Time range", RANGES, range, (value) => address("processors", { processor, range: value }));
+  const ranges = rangeChoice(range, (value) => address("processors", { processor, range: value, file }));
   if (!processor) return list(parts.processors, ranges);
-  if (edit) return editing(parts.setup, parts.user, processor, edit);
+  if (edit) return editing(parts.setup, parts.user, processor, edit, file);
   const views = [["", "Results"], ["settings", "Settings"], ...(includes(parts.user, "developer") || tab === "code" ? [["code", "Code"]] : [])];
-  const head = heading(breakable(processor), !tab && ranges, link("processors", {}, "Processors"), tabs("Parts of the processor", views, tab ?? "", (value) => address("processors", { processor, tab: value })));
-  if (tab === "settings") return [head, configuration(parts.setup, parts.user, processor)];
+  const head = heading(breakable(processor), !tab && ranges, link("processors", {}, "Processors"), tabs("Parts of the processor", views, tab ?? "", (value) => address("processors", { processor, tab: value, file })));
+  if (tab === "settings") return [head, configuration(parts.setup, parts.user, processor, file)];
   if (tab === "code") return [head, source(parts.code, parts.user)];
-  return [head, about(parts.setup, processor), results(parts.processors, processor), history(parts.processors, processor), measured(parts.metrics, processor, range)];
+  return [head, about(parts.setup, processor), results(parts.processors, processor), history(parts.processors, processor), newest(parts.files, params), measured(parts.metrics, processor, range)];
 }
 
 /** Files of one processor per step. Not being listed means it had none, provided the numbers could be read at all. */
@@ -67,7 +69,7 @@ function list(result, ranges) {
             name: times.length ? activityHeading(times, data.step, top) : "Files over time",
             wide: true,
             style: "when",
-            cell: ({ name }) => times.length > 0 && activity(steps.get(name), { times, seconds: data.step, top, label: name }),
+            cell: ({ name }) => times.length > 0 && activity(steps.get(name), { times, seconds: data.step, top, label: name, onpick: pick(name) }),
           },
           { name: "Files", num: true, cell: (row) => count(worked(row)) },
           { name: "Failed", num: true, cell: ({ failed }) => h("span", { class: failed > 0 && "danger" }, count(failed)) },
@@ -132,7 +134,7 @@ function history(result, name) {
   const failed = steps.map((one) => one?.failed ?? null);
   const label = step === 60 ? "Files per minute" : `Files per ${step / 60} minutes`;
   return block(
-    [label, h("a", { class: "button", href: address("tasks", { processor: name }) }, "See its results")],
+    label,
     columns({
       label,
       x: series.map((point) => point.time),
@@ -146,12 +148,35 @@ function history(result, name) {
   );
 }
 
+/** The newest files as pictures. One that failed says so. */
+function newest(result, params) {
+  const title = ["Newest files", h("a", { class: "button", href: address("files", { processor: params.processor }) }, "All files")];
+  if (!result) return block(title, loading());
+  if (!result.ok) return block(title, notice(failure(result, "The files are")));
+  const { files, complete } = result.data;
+  if (!files.length) return block(title, h("p", { class: "muted" }, complete ? "None yet." : "None in the part of the history that is listed here."));
+  return block(
+    title,
+    h(
+      "ul",
+      { class: "strip" },
+      files.map((file) =>
+        h(
+          "li",
+          null,
+          fileLink(file, address("processors", { ...params, file: file.task_id }), file.task_id === params.file, preview(file, "newest"), h("span", { class: "key" }, breakable(nameOf(file))), h("span", { class: file.error ? "danger" : "muted" }, file.error ? "Failed " : null, when(file.at))),
+        ),
+      ),
+    ),
+  );
+}
+
 function measured(result, name, range) {
   if (!result) return block("Measurements", loading());
   if (!result.ok) return block("Measurements", notice(failure(result, "The measurements are")));
   const rows = result.data.metrics.filter((metric) => metric.processor_name === name);
   if (!rows.length) return block("Measurements", h("p", { class: "muted" }, "Nothing was measured in this period."));
-  const open = (metric) => ({ metric: metric.metric_name, processor: name, version: metric.processor_version, range: String(MINUTES[range]) });
+  const open = (metric) => ({ metric: metric.metric_name, processor: name, version: metric.processor_version, range });
   return block(
     "Measurements",
     table(
@@ -169,14 +194,14 @@ function measured(result, name, range) {
   );
 }
 
-function configuration(setup, user, name) {
+function configuration(setup, user, name, file) {
   if (!setup) return loading();
   if (!setup.ok) return notice(failure(setup, "The settings are"));
   const { data } = setup;
   const folders = data.folders.filter(({ processor }) => processor === name);
   return [
     data.state !== "applied" && notice([STATES[data.state][1], problems(data)]),
-    folders.length ? folders.map((folder) => settled(folder, data.root, user)) : unused(data.processors.filter((candidate) => candidate.name === name)),
+    folders.length ? folders.map((folder) => settled(folder, data.root, user, file)) : unused(data.processors.filter((candidate) => candidate.name === name)),
   ];
 }
 
@@ -190,12 +215,12 @@ const unused = (known) =>
     ),
   );
 
-const settled = ({ key, path, file, version, processor, settings }, root, user) =>
+const settled = ({ key, path, file, version, processor, settings }, root, user, open) =>
   part(
     path,
     [
       h("dl", { class: "stack" }, fact("Settings file", h("code", null, `${root}/${file}`)), fact("Version", version)),
-      settings.length > 0 && editLink(user, address("processors", { processor, tab: "settings", edit: key })),
+      settings.length > 0 && editLink(user, address("processors", { processor, tab: "settings", edit: key, file: open })),
     ],
     settings.length ? settingsTable(`Settings for ${path}`, settings) : h("p", { class: "muted" }, "This processor has no settings."),
   );
@@ -203,8 +228,8 @@ const settled = ({ key, path, file, version, processor, settings }, root, user) 
 const fact = (name, ...content) => h("div", null, h("dt", { class: "muted" }, name), h("dd", null, content));
 
 /** The form for the settings of one folder. Two folders can share a file, and then both change. */
-function editing(setup, user, name, key) {
-  const back = address("processors", { processor: name, tab: "settings" });
+function editing(setup, user, name, key, open) {
+  const back = address("processors", { processor: name, tab: "settings", file: open });
   const head = heading("Edit settings", null, h("a", { href: back }, breakable(name)));
   if (!setup || user === undefined) return [head, loading()];
   if (!setup.ok) return [head, notice(failure(setup, "The settings are"))];

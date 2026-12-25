@@ -19,7 +19,7 @@ dashboard.
 <p>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png">
-  <img src="docs/screenshots/overview.png" alt="The overview: figures of the last hour, and one row per processor with its folder, its files over time and its latest result" width="100%">
+  <img src="docs/screenshots/overview.png" alt="The overview: figures of the last hour, and one row per processor with its folder, its files over time and its latest file" width="100%">
 </picture>
 </p>
 
@@ -36,9 +36,12 @@ pixi run demo          # http://localhost:5007
 Everybody can look around. To change settings, sign in as `editor` with the password `tapline-demo`; `viewer`,
 `developer` and `admin` have the same one. Changes stay in the demo and are gone when it stops.
 
+<kbd>Ctrl</kbd> <kbd>K</kbd> finds pages, settings, metrics and files. A file opens beside the page you are on, <kbd>↑</kbd> and
+<kbd>↓</kbd> go to the next one, <kbd>Esc</kbd> closes it.
+
 <table>
 <tr>
-<td width="50%" valign="top"><img src="docs/screenshots/task.png" alt="A task with its image"><br><b>What did a file produce?</b> Every result, with pictures.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/files.png" alt="The list of files, and the open one beside it with its picture and what was measured"><br><b>What became of a file?</b> Every file with its picture, its result, or the reason why it failed.</td>
 <td width="50%" valign="top"><img src="docs/screenshots/metric.png" alt="All metrics: their latest value, mean and range, and how they changed"><br><b>What was measured?</b> Every metric with its range, over time.</td>
 </tr>
 <tr>

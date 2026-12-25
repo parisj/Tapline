@@ -71,9 +71,9 @@ const chosen = new Map();
  * highest: the largest value (or lowest, if negative), marks: (x, y) -> shapes, readings: index -> [[value, name?, look?]],
  * dot: index -> value to mark on a line
  */
-function timeline({ label, x: positions, bounds, marks, readings, dot, formatX, formatY }) {
+function timeline({ label, x: positions, bounds, least, marks, readings, dot, formatX, formatY }) {
   return responsive(label, (width, tip) => {
-    const yTicks = ticks(...bounds, 4);
+    const yTicks = ticks(...bounds, 4, least);
     const x = linear([positions[0], positions.at(-1)], span(width));
     const y = linear([yTicks[0], yTicks.at(-1)], rise);
     const cursor = svg("line", { class: "cursor", y1: MARGIN.top, y2: rise[0], visibility: "hidden" });
@@ -170,6 +170,7 @@ export function columns({ label, x: positions, xName, series, formatX }) {
     label,
     x: positions,
     bounds: extent([0, ...steps.map((step) => step?.at(-1)[1] ?? 0)]),
+    least: 1, // Columns count things.
     marks: (x, y) => {
       const wide = Math.max(1, (x(positions[1] ?? positions[0] + 1) - x(positions[0])) * 0.56);
       return steps.map((step, i) =>

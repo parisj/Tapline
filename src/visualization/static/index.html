@@ -14,14 +14,19 @@
     <link rel="modulepreload" href="/static/js/charts.js">
     <link rel="modulepreload" href="/static/js/dom.js">
     <link rel="modulepreload" href="/static/js/entry.js">
+    <link rel="modulepreload" href="/static/js/file.js">
     <link rel="modulepreload" href="/static/js/format.js">
     <link rel="modulepreload" href="/static/js/forms.js">
+    <link rel="modulepreload" href="/static/js/inspector.js">
+    <link rel="modulepreload" href="/static/js/keys.js">
     <link rel="modulepreload" href="/static/js/lanes.js">
     <link rel="modulepreload" href="/static/js/log.js">
     <link rel="modulepreload" href="/static/js/parts.js">
+    <link rel="modulepreload" href="/static/js/range.js">
     <link rel="modulepreload" href="/static/js/result.js">
     <link rel="modulepreload" href="/static/js/router.js">
     <link rel="modulepreload" href="/static/js/scale.js">
+    <link rel="modulepreload" href="/static/js/search.js">
     <link rel="modulepreload" href="/static/js/session.js">
     <link rel="modulepreload" href="/static/js/settingsform.js">
     <link rel="modulepreload" href="/static/js/setup.js">
@@ -35,7 +40,7 @@
     <link rel="modulepreload" href="/static/js/views/processors.js">
     <link rel="modulepreload" href="/static/js/views/security.js">
     <link rel="modulepreload" href="/static/js/views/system.js">
-    <link rel="modulepreload" href="/static/js/views/tasks.js">
+    <link rel="modulepreload" href="/static/js/views/files.js">
     <link rel="modulepreload" href="/static/js/views/users.js">
   </head>
   <body>
@@ -47,19 +52,19 @@
       </a>
       <button class="menu" id="menu" type="button" aria-expanded="false" aria-controls="navigation">Menu</button>
       <div class="navigation" id="navigation">
+        <button class="find" id="search" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7 11.500a4.500 4.500 0 1 0 0-9 4.500 4.500 0 0 0 0 9zM10.250 10.250L14 14"/></svg>Search<kbd>Ctrl K</kbd></button>
         <nav class="pages" aria-label="Results">
           <a href="#/overview"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 6h4v4h-4zM10.5 2h4v4h-4zM10.5 10h4v4h-4zM5.5 8h2.5V4h2.5M8 8v4h2.5"/></svg>Overview</a>
-          <a href="#/tasks"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5h12M2 8h12M2 12.5h8"/></svg>Tasks</a>
+          <a href="#/files"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5h12M2 8h12M2 12.5h8"/></svg>Files</a>
           <a href="#/metrics"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2v12h12M4.5 10.5l3-3.5 2.5 2 4-5"/></svg>Metrics</a>
         </nav>
-        <nav class="pages" aria-label="Configuration">
-          <h2>Configuration</h2>
-          <a href="#/processors"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4h8v8H4zM6.5 1.5V4M9.5 1.5V4M6.5 12v2.5M9.5 12v2.5M1.5 6.5H4M1.5 9.5H4M12 6.5h2.5M12 9.5h2.5"/></svg>Processors</a>
+        <nav class="pages" aria-label="Processors">
+          <h2><a href="#/processors">Processors</a><a class="add" href="#/processors?add=1" aria-label="Add a processor" title="Add a processor"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></a></h2>
           <div class="sources" id="sources"></div>
-          <a href="#/pipeline"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5h6.5M11.5 4.5H14M2 11.5h2.5M7.5 11.5H14M8.5 3h3v3h-3zM4.5 10h3v3h-3z"/></svg>Pipeline</a>
         </nav>
         <nav class="pages" aria-label="Administration">
           <h2>Administration</h2>
+          <a href="#/pipeline"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5h6.5M11.5 4.5H14M2 11.5h2.5M7.5 11.5H14M8.5 3h3v3h-3zM4.5 10h3v3h-3z"/></svg>Pipeline</a>
           <a href="#/log" data-for="viewer" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5V8l3 2M2 8a6 6 0 1 0 2-4.5M2 1.5v3h3"/></svg>Log</a>
           <a href="#/users" data-for="admin" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM2.5 14c.5-3 2.500-4 5.500-4s5 1 5.500 4"/></svg>Users</a>
           <a href="#/security"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.75l5 2v4c0 3-2 5.25-5 6.5-3-1.250-5-3.500-5-6.500v-4zM5.750 8l1.750 1.750 3-3.250"/></svg>Security</a>
@@ -72,6 +77,7 @@
       </div>
     </header>
     <main id="main" tabindex="-1"><p class="empty">Loading</p></main>
+    <aside class="inspector" id="inspector" aria-label="File" tabindex="-1" hidden></aside>
     <noscript><p class="notice">The dashboard needs JavaScript.</p></noscript>
   </body>
 </html>
