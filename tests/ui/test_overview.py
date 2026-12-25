@@ -206,12 +206,22 @@ def test_a_phone_opens_a_line_below_its_row(facility) -> None:
     page = facility(STOPPED, width=390)
     page.set_viewport_size({"width": 390, "height": 844})
     row(page, "Press shop").click()
+    expect(page.locator(".detail h2")).to_have_text("Press shop")
 
-    detail, below = page.locator(".detail").bounding_box(), row(page, "Welding").bounding_box()
-    chosen = row(page, "Press shop").bounding_box()
-    assert chosen["y"] < detail["y"] < below["y"]
-    assert page.locator(".detail a.station").first.bounding_box()["height"] >= 40
-    assert page.evaluate("document.documentElement.scrollWidth") <= 390
+    chosen, detail, below, station, width = page.evaluate(
+        """() => {
+          const box = (one) => one.getBoundingClientRect();
+          const rows = [...document.querySelectorAll(".line-row")];
+          const at = rows.findIndex((row) => row.ariaCurrent);
+          const detail = document.querySelector(".detail");
+          return [box(rows[at]).top, box(detail).top, box(rows[at + 1]).top,
+            box(detail.querySelector("a.station")).height, document.documentElement.scrollWidth];
+        }"""
+    )
+
+    assert chosen < detail < below
+    assert station >= 40
+    assert width <= 390
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])

@@ -455,6 +455,35 @@ def test_pictures_do_not_blink_when_the_page_is_drawn_again(open_page) -> None:
     expect(page.locator(".latest img[data-old]")).to_have_count(5)
 
 
+LATE_CHARTS = """
+  const Observer = window.ResizeObserver;
+  window.ResizeObserver = class extends Observer {
+    constructor(callback) { super((...found) => setTimeout(() => callback(...found), 200)); }
+  };
+"""
+
+
+def test_a_chart_that_is_drawn_late_gets_the_focus_back(open_page) -> None:
+    """A chart is drawn some time after it was inserted. On a slow machine that takes many frames."""
+    clock = Clock()
+
+    def prepare(page: Page) -> None:
+        clock.install(page)
+        page.add_init_script(LATE_CHARTS)
+
+    page = open_page(BLOB, prepare=prepare)
+    page.clock.run_for(400)
+    chart = page.get_by_role("img", name=re.compile("^Files per minute"))
+    chart.focus()
+    page.evaluate("document.querySelector('.figures').dataset.old = 'yes'")
+    time.sleep(1.1)  # The series starts at the current second, so the next answer differs.
+
+    clock.next_refresh()
+
+    expect(page.locator(".figures[data-old]")).to_have_count(0)  # drawn again
+    expect(chart).to_be_focused()
+
+
 def test_page_stays_current_after_a_filter_was_chosen(open_page) -> None:
     clock = Clock()
     page = open_page("#/files", prepare=clock.install)
