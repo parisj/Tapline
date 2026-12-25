@@ -174,11 +174,17 @@ def test_the_times_of_the_axis_never_cover_each_other(facility, width: int) -> N
 
     for hours in ("1 hour", "6 hours", "24 hours"):
         page.get_by_role("link", name=hours, exact=True).click()
+        expect(page.locator(".head .choice [aria-current]")).to_have_text(hours)
         page.locator(".line-row").first.wait_for()
-        boxes = [name.bounding_box() for name in page.locator(".axis-of-time > span:visible").all()]
-        ends = sorted((box["x"], box["x"] + box["width"]) for box in boxes if box)
+        ends, band = page.evaluate(
+            """() => [
+              [...document.querySelectorAll(".axis-of-time > span")].map((name) => name.getBoundingClientRect())
+                .filter(({ width }) => width).map(({ left, right }) => [left, right]).sort((a, b) => a[0] - b[0]),
+              document.querySelector(".band-of-time").getBoundingClientRect().width,
+            ]"""
+        )
         assert all(end + 4 <= begin for (_, end), (begin, _) in pairwise(ends)), hours
-        assert page.locator(".band-of-time").first.bounding_box()["width"] >= 96
+        assert band >= 96
 
 
 def test_all_lines_fit_on_one_screen(facility) -> None:
