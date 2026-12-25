@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`tapline_tasks_completed_total` and `tapline_tasks_failed_total` have the new label `directory_key`.** Sum over it where a query names labels
 - **Events and stored windows of measurements say which folder they came from** (`directory_key`, and `folders` in the documents of `aggregates`). Nothing that is stored has to be changed. Windows from before have no folders, and the Flink job does not write them yet
 
+### Documents
+
+- A film of 38 seconds shows what Tapline does. README, screenshots and all documents describe the new dashboard
+
 ### Any kind of file
 
 - A processor says which files it reads: `files = (".csv",)`, or `("*",)` for every file. A folder can name others in `routes.toml`
