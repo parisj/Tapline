@@ -24,7 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Documents
 
-- A film of 87 seconds shows what Tapline is for, from the systems that write files to who may change what. README, screenshots and all documents describe the new dashboard
+- A film of 91 seconds shows what Tapline is for, from the systems that write files to who may change what. README, screenshots and all documents describe the new dashboard
 
 ### Any kind of file
 

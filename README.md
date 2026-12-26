@@ -16,7 +16,7 @@ something is not.
 You write one Python class. Tapline brings the queue, the workers, the storage, the statistics and the dashboard.
 
 <p>
-<a href="docs/video/tapline.mp4"><img src="docs/video/tapline.webp" alt="A film of 87 seconds: a camera, a machine, a server, a line, an export and a label printer write files. Bundles of thin lines run from them to one place, the last one after a command, and where they meet the logo of Tapline opens. Then a row for each: its file, the code that runs on it, the value and its course. One course leaves its usual range, among 1,058 folders of which 27 need a look, and leads through the control center to the file. Then a walk through the platform: signals, files, processors and devices. After that an algorithm as one class, a setting that is tried before it is saved, Claude that is connected over MCP and changes a setting, the four roles, the log of changes and the check of the files by their hashes" width="100%"></a>
+<a href="docs/video/tapline.mp4"><img src="docs/video/tapline.webp" alt="A film of 91 seconds: a camera, a machine, a server, a line, an export and a label printer write files. Bundles of thin lines run from them to one place, the last one after a command, and where they meet the logo of Tapline opens. Then a row for each: its file, the code that runs on it, the value and its course. One course leaves its usual range, among 1,058 folders of which 27 need a look, and leads through the control center to the file. Then a walk through the platform: signals, files, processors and devices. After that an algorithm as one class, a setting that is tried before it is saved, Claude that is connected over MCP and changes a setting, the four roles, the log of changes and the check of the files by their hashes" width="100%"></a>
 </p>
 
 ## What you see
@@ -261,5 +261,6 @@ All of it: [Limits](docs/operations.md#limits) and [Security](docs/operations.md
 research, teaching and personal projects. For commercial use, please ask for a license in an
 [issue](https://github.com/parisj/Tapline/issues).
 
-The music in the film is ["Night Owl"](https://freemusicarchive.org/music/Broke_For_Free/Directionless_EP) by Broke For Free,
-released under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). It is shortened, and its quiet part is louder.
+The music in the film is ["Startup"](https://www.free-stock-music.com/alex-productions-minimal-technology-corporate-startup.html)
+by [Alex-Productions](https://onsound.eu/), promoted by [free-stock-music.com](https://www.free-stock-music.com) and released under
+[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). It is shortened, and its beginning is louder.
