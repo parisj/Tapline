@@ -16,7 +16,7 @@ something is not.
 You write one Python class. Tapline brings the queue, the workers, the storage, the statistics and the dashboard.
 
 <p>
-<a href="docs/video/tapline.mp4"><img src="docs/video/tapline.webp" alt="A film of 38 seconds: files become values, a value becomes a curve, the curve leaves its usual range and ends up in the control center, beside two other problems. A click leads to its page, where every place stands on one scale. A setting is tried before it is saved. The same on a phone" width="100%"></a>
+<a href="docs/video/tapline.mp4"><img src="docs/video/tapline.webp" alt="A film of 91 seconds: a camera, a machine, a server, a line, an export and a label printer write files. Bundles of thin lines run from them to one place, the last one after a command, and where they meet the logo of Tapline opens. Then a row for each: its file, the code that runs on it, the value and its course. One course leaves its usual range, among 1,058 folders of which 27 need a look, and leads through the control center to the file. Then a walk through the platform: signals, files, processors and devices. After that an algorithm as one class, a setting that is tried before it is saved, Claude that is connected over MCP and changes a setting, the four roles, the log of changes and the check of the files by their hashes" width="100%"></a>
 </p>
 
 ## What you see
@@ -55,6 +55,7 @@ The demo is the real dashboard with made-up files in 48 folders. On Linux it nee
 git clone https://github.com/parisj/Tapline.git
 cd Tapline
 pixi run demo          # http://localhost:5007
+pixi run demo --large  # the same with more than 1,000 folders
 ```
 
 Everybody can look around. To change settings, sign in as `editor` with the password `tapline-demo`; `viewer`,
@@ -148,7 +149,7 @@ class Brightness(Processor):
         gray = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_GRAYSCALE)
         dark = gray < self.values(settings)["dark_below"]
         marked = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
-        marked[dark] = (64, 87, 228)
+        marked[dark] = (138, 115, 229)
 
         png = cv2.imencode(".png", marked)[1].tobytes()
 
@@ -259,3 +260,7 @@ All of it: [Limits](docs/operations.md#limits) and [Security](docs/operations.md
 [PolyForm Noncommercial 1.0.0](LICENSE). You may use, change and share Tapline for any noncommercial purpose, such as
 research, teaching and personal projects. For commercial use, please ask for a license in an
 [issue](https://github.com/parisj/Tapline/issues).
+
+The music in the film is ["Startup"](https://www.free-stock-music.com/alex-productions-minimal-technology-corporate-startup.html)
+by [Alex-Productions](https://onsound.eu/), promoted by [free-stock-music.com](https://www.free-stock-music.com) and released under
+[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). It is shortened, and its beginning is louder.

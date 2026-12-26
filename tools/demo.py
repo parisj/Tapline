@@ -1,6 +1,7 @@
 """Run the dashboard with made-up data, without Kafka, a storage or Prometheus.
 
 pixi run demo                    48 folders with pictures, tables, logs, vibration and sound
+pixi run demo --large            more than a thousand folders at 24 places, which takes a minute to begin
 pixi run demo --small            five folders with pictures
 pixi run demo --state empty      a new installation
 pixi run demo --state down       every service unreachable
@@ -51,11 +52,11 @@ from src.visualization.services.setup_service import SetupService
 from src.visualization.services.signals import SignalService
 from src.visualization.services.status_service import ServiceCheck, ServiceState, StatusService
 from src.visualization.viewers import get_default_viewer_registry
-from tools.demo_facility import FACILITY, FEW, REMOTE_GROUP, Watched
+from tools.demo_facility import FACILITY, FEW, LARGE, REMOTE_GROUP, Watched
 from tools.demo_files import SECONDS_PER_FILE, DemoFiles, files_in, name_of, places, sample
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Sequence
 
     from flask import Flask
 
@@ -65,6 +66,7 @@ STATES = ("data", "empty", "down")
 PASSWORD = "tapline-demo"  # noqa: S105  it opens nothing but the demo
 COMING_KEY = "demo_files"  # where the application keeps the files that are still to come
 _MINUTE = 60
+_KNOWN = 15 * _MINUTE  # of the large one: how long single files are remembered
 
 
 def _etag(data: bytes) -> str:
@@ -160,6 +162,7 @@ class DemoPrometheus:
         self._state = state
         self._running = running
         self._watched = watched
+        self._sums: dict[str, tuple[int, list[tuple[int, int]]]] = {}
 
     def query(self, promql: str) -> PrometheusQueryResult:
         now = int(time.time())
@@ -185,7 +188,7 @@ class DemoPrometheus:
         rows = self._grouped(promql)
         return self._answer(
             [
-                {"metric": labels, "value": [0, str(self._amount(promql, own, now - window, now))]}
+                {"metric": labels, "value": [0, str(self._amounts(promql, own, [now], window)[0])]}
                 for labels, own in rows
             ]
         )
@@ -195,7 +198,13 @@ class DemoPrometheus:
         times = range(int(start), int(end) + 1, width)
         return self._answer(
             [
-                {"metric": labels, "values": [[at, str(self._amount(promql, own, at - width, at))] for at in times]}
+                {
+                    "metric": labels,
+                    "values": [
+                        [at, str(amount)]
+                        for at, amount in zip(times, self._amounts(promql, own, times, width), strict=True)
+                    ],
+                }
                 for labels, own in self._grouped(promql)
             ]
         )
@@ -211,18 +220,28 @@ class DemoPrometheus:
             ]
         return [({}, list(self._watched))]
 
-    @staticmethod
-    def _amount(promql: str, folders: list[Watched], start: int, end: int) -> float:
-        minutes = range(start // _MINUTE, end // _MINUTE)
-        total = 0.0
+    def _amounts(self, promql: str, folders: list[Watched], ends: Sequence[int], width: int) -> list[float]:
+        """Return the files, or the seconds they took, in a window of ``width`` seconds before each end."""
+        side = 1 if "failed" in promql else 0
+        spans = [((end - width) // _MINUTE, end // _MINUTE) for end in ends]
+        totals = [0.0] * len(spans)
         for folder in folders:
-            for minute in minutes:
-                completed, failed = files_in(folder, minute)
-                if "failed" in promql:
-                    total += failed
-                else:
-                    total += completed * (SECONDS_PER_FILE[folder.processor] if "seconds_sum" in promql else 1)
-        return total
+            weight = SECONDS_PER_FILE[folder.processor] if "seconds_sum" in promql and not side else 1
+            first, sums = self._until(folder, spans[0][0], spans[-1][1])
+            for i, (begin, end) in enumerate(spans):
+                totals[i] += (sums[end - first][side] - sums[begin - first][side]) * weight
+        return totals
+
+    def _until(self, folder: Watched, begin: int, end: int) -> tuple[int, list[tuple[int, int]]]:
+        """Return the first minute that was asked for, and how many files completed and failed from there on."""
+        first, sums = self._sums.get(folder.key, (begin, [(0, 0)]))
+        if begin < first:
+            first, sums = begin, [(0, 0)]
+        self._sums[folder.key] = first, sums
+        while len(sums) <= end - first:
+            completed, failed = files_in(folder, first + len(sums) - 1)
+            sums.append((sums[-1][0] + completed, sums[-1][1] + failed))
+        return first, sums
 
     def _answer(self, rows: list[dict[str, Any]]) -> PrometheusQueryResult:
         if self._state == "down":
@@ -296,7 +315,7 @@ def create_demo(state: str, seconds: int = 4000, watched: tuple[Watched, ...] = 
     api_server.app.extensions.pop(COMING_KEY, None)
     if state == "data":
         now = time.time()
-        known = now - (seconds if watched == FEW else min(seconds, 2 * 3600))
+        known = now - (seconds if watched == FEW else min(seconds, _KNOWN if watched == LARGE.folders else 2 * 3600))
         files = DemoFiles(storage, watched, now - seconds, known)
         files.catch_up(now)
         api_server.app.extensions[COMING_KEY] = files
@@ -346,12 +365,15 @@ def create_demo(state: str, seconds: int = 4000, watched: tuple[Watched, ...] = 
 def main(argv: list[str] | None = None) -> None:
     """Serve the demo, on the local machine unless told otherwise."""
     parser = argparse.ArgumentParser(description="Run the dashboard with made-up data.")
-    parser.add_argument("--small", action="store_true", help="five folders with pictures only")
+    size = parser.add_mutually_exclusive_group()
+    size.add_argument("--small", action="store_true", help="five folders with pictures only")
+    size.add_argument("--large", action="store_true", help="more than a thousand folders")
     parser.add_argument("--state", choices=STATES, default="data")
     parser.add_argument("--host", default="127.0.0.1", help="address to listen on, for example to open it on a phone")
     parser.add_argument("--port", type=int, default=api_server.PORT)
     args = parser.parse_args(argv)
-    app = create_demo(args.state, seconds=24 * 3600, watched=FEW if args.small else FACILITY.folders)
+    watched = FEW if args.small else LARGE.folders if args.large else FACILITY.folders
+    app = create_demo(args.state, seconds=(8 if args.large else 24) * 3600, watched=watched)
     if COMING_KEY in app.extensions:
         app.extensions[EXTENSION_KEY].signals.describe(6 * 3600)  # Whoever comes first does not wait for the past day.
         threading.Thread(target=_keep_going, args=(app.extensions[COMING_KEY],), daemon=True).start()

@@ -45,10 +45,10 @@ function title(signals) {
   return h("h2", null, well ? "As usual " : "Signals ", h("i", null, count(well || signals.length)));
 }
 
-/** The list takes the height there is. hrefOf: signal -> address. */
-export function calmList(signals, times, hrefOf, facts) {
+/** The list takes the height there is. hrefOf: signal -> address. unread: what stands there instead when nobody knows the signals. */
+export function calmList(signals, times, hrefOf, facts, unread) {
   const rows = h("ul", { class: "signals" });
-  const list = h("section", { class: "calm", "aria-label": "As usual" }, h("div", { class: "calm-head" }, title(signals), h("span", null, "6 h"), h("span", null, "usually"), h("span", null, "now")), rows, facts);
+  const list = h("section", { class: "calm", "aria-label": "As usual" }, unread || h("div", { class: "calm-head" }, title(signals), h("span", null, "6 h"), h("span", null, "usually"), h("span", null, "now")), rows, facts);
   let drawn = "";
   const fit = () => {
     if (!list.isConnected) return;

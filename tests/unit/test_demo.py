@@ -67,3 +67,25 @@ def test_files_keep_coming_while_the_demo_runs() -> None:
 
     assert newest() > before
     assert client.get("/api/audit/verify").status_code == 200
+
+
+def test_the_large_demo_has_a_thousand_folders_and_the_problems_of_the_other_one() -> None:
+    from tools.demo_facility import FACILITY, FAILING, LARGE, SILENT
+
+    assert len(LARGE.folders) > 1000
+    assert len({folder.key for folder in LARGE.folders}) == len(LARGE.folders)
+    assert set(FACILITY.folders) < set(LARGE.folders)
+    known = {folder.key for folder in LARGE.folders}
+    assert {key for trouble in (FAILING, SILENT) for where in trouble.where for key in where} <= known
+
+
+def test_the_figures_of_the_demo_add_up_whatever_period_is_asked_for() -> None:
+    watched = demo.FACILITY.folders[:3]
+    asked = demo.DemoPrometheus("data", "", watched)
+    end = int(time.time())
+    whole = sum(asked._amounts("completed", [one], [end], 7200)[0] for one in watched)
+    earlier, later = asked._amounts("completed", list(watched), [end - 3600, end], 3600)
+
+    assert earlier + later == whole
+    minutes = range((end - 3600) // 60, end // 60)
+    assert later == sum(demo.files_in(one, minute)[0] for one in watched for minute in minutes)
