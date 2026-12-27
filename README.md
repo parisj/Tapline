@@ -261,6 +261,4 @@ All of it: [Limits](docs/operations.md#limits) and [Security](docs/operations.md
 research, teaching and personal projects. For commercial use, please ask for a license in an
 [issue](https://github.com/parisj/Tapline/issues).
 
-The music in the film is ["Startup"](https://www.free-stock-music.com/alex-productions-minimal-technology-corporate-startup.html)
-by [Alex-Productions](https://onsound.eu/), promoted by [free-stock-music.com](https://www.free-stock-music.com) and released under
-[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). It is shortened, and its beginning is louder.
+<sub>Film music: [Startup](https://www.free-stock-music.com/alex-productions-minimal-technology-corporate-startup.html) by [Alex-Productions](https://onsound.eu/), promoted by [free-stock-music.com](https://www.free-stock-music.com), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), shortened, beginning louder.</sub>
