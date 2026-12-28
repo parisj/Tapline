@@ -80,6 +80,16 @@ def test_what_is_never_negative_has_no_negative_range() -> None:
     assert low == 0
 
 
+def test_a_share_that_moves_with_what_is_measured_stays_usual() -> None:
+    """Of many files hardly anything is chance, but the share itself goes up and down all day."""
+    shares = np.array([[0.7, 0.8, 0.9, 1.0, 0.9, 0.8] * 4])
+
+    ((low, high),) = usual_share(shares * 1000, np.full((1, 24), 1000.0))
+
+    assert low < 0.7
+    assert high == 1.0
+
+
 def test_a_share_of_few_files_may_jump() -> None:
     few = usual_share(np.full((1, 20), 1.8), np.full((1, 20), 2.0))
     many = usual_share(np.full((1, 20), 180.0), np.full((1, 20), 200.0))

@@ -13,15 +13,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A value that leaves its usual range is a problem, like a file that fails or does not come.** What is usual is learned from the last 24 hours, for every number in every folder
 - New area *Signals*: every signal as a large chart, and a page for each with its course, all places on one scale, a file that shows what happened, and what changed. Pointing at a place draws its line in the chart, and pointing at a chart reads it
 - The navigation has four areas and the settings. On a phone they are at the bottom, every level leads back to the one above, and the settings are behind a button on the control center
+- The logo is a circle, and its two halves share a stroke where they meet
 - New design: black or paper, three sizes of text, blue for what is measured, and one red for what is irregular and for nothing else
 - The control center and the page of a signal fit on one screen, with 5 folders or 2,000
+- When the storage cannot be read while something else is irregular, the control center says that the measurements are unknown, instead of "Signals 0"
+- `pixi run demo --large` shows it with more than 1,000 folders at 24 places
 - A processor names the measurement that stands for it (`leading`), and the unit of a measurement is shown
 - **`tapline_tasks_completed_total` and `tapline_tasks_failed_total` have the new label `directory_key`.** Sum over it where a query names labels
 - **Events and stored windows of measurements say which folder they came from** (`directory_key`, and `folders` in the documents of `aggregates`). Nothing that is stored has to be changed. Windows from before have no folders, and the Flink job does not write them yet
 
 ### Documents
 
-- A film of 38 seconds shows what Tapline does. README, screenshots and all documents describe the new dashboard
+- A film of 91 seconds shows what Tapline is for, from the systems that write files to who may change what. README, screenshots and all documents describe the new dashboard
 
 ### Any kind of file
 

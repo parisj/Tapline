@@ -83,6 +83,18 @@ function fileBox(found, params, folders) {
   );
 }
 
+const GROUPS = 4;
+
+/** How many places are irregular in each group: [[name, wrong, of], ...]. Those with a problem first, the rest together. */
+export function shares(groups) {
+  const all = groups.map(([name, rows]) => [words(name), rows.filter(({ isWrong }) => isWrong).length, rows.length]).sort((a, b) => b[1] - a[1]);
+  if (all.length <= GROUPS) return all;
+  const named = all.slice(0, Math.max(1, Math.min(GROUPS - 1, all.filter(([, wrong]) => wrong).length)));
+  const rest = all.slice(named.length);
+  const sum = (at) => rest.reduce((total, one) => total + one[at], 0);
+  return [...named, [`${count(rest.length)} other groups`, sum(1), sum(2)]];
+}
+
 const HALF_AN_HOUR = 1800;
 
 /** What changed, as far as the head does not say it already. */
@@ -93,7 +105,7 @@ function changes({ signal, shown, cause, row, rows, begin, times, folders, signa
   const earlier = step <= HALF_AN_HOUR / 3 ? shown.values.at(-1 - Math.round(HALF_AN_HOUR / step)) : undefined;
   if (cause && !row) {
     const groups = Map.groupBy(rows, (one) => folders.get(one.folder).group ?? "");
-    for (const [group, own] of [...groups].filter(([name]) => name).slice(0, 4)) list.push([words(group), [h("b", { class: own.some((one) => one.isWrong) && "hot" }, count(own.filter((one) => one.isWrong).length)), ` of ${count(own.length)}`]]);
+    for (const [name, wrong, of] of shares([...groups].filter(([group]) => group))) list.push([name, [h("b", { class: wrong > 0 && "hot" }, count(wrong)), ` of ${count(of)}`]]);
   }
   if (cause?.kind === "failing") list.push(["In readable files", full(value, shown)]);
   if (cause?.kind === "silent") list.push(["Last value", full(value, shown)]);

@@ -125,6 +125,10 @@ def test_pointing_at_a_place_draws_its_line_in_the_chart(signals) -> None:
     page.locator("a.place").filter(has_text="Lugano, Line 2").hover()
     expect(page.locator(".is-page .highlight")).to_have_count(1)
     expect(page.locator(".is-page .bright")).to_have_text("Line 2")
+    name, distance = (page.locator(f".is-page {one}").bounding_box() for one in (".bright", ".distance"))
+    limit = page.locator(".is-page .usual").bounding_box()
+    assert name["y"] + name["height"] <= limit["y"] + limit["height"] + 2  # above the measure, which begins there
+    assert distance["y"] > name["y"]
     page.locator("h1").hover()
 
     expect(page.locator(".is-page .highlight")).to_have_count(0)
@@ -324,6 +328,7 @@ def test_a_phone_goes_down_and_back_again(signals) -> None:
     expect(page.locator("h1")).to_have_text("Loudness Geneva, Line 4")
 
     page.locator(".crumbs a:visible").click()
+    expect(page.locator("h1")).not_to_contain_text("Line 4")
     expect(page.locator("h1")).to_contain_text("Loudness")
     page.locator(".crumbs a:visible").click()
     expect(page.locator("h1")).to_have_text("Signals")

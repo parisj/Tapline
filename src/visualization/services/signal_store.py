@@ -161,14 +161,21 @@ def usual(steps: Numbers) -> Numbers:
 
 
 def usual_share(totals: Numbers, counts: Numbers) -> Numbers:
-    """Return the usual range of shares. Of a few files a share jumps by chance, so the range is at least that wide."""
+    """Return the usual range of shares.
+
+    Of a few files a share jumps by chance, and of many it moves with what is measured. The range is as wide as the
+    larger of the two.
+    """
     found = np.full((len(totals), 2), np.nan)
     for row, (total, count) in enumerate(zip(totals, counts, strict=True)):
         if np.count_nonzero(count) < KNOWN_STEPS:
             continue
         share = float(total.sum() / count.sum())
         far = FAR * float(np.sqrt(share * (1 - share) / np.median(count[count > 0])))
-        far = max(far, _LEAST_SHARE)
+        steps = total[count > 0] / count[count > 0]
+        middle = float(np.median(steps))
+        moves = FAR * _NORMAL * float(np.median(np.abs(steps - middle)))
+        far = max(far, moves, _LEAST_SHARE)
         found[row] = max(0.0, share - far), min(1.0, share + far)
     return found
 

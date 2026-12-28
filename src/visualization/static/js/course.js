@@ -64,16 +64,18 @@ export function drawCourse({ signal, times, cause, begin, others, isOne, isLarge
     }
     nodes.push(...lines.map((row) => svg("path", { class: "other", d: line(row) })));
     if (middle.length) nodes.push(svg("path", { class: "other-middle", d: line(middle) }));
-    if (!isSmall && others?.count) {
+    const out = cause === "drifting" ? beyond(known(values).at(-1), usual) : 0;
+    // The measure of the distance stands beside the chart and begins at the limit. No name may lie on it.
+    const clear = (place) => (out < 0 ? Math.min(place, y(usual[0]) - 12) : out > 0 ? Math.max(place, y(usual[1]) + 12) : place);
+    if (!isSmall && others?.count && !highlightName) {
       const at = isSilent ? known(others.middle).at(-1) : others.now ? (others.now[0] + others.now[1]) / 2 : null;
-      if (at !== null && at !== undefined) nodes.push(svg("text", { x: right + 12, y: round(y(at) + 4.5) }, cause || isOne ? plural(others.count, "other") : plural(others.count, "place")));
+      if (at !== null && at !== undefined) nodes.push(svg("text", { x: right + 12, y: round(clear(y(at)) + 4.5) }, cause || isOne ? plural(others.count, "other") : plural(others.count, "place")));
     }
 
     /* The value itself, cut where the trouble begins. */
     const stop = isSilent && begin ? begin : now;
     const step = times[1] - times[0];
     const points = values.map((value, i) => (value === null || times[i] - step >= stop ? null : [Math.min(times[i], stop), value]));
-    const out = cause === "drifting" ? beyond(known(values).at(-1), usual) : 0;
     let [calm, wrong] = [points, []];
     if (cause === "drifting" && begin) {
       const first = points.findIndex((point) => point && point[0] >= begin);
@@ -115,7 +117,7 @@ export function drawCourse({ signal, times, cause, begin, others, isOne, isLarge
         }
       }
     }
-    if (highlight && highlightName) nodes.push(svg("text", { class: "bright", x: right + 12, y: round(y(known(highlight).at(-1)) + 4.5) }, highlightName));
+    if (highlight && highlightName) nodes.push(svg("text", { class: "bright", x: right + 12, y: round(clear(y(known(highlight).at(-1))) + 4.5) }, highlightName));
     if (!isSmall) nodes.push(...timeAxis({ x, left, right, y: bottom, times, begin: cause ? begin : null }));
     const at = (i) => ({ x: x(Math.min(times[i], stop)), top, bottom, y: values[i] === null ? undefined : y(values[i]), time: times[i], value: values[i] });
     return { nodes: nodes.filter(Boolean), reading: { nearest: nearestOf(times, x), at, last: times.length - 1 } };
